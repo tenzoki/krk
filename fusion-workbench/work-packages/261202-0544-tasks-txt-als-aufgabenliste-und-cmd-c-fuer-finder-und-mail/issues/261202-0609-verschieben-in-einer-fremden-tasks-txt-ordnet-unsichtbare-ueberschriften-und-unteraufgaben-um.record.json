@@ -1,0 +1,23 @@
+{
+  "schema": "fusion.record/v1",
+  "id": "35a9896d-9a5c-481a-b8e5-d61467f6abc4",
+  "workbench_id": "c7696ae5-2068-4e85-968d-64a4d8f23845",
+  "kind": "issue",
+  "narrative": {
+    "path": "work-packages/261202-0544-tasks-txt-als-aufgabenliste-und-cmd-c-fuer-finder-und-mail/issues/261202-0609-verschieben-in-einer-fremden-tasks-txt-ordnet-unsichtbare-ueberschriften-und-unteraufgaben-um.md"
+  },
+  "filed_by": {
+    "actor": "reviewer",
+    "person": "Kai Stalmann <ks@qantr.com>"
+  },
+  "references": [],
+  "provenance": {
+    "source": "created",
+    "legacy_fields": {}
+  },
+  "extensions": {},
+  "control": {
+    "state": "open",
+    "disposition": null
+  }
+}

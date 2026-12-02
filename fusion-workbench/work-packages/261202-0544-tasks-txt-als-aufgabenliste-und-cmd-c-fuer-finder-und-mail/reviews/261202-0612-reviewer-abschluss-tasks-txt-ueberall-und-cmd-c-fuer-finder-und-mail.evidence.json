@@ -1,0 +1,28 @@
+{
+  "schema": "fusion.evidence/v1",
+  "id": "5a63babe-dfb0-46de-8a72-79147e3c81f4",
+  "workbench_id": "c7696ae5-2068-4e85-968d-64a4d8f23845",
+  "subject": {
+    "git_tree": "1e51f90d8f315301681987e7733a6b553d53be07",
+    "git_range": null
+  },
+  "brief_revision": "sha256:55b134e2ec5d282ae75c8ecce0fb02d2aaffbfbf05a6b5d34563e6d0527a0dfd",
+  "plan_revision": "sha256:0d88dcfd364b11636becdde0da71ab6da56ed24c42fdfd72add9a74e58c67565",
+  "role": {
+    "profile": "reviewer",
+    "version": "13.6.0"
+  },
+  "host": "claude-code",
+  "execution_policy": "claude-guided",
+  "verdict": "accept",
+  "uncertainties": [],
+  "checks": [],
+  "report": {
+    "path": "work-packages/261202-0544-tasks-txt-als-aufgabenliste-und-cmd-c-fuer-finder-und-mail/reviews/261202-0612-reviewer-abschluss-tasks-txt-ueberall-und-cmd-c-fuer-finder-und-mail.md",
+    "sha256": "sha256:2912c0d3c7f00c8588f308903488bea7eaddfd3edd566ae477e484039ce02aa1",
+    "kind": "review"
+  },
+  "predecessor": null,
+  "accepted_at": "2026-12-02T05:10:00Z",
+  "extensions": {}
+}
