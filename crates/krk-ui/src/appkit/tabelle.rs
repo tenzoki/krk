@@ -305,6 +305,26 @@
 //! Deklarationen traegt im Kopf des Systems ein `API_AVAILABLE`. Angelegt
 //! wird sie ueber `labelWithString:`, also die 10.12 aus der Liste darunter.
 //!
+//! **Seit dem 261202 macht [`DateifensterDelegierter::feld`] ihre Zelle
+//! rollbar**, damit der Feldeditor beim Umbenennen bis an das Ende eines
+//! langen Namens rollt: `cell` von `NSControl` (`NSControl.h:128`) und
+//! `setScrollable:` von `NSCell` (`NSCell.h:126`), beide ohne
+//! `API_AVAILABLE` und damit seit 10.0, am 261202 im SDK nachgelesen. Die
+//! Probe dazu spricht ausserdem an, ebenso ohne Angabe und seit 10.0:
+//! `isScrollable`, `wraps` und `lineBreakMode` von `NSCell` (`NSCell.h:126`,
+//! `:131` und `:188`) samt der Aufzaehlung `NSLineBreakMode`
+//! (`NSParagraphStyle.h:27`), `currentEditor` von `NSControl`
+//! (`NSControl.h:88`), die Klasse `NSTextView` (`NSTextView.h:85`) mit
+//! `selectedRange` und `scrollRangeToVisible:` (`NSText.h:97` und `:99`),
+//! `moveToEndOfDocument:` (`NSResponder.h:164`), `visibleRect` und `frame`
+//! von `NSView` (`NSView.h:197`), und `NSWindow` mit
+//! `initWithContentRect:styleMask:backing:defer:` (`NSWindow.h:293`),
+//! `contentView` (`:337`), `makeFirstResponder:` (`:387`), `close` (`:392`)
+//! und `releasedWhenClosed` (`:393`) samt den Aufzaehlungen
+//! `NSWindowStyleMask` (`NSWindow.h:54`) und `NSBackingStoreType`
+//! (`NSGraphics.h:94`). Das Fenster entsteht allein in der Probe; der
+//! Betriebscode dieser Datei legt weiter keins an.
+//!
 //! Alle uebrigen Setzer und Abfragen der genannten Klassen tragen im Kopf des
 //! Systems keine Angabe und stehen damit seit 10.0; der Block beim Doppelklick
 //! weiter unten fuehrt das fuer `setTarget:`, `setDoubleAction:` und
@@ -6165,6 +6185,22 @@ impl DateifensterDelegierter {
             // kommt also nur wieder in die Namensspalte, und mit ihm seine
             // Aktion.
             feld.setEditable(true);
+            // **Die Zelle muss rollbar sein, sonst ist das Ende eines langen
+            // Namens beim Umbenennen unerreichbar.** `+labelWithString:` legt
+            // eine Zelle mit `scrollable` aus an (am 261202 gemessen:
+            // `scrollable` und `wraps` aus, `lineBreakMode` Abschneiden). An
+            // einer solchen Zelle richtet AppKit den Feldeditor so breit ein
+            // wie die Spalte, mit `widthTracksTextView` und ohne horizontales
+            // Wachsen, und der Text darin rollt nicht nach links, wenn die
+            // Einfuegemarke hinter den rechten Rand geht. Mit `scrollable` an
+            // waechst der Feldeditor mit dem Text, und die Marke zieht die
+            // Sicht mit. Die Anzeige ausserhalb der Bearbeitung bleibt dabei
+            // dieselbe: `wraps` bleibt aus, und `lineBreakMode` bleibt beim
+            // Abschneiden. Gehalten von
+            // `das_namensfeld_rollt_beim_bearbeiten_bis_zum_ende_des_namens`.
+            if let Some(zelle) = feld.cell() {
+                zelle.setScrollable(true);
+            }
             // **Das Ziel hat seit dem Ordnerzeichen zwei Abnehmer statt einen**,
             // und deshalb steht das hier:
             // [`Namensfeld::delegierter`] liest dasselbe `target`
@@ -7009,6 +7045,10 @@ mod tests {
     use crate::quellbaum::{aufrufstellen, quelldateien};
 
     use super::super::hauptfaden::{Probe, hauptfadenprobe};
+    use objc2::runtime::AnyObject;
+    use objc2_app_kit::{
+        NSBackingStoreType, NSLineBreakMode, NSTextView, NSWindow, NSWindowStyleMask,
+    };
 
     /// Die Proben dieses Moduls, die eine Datenquelle samt Tabelle bauen und
     /// deshalb im Pruefziel `hauptfaden` auf dem Hauptfaden laufen und nicht
@@ -7033,7 +7073,90 @@ mod tests {
         ),
         hauptfadenprobe!(der_markierungsstand_einer_datenbank_zaehlt_zeilen),
         hauptfadenprobe!(die_groessenspalte_eines_zip_und_eines_ordners_bleibt_bei_bytes),
+        hauptfadenprobe!(das_namensfeld_rollt_beim_bearbeiten_bis_zum_ende_des_namens),
     ];
+
+    /// Ein Name, der breiter ist als die Namensspalte, laesst sich beim
+    /// Umbenennen bis an sein Ende lesen: der Feldeditor rollt nach links,
+    /// sobald die Einfuegemarke hinter den rechten Rand geht.
+    ///
+    /// Gebaut wird die Zelle ueber denselben Weg wie im Betrieb,
+    /// [`DateifensterDelegierter::feld`] fuer [`Spalte::Name`], und bearbeitet
+    /// wird sie in einem eigenen Fenster, weil AppKit den Feldeditor erst beim
+    /// Ersthelferwechsel einrichtet. Vor der Berichtigung stand die Sicht des
+    /// Feldeditors bei `x = 0` und war so breit wie die Zelle, gleich wo die
+    /// Marke stand. Daneben haelt die Probe, dass die Anzeige ausserhalb der
+    /// Bearbeitung dieselbe bleibt: kein Umbruch, abgeschnitten am Rand.
+    fn das_namensfeld_rollt_beim_bearbeiten_bis_zum_ende_des_namens(mtm: MainThreadMarker) {
+        let ordner = crate::pruefordner::Pruefordner::neu("namensfeld-rollt");
+        let quelle = gelesene_quelle(mtm, ordner.pfad());
+        let delegierter = DateifensterDelegierter::neu(mtm, quelle.clone());
+        let feld = delegierter.feld(&quelle.ivars().tabelle, Spalte::Name);
+
+        let zelle = feld.cell().expect("ein NSTextField traegt eine Zelle");
+        assert!(zelle.isScrollable(), "die Namenszelle muss rollbar sein");
+        assert!(!zelle.wraps(), "die Namenszelle bricht nicht um");
+        assert_eq!(zelle.lineBreakMode(), NSLineBreakMode::ByClipping);
+
+        let breite = 80.0;
+        feld.setFrame(NSRect::new(
+            NSPoint::new(10.0, 10.0),
+            NSSize::new(breite, 20.0),
+        ));
+        feld.setStringValue(&NSString::from_str(&"ein_langer_name_".repeat(8)));
+        // SAFETY: `initWithContentRect:styleMask:backing:defer:` von
+        // `NSWindow` hat die hier angenommene Signatur. Das Fenster gibt sich
+        // beim Schliessen nicht selbst frei, siehe `setReleasedWhenClosed`
+        // darunter; `Retained` haelt es bis zum Ende der Probe.
+        let fenster: Retained<NSWindow> = unsafe {
+            msg_send![
+                NSWindow::alloc(mtm),
+                initWithContentRect: NSRect::new(NSPoint::ZERO, NSSize::new(300.0, 100.0)),
+                styleMask: NSWindowStyleMask::Titled,
+                backing: NSBackingStoreType::Buffered,
+                defer: false,
+            ]
+        };
+        // SAFETY: Ohne diese Abschaltung gaebe `close` das Fenster frei,
+        // waehrend `fenster` es noch haelt.
+        unsafe { fenster.setReleasedWhenClosed(false) };
+        fenster
+            .contentView()
+            .expect("ein frisches Fenster hat eine Inhaltsansicht")
+            .addSubview(&feld);
+        assert!(fenster.makeFirstResponder(Some(&feld)));
+
+        let editor = feld
+            .currentEditor()
+            .expect("nach dem Ersthelferwechsel bearbeitet ein Feldeditor die Zelle")
+            .downcast::<NSTextView>()
+            .expect("der Feldeditor ist eine NSTextView");
+        // SAFETY: `moveToEndOfDocument:` ist eine Aktion von `NSResponder`
+        // (`NSResponder.h:164`) mit einem nullbaren Absender; sie setzt die
+        // Einfuegemarke an das Ende, wie `cmd+right` in einem einzeiligen Feld.
+        let _: () =
+            unsafe { msg_send![&*editor, moveToEndOfDocument: std::ptr::null::<AnyObject>()] };
+        editor.scrollRangeToVisible(editor.selectedRange());
+        let sicht = editor.visibleRect();
+
+        // Aufraeumen vor den Behauptungen, damit ein roter Lauf kein Fenster
+        // mit laufender Bearbeitung zuruecklaesst.
+        let _ = fenster.makeFirstResponder(None);
+        fenster.close();
+
+        assert!(
+            editor.frame().size.width > breite,
+            "der Feldeditor waechst mit dem Namen, statt in der Spaltenbreite umzubrechen"
+        );
+        assert!(
+            sicht.origin.x + sicht.size.width >= editor.frame().size.width - 1.0,
+            "die Sicht des Feldeditors steht am Ende des Namens: {sicht:?}"
+        );
+        assert!(
+            sicht.origin.x > 0.0,
+            "die Sicht ist nach links gerollt: {sicht:?}"
+        );
+    }
 
     /// Der Pfad dieser Datei in dem Baum, den [`quelldateien`] liest.
     const DIESE_DATEI: &str = "krk-ui/src/appkit/tabelle.rs";
