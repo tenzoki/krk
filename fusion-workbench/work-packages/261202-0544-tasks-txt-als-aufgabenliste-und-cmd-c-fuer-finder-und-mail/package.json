@@ -3,7 +3,7 @@
   "id": "535acc08-839c-4c12-bfa2-c81e2c9496e9",
   "workbench_id": "c7696ae5-2068-4e85-968d-64a4d8f23845",
   "domain": "code",
-  "status": "claimed",
+  "status": "done",
   "claim": {
     "checkout_id": "9be83618",
     "person": "Kai Stalmann <ks@qantr.com>",
@@ -44,7 +44,20 @@
   ],
   "references": [],
   "evidence": [],
-  "outcome": null,
+  "outcome": {
+    "class": "completed",
+    "reason": "jede tasks.txt ist an jedem lokalen Ort eine Aufgabenliste; cmd+c legt Dateien und Ordner in der Form des Finders ab, durch eine Probe gehalten; HowTo.md beschreibt beides; v5.1.0 ausgeliefert",
+    "evidence": [
+      {
+        "ref": {
+          "workbench_id": "c7696ae5-2068-4e85-968d-64a4d8f23845",
+          "record_id": "5a63babe-dfb0-46de-8a72-79147e3c81f4",
+          "revision": "sha256:af8dbf72fa8b45192e6bc1768f25cbf19a5ce7b8bf2f7f78e454855c5a3a0eaa"
+        },
+        "policy": "claude-guided"
+      }
+    ]
+  },
   "provenance": {
     "source": "created",
     "legacy_fields": {}
