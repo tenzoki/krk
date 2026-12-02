@@ -249,9 +249,9 @@ pub struct Lage {
     /// meldet `false`: ihre PIN steht noch in keinem Kopf, und das naechste
     /// Oeffnen fragt ohnehin nach einer neuen.
     pub pin_aenderbar: bool,
-    /// Ob der Editor eine Eintragsdatei des Notizordners haelt (`tasks.txt`,
-    /// `secrets.txt` entsperrt), gleich in
-    /// welcher Ansicht.
+    /// Ob der Editor eine Eintragsdatei haelt (`tasks.txt` an jedem Ort,
+    /// `secrets.txt` im Notizordner und entsperrt), gleich in welcher
+    /// Ansicht.
     ///
     /// Erhoben von `Anwendungsdelegierter::lage` ueber
     /// `Editorbereich::haelt_eintragsdatei`, das den Dateityp des Modells

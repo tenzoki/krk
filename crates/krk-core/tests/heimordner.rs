@@ -53,7 +53,7 @@ use krk_core::heimordner::verbindung::{
 };
 use krk_core::heimordner::{
     ALTE_QUICKNOTEDATEI, ALTER_GEHEIMNISNAME, Bereitstellung, Heimordner, Hindernis, ORDNERNAME,
-    PROTOKOLLORDNER, QUICKNOTEDATEI, Sonderdatei, Umbenennung, bereitstellen,
+    PROTOKOLLORDNER, QUICKNOTEDATEI, Sonderdatei, Umbenennung, bereitstellen, eintragsdatei,
     ohne_ersetzen_umbenennen, protokollname,
 };
 use krk_core::verzeichnis::sys::Ortszeit;
@@ -233,6 +233,50 @@ fn gleichnamige_dateien_anderswo_und_andere_namen_sind_keine_eintragsdateien() {
         heim.sonderdatei(Path::new("/Users/probe/krkhome/tasks.txt")),
         Some(Sonderdatei::Aufgaben)
     );
+}
+
+/// Jede `tasks.txt` ist fuer die Darstellung eine Aufgabenliste, mit und ohne
+/// Heimordner; `secrets.txt` bleibt am Notizordner, und der Name wird genau
+/// verglichen.
+#[test]
+fn eintragsdatei_erkennt_tasks_txt_an_jedem_ort_und_secrets_txt_allein_im_heimordner() {
+    let heim = Heimordner::im_benutzerverzeichnis(Path::new("/Users/probe"));
+
+    for heimordner in [None, Some(&heim)] {
+        assert_eq!(
+            eintragsdatei(Path::new("/irgendwo/tasks.txt"), heimordner),
+            Some(Sonderdatei::Aufgaben)
+        );
+        for name in [
+            "/irgendwo/secrets.txt",
+            "/irgendwo/Tasks.txt",
+            "/irgendwo/tasks.txt.bak",
+            "/irgendwo/notes.txt",
+        ] {
+            assert_eq!(eintragsdatei(Path::new(name), heimordner), None, "{name}");
+        }
+    }
+    assert_eq!(
+        eintragsdatei(Path::new("/Users/probe/krkhome/tasks.txt"), Some(&heim)),
+        Some(Sonderdatei::Aufgaben)
+    );
+    assert_eq!(
+        eintragsdatei(Path::new("/Users/probe/krkhome/secrets.txt"), Some(&heim)),
+        Some(Sonderdatei::Geheimnisse)
+    );
+    // Die ortsgebundene Frage bleibt, was sie war.
+    assert_eq!(heim.sonderdatei(Path::new("/irgendwo/tasks.txt")), None);
+}
+
+/// Allein die Aufgaben gelten ueberall; an `secrets.txt` haengt der
+/// Klartextschutz, und der gehoert zum Ort.
+#[test]
+fn allein_die_aufgaben_gelten_ueberall() {
+    let ueberall: Vec<_> = Sonderdatei::ALLE
+        .into_iter()
+        .filter(|sorte| sorte.gilt_ueberall())
+        .collect();
+    assert_eq!(ueberall, vec![Sonderdatei::Aufgaben]);
 }
 
 /// C7.13: `ohne_inhaltsauftrag` nennt `secrets.txt` fuer den erkannten
@@ -577,13 +621,23 @@ fn ohne_ersetzen_umbenennen_prueft_nicht_vor_dem_verweis_und_benennt_nicht_um() 
 /// herein. Dieselbe Regel wie `rumpf` im Pruefmodul von
 /// `krk-ui/src/appkit/anwendung.rs`, das ein Testziel nicht erreicht.
 fn rumpf(inhalt: &str, name: &str) -> String {
-    let kopf = format!("    pub fn {name}(");
-    let beginn = inhalt
-        .find(&kopf)
-        .unwrap_or_else(|| panic!("{kopf} steht nicht in heimordner/mod.rs"));
+    // Eine Methode steht eingerueckt im `impl`, eine freie Funktion wie
+    // `eintragsdatei` am Zeilenanfang; ihr Rumpf endet an der passenden
+    // schliessenden Klammer.
+    let methode = format!("    pub fn {name}(");
+    let frei = format!("\npub fn {name}(");
+    let (beginn, schluss) = match inhalt.find(&methode) {
+        Some(beginn) => (beginn, "\n    }\n"),
+        None => (
+            inhalt
+                .find(&frei)
+                .unwrap_or_else(|| panic!("{methode} steht nicht in heimordner/mod.rs")),
+            "\n}\n",
+        ),
+    };
     let rest = &inhalt[beginn..];
     let ende = rest
-        .find("\n    }\n")
+        .find(schluss)
         .unwrap_or_else(|| panic!("der Rumpf von {name} endet nicht"));
     rest[..ende]
         .lines()
@@ -593,7 +647,8 @@ fn rumpf(inhalt: &str, name: &str) -> String {
 }
 
 /// `ist` und `sonderdatei` stellen keinen Systemaufruf, und
-/// `ohne_inhaltsauftrag` und `ist_protokollordner` ebenso wenig.
+/// `ohne_inhaltsauftrag`, `ist_protokollordner` und `eintragsdatei` ebenso
+/// wenig.
 ///
 /// Gefragt werden sie je Lesevorgang eines Tabs auf dem Hauptfaden; ein
 /// Dateisystemaufruf dort blockierte an einem haengenden Netzlaufwerk die
@@ -611,6 +666,8 @@ fn rumpf(inhalt: &str, name: &str) -> String {
 /// `ist_protokolldatei` steht seit dem Protokollknopf-Paket dabei: das
 /// Editormodell fragt es beim Uebernehmen einer Datei, und es ruft allein
 /// `ist_protokollordner`, dessen Rumpf diese Probe ebenfalls liest.
+/// `eintragsdatei` steht seit dem 261202 dabei: `Dateityp::von_pfad` fragt es
+/// je Datei, und es ruft allein `sonderdatei` und vergleicht den Namen.
 #[test]
 fn ist_und_sonderdatei_stellen_keinen_systemaufruf() {
     let inhalt = fs::read_to_string(concat!(
@@ -636,12 +693,14 @@ fn ist_und_sonderdatei_stellen_keinen_systemaufruf() {
         "ohne_inhaltsauftrag",
         "ist_protokollordner",
         "ist_protokolldatei",
+        "eintragsdatei",
     ] {
         let rumpf = rumpf(&inhalt, name);
         // Ein leer geschnittener Rumpf bestuende jede Nadel; er muss mindestens
-        // den Wert befragen, den er pruefen soll.
+        // den Wert befragen, den er pruefen soll. Die freie Funktion
+        // `eintragsdatei` befragt den hereingereichten Heimordner.
         assert!(
-            rumpf.contains("self."),
+            rumpf.contains("self.") || rumpf.contains("heim.sonderdatei("),
             "der Rumpf von Heimordner::{name} ist nicht gelesen:\n{rumpf}"
         );
         for nadel in nadeln {

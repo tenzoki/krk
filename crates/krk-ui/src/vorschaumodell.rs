@@ -3014,8 +3014,9 @@ mod tests {
     }
 
     /// C4.1: `tasks.txt` im erkannten Ordner kommt als Markdown mit Kaestchen,
-    /// ueber die geschriebene und ueber die aufgeloeste Form; eine gleichnamige
-    /// Datei daneben bleibt Text. **C3.3 des Spec
+    /// ueber die geschriebene und ueber die aufgeloeste Form; **seit dem 261202
+    /// auch eine gleichnamige Datei daneben**, denn die Darstellung von
+    /// `tasks.txt` haengt am Namen und nicht am Ort. **C3.3 des Spec
     /// `261111-0809-spec-menue-navigation-und-notizordner-mit-minutes.md`:
     /// `notes.txt` erscheint im erkannten Ordner wie jede andere Textdatei**,
     /// Byte fuer Byte und ohne Kaestchen, ueber beide Formen.
@@ -3046,15 +3047,21 @@ mod tests {
         }
         let daneben = ordner.datei("tasks.txt", "- [ ] offen\n");
         assert_eq!(
-            laden(&daneben, Tafel::Hell, &Profile::default(), Some(&heim)),
-            Inhalt::Text("- [ ] offen\n".to_owned()),
-            "eine gleichnamige Datei in einem anderen Ordner erscheint wie bisher"
+            gerenderter_text(laden(
+                &daneben,
+                Tafel::Hell,
+                &Profile::default(),
+                Some(&heim)
+            )),
+            "☐ offen",
+            "eine gleichnamige Datei in einem anderen Ordner kommt ebenso gerendert"
         );
     }
 
-    /// H2.12: am eingestellten Ort kommt `tasks.txt` gerendert, am alten
-    /// Vorgabeort wie jede andere Textdatei. `secrets.txt` am eingestellten Ort
-    /// bekommt den Hinweis statt ihres Inhalts, am alten nicht mehr.
+    /// H2.12: am eingestellten Ort kommt `tasks.txt` gerendert, und seit dem
+    /// 261202 am alten Vorgabeort ebenso, weil ihre Darstellung am Namen
+    /// haengt. `secrets.txt` am eingestellten Ort bekommt den Hinweis statt
+    /// ihres Inhalts, am alten nicht mehr.
     #[test]
     fn die_regeln_gelten_am_eingestellten_ort_und_am_alten_nicht() {
         let ordner = Pruefordner::neu("eintraege-anderswo");
@@ -3071,8 +3078,8 @@ mod tests {
             "☐ Brot"
         );
         assert_eq!(
-            lies(&alt.join("tasks.txt")),
-            Inhalt::Text("- [ ] offen\n- [x] erledigt\nfremd\n".to_owned())
+            gerenderter_text(lies(&alt.join("tasks.txt"))),
+            "☐ offen\n☑ erledigt\nfremd"
         );
         assert_eq!(
             lies(&anderswo.join("secrets.txt")),
@@ -3081,6 +3088,37 @@ mod tests {
         assert_eq!(
             lies(&alt.join("secrets.txt")),
             Inhalt::Text("klar\n".to_owned())
+        );
+    }
+
+    /// Seit dem 261202: eine `tasks.txt` in einem Pruefordner ausserhalb jedes
+    /// Notizordners kommt mit Kaestchen, mit und ohne Heimordner; eine
+    /// `Tasks.txt` daneben bleibt Text.
+    #[test]
+    fn tasks_txt_ausserhalb_des_heimordners_kommt_mit_kaestchen() {
+        let ordner = Pruefordner::neu("tasks-anderswo");
+        let (heim, _, _) = pruef_krkhome(&ordner);
+        let anderswo = ordner.ordner("projekt");
+        let aufgaben = anderswo.join("tasks.txt");
+        std::fs::write(&aufgaben, "- [ ] offen\n- [x] erledigt\n").expect("tasks.txt");
+        // In einem eigenen Ordner, weil ein Volume ohne Unterscheidung von
+        // Gross- und Kleinschreibung beide Namen als eine Datei fuehrt.
+        let gross = ordner.ordner("gross").join("Tasks.txt");
+        std::fs::write(&gross, "- [ ] offen\n").expect("Tasks.txt");
+        for heimordner in [None, Some(&heim)] {
+            assert_eq!(
+                gerenderter_text(laden(
+                    &aufgaben,
+                    Tafel::Hell,
+                    &Profile::default(),
+                    heimordner
+                )),
+                "☐ offen\n☑ erledigt"
+            );
+        }
+        assert_eq!(
+            laden(&gross, Tafel::Hell, &Profile::default(), Some(&heim)),
+            Inhalt::Text("- [ ] offen\n".to_owned())
         );
     }
 
@@ -4618,9 +4656,11 @@ mod tests {
     }
 
     /// H3.11, Schritt 3.4: nach einem Wechsel des Orts bekommt ein Tab mit
-    /// `tasks.txt` des alten Orts einen neuen Ladeauftrag mit dem neuen Wert
-    /// und erscheint danach als Text; ein Tab mit einer fremden Datei bekommt
-    /// keinen.
+    /// `tasks.txt` des alten Orts einen neuen Ladeauftrag mit dem neuen Wert;
+    /// ein Tab mit einer fremden Datei bekommt keinen. **Seit dem 261202
+    /// erscheint `tasks.txt` danach weiter gerendert**, weil ihre Darstellung
+    /// am Namen und nicht am Ort haengt; das Neuladen beim Ortswechsel fragt
+    /// weiter `Heimordner::sonderdatei` und laedt dann hoechstens unnoetig neu.
     #[test]
     fn ein_ortswechsel_laedt_allein_die_tabs_mit_einer_eintragsdatei_neu() {
         let ordner = Pruefordner::neu("vorschau-wechsel");
@@ -4660,9 +4700,9 @@ mod tests {
             std::thread::yield_now();
         }
         assert_eq!(
-            *modell.aktiver_inhalt(),
-            Inhalt::Text("- [ ] Brot\n".to_owned()),
-            "am alten Ort erscheint tasks.txt nach dem Wechsel als Text"
+            gerenderter_text(modell.aktiver_inhalt().clone()),
+            "☐ Brot",
+            "am alten Ort erscheint tasks.txt nach dem Wechsel weiter gerendert"
         );
     }
 

@@ -1,10 +1,14 @@
 //! Der Notizordner, ab Werk `~/krkhome/`: die eine Stelle, die ihn erkennt.
 //!
 //! F2 fuehrt in einen Dateilisten-Tab auf den Notizordner, und an diesem Ordner
-//! haengen mehrere Regeln: die Vorschau rendert `tasks.txt` dort mit
-//! Aufgabenkaestchen, der Editor zeigt `tasks.txt` und `secrets.txt` in der
-//! Formatansicht als Tabelle, und `secrets.txt` bekommt dort vom Inhaltsfilter
-//! keinen Auftrag. **`notes.txt` und `appointments.md` waren bis zum 261111
+//! haengen mehrere Regeln: der Editor zeigt `secrets.txt` dort in der
+//! Formatansicht als Tabelle hinter der PIN, `secrets.txt` bekommt dort vom
+//! Inhaltsfilter keinen Auftrag, und F2 legt `tasks.txt` und `secrets.txt`
+//! dort an. **`tasks.txt` haengt seit dem 261202 nicht mehr am Ort**: jede
+//! Datei dieses Namens, an jedem Ort, zeigt die Vorschau mit
+//! Aufgabenkaestchen und der Editor in der Formatansicht als Tabelle; gefragt
+//! wird dafuer [`eintragsdatei`], und die Eigenschaft, die den Unterschied
+//! traegt, ist [`Sonderdatei::gilt_ueberall`]. **`notes.txt` und `appointments.md` waren bis zum 261111
 //! Eintragsdateien; seitdem sind sie gewoehnlicher Text und gewoehnliches
 //! Markdown**, an jedem Ort: KRK legt sie nicht mehr an und fasst eine
 //! vorhandene nicht an (C3 des Spec
@@ -65,8 +69,10 @@
 //! **Eine dritte Schreibweise desselben Ordners wird nicht erkannt**: ein
 //! zweiter Verweis an anderer Stelle, der auf denselben Ordner zeigt, oder ein
 //! Pfad, dessen Bestandteile selbst Verweise sind, die die aufgeloeste Form
-//! aufloest und der gefragte Pfad nicht. Dort zeigt KRK `tasks.txt` wie jede
-//! andere Textdatei und verliert nichts. So entschieden vom
+//! aufloest und der gefragte Pfad nicht. Dort fehlt, was am Ort haengt (der
+//! Schutz von `secrets.txt` bis auf die Ausnahme darunter, der Inhaltsfilter),
+//! und KRK verliert nichts; `tasks.txt` zeigt er dort wie an jedem Ort als
+//! Aufgabenliste, weil deren Darstellung am Namen haengt. So entschieden vom
 //! Nutzer am 260926
 //! (`260926-0115_*_erkennt-krk-den-heimordner-an-zwei-pfadformen-oder-an-jeder-schreibweise.md`,
 //! Moeglichkeit 1). **Die Gegenmoeglichkeit liegt ausgearbeitet in demselben
@@ -210,6 +216,53 @@ impl Sonderdatei {
             Sonderdatei::Geheimnisse => "secrets.txt",
         }
     }
+
+    /// Ob die Bedeutung der Datei allein an ihrem Namen haengt und damit an
+    /// jedem Ort gilt.
+    ///
+    /// `tasks.txt` ist an jedem Ort eine Aufgabenliste: Tabelle im Editor,
+    /// Kaestchen in der Vorschau. `secrets.txt` ist es allein im Notizordner,
+    /// weil an ihr der Klartextschutz haengt (PIN, Chiffrat, Sitzungsfilter),
+    /// und der gehoert zum Ort und nicht zum Namen. Gefragt wird die
+    /// Eigenschaft von [`eintragsdatei`]; **vollstaendig und ohne
+    /// Auffangzweig**, damit eine weitere Eintragsdatei ihre Einordnung bewusst
+    /// bekommt.
+    pub const fn gilt_ueberall(self) -> bool {
+        match self {
+            Sonderdatei::Aufgaben => true,
+            Sonderdatei::Geheimnisse => false,
+        }
+    }
+}
+
+/// Welche Eintragsdatei der gefragte Pfad fuer die Darstellung ist, oder
+/// `None`.
+///
+/// Zuerst gilt [`Heimordner::sonderdatei`], die Datei des Notizordners; sonst
+/// jede Sorte mit [`Sonderdatei::gilt_ueberall`], deren
+/// [`Sonderdatei::dateiname`] der letzte Bestandteil des Pfads ist. Heute ist
+/// das allein `tasks.txt`, an jedem Ort und auch ohne Notizordner.
+///
+/// **Der Name wird genau verglichen**, wie jeder Name des Notizordners: eine
+/// `Tasks.txt` bleibt Text. Der Pfad kommt aus der Verzeichnisliste und traegt
+/// die Schreibung, die auf der Platte steht; irrt die Regel, dann zur sicheren
+/// Seite, und nichts wird umgedeutet. Allein
+/// [`Heimordner::sonderdatei_genau`] faltet die Schreibung, fuer
+/// `secrets.txt` und aus einem Schutzgrund, der hier fehlt.
+///
+/// **Fuer alles Ortsgebundene bleibt [`Heimordner::sonderdatei`] die Frage**:
+/// der Schutz von `secrets.txt`, die Sperre von „Ort waehlen…“, der
+/// Sitzungsfilter, das Neuladen beim Ortswechsel und das Anlegen bei F2.
+/// **Kein Systemaufruf**, aus dem Grund des Modulkopfs.
+#[must_use]
+pub fn eintragsdatei(pfad: &Path, heim: Option<&Heimordner>) -> Option<Sonderdatei> {
+    if let Some(sorte) = heim.and_then(|heim| heim.sonderdatei(pfad)) {
+        return Some(sorte);
+    }
+    let name = pfad.file_name()?;
+    Sonderdatei::ALLE
+        .into_iter()
+        .find(|sorte| sorte.gilt_ueberall() && name == sorte.dateiname())
 }
 
 /// Der Heimordner in seiner geschriebenen und, wenn es eine gibt, seiner

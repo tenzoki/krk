@@ -1,0 +1,52 @@
+{
+  "schema": "fusion.record/v1",
+  "id": "643ce68c-8e9b-4606-b23b-b8589527ff56",
+  "workbench_id": "c7696ae5-2068-4e85-968d-64a4d8f23845",
+  "kind": "plan",
+  "narrative": {
+    "path": "work-packages/261202-0544-tasks-txt-als-aufgabenliste-und-cmd-c-fuer-finder-und-mail/plans/261202-0549-plan-tasks-txt-ueberall-cmd-c-fuer-finder-und-mail-und-release.md"
+  },
+  "filed_by": {
+    "actor": "implementation-planner",
+    "person": "Kai Stalmann <ks@qantr.com>"
+  },
+  "references": [],
+  "provenance": {
+    "source": "created",
+    "legacy_fields": {}
+  },
+  "extensions": {},
+  "control": {
+    "state": "in_progress",
+    "steps": [
+      {
+        "id": "1",
+        "state": "done"
+      },
+      {
+        "id": "2",
+        "state": "done"
+      },
+      {
+        "id": "3",
+        "state": "open"
+      },
+      {
+        "id": "4",
+        "state": "open"
+      },
+      {
+        "id": "5",
+        "state": "open"
+      }
+    ],
+    "criteria": [],
+    "acceptance": {
+      "ref": {
+        "workbench_id": "c7696ae5-2068-4e85-968d-64a4d8f23845",
+        "record_id": "535acc08-839c-4c12-bfa2-c81e2c9496e9"
+      },
+      "revision": "sha256:0d88dcfd364b11636becdde0da71ab6da56ed24c42fdfd72add9a74e58c67565"
+    }
+  }
+}

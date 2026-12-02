@@ -401,7 +401,8 @@ pub enum Dateityp {
     /// Alles Uebrige, einschliesslich "der Editor haelt keine Datei".
     #[default]
     Sonstiges,
-    /// Eine der Eintragsdateien im erkannten `~/krkhome/`.
+    /// Eine Eintragsdatei: `tasks.txt` an jedem Ort, `secrets.txt` allein im
+    /// erkannten Notizordner (`krk_core::heimordner::eintragsdatei`).
     ///
     /// Die Vorschau rendert `tasks.txt` als Markdown mit
     /// Aufgabenkaestchen (`crate::markdown::Lesart::Eintragsdatei`); die
@@ -422,13 +423,16 @@ const MARKDOWNENDUNGEN: [&str; 4] = ["md", "markdown", "mdown", "mkd"];
 impl Dateityp {
     /// Was der Pfad ueber die Datei sagt.
     ///
-    /// **Erst die Erkennung, dann die Endung.** `heim` ist die Abschrift des
-    /// einen geteilten Wertes ([`crate::heimgriff`]); `None` heisst, es gibt
-    /// keinen Heimordner, und dann entscheidet allein die Endung. Weder die
+    /// **Erst die Erkennung, dann die Endung.** Die Erkennung ist
+    /// [`krk_core::heimordner::eintragsdatei`]: eine `tasks.txt` ist an jedem
+    /// Ort eine Aufgabenliste, eine `secrets.txt` allein im Notizordner. `heim`
+    /// ist die Abschrift des einen geteilten Wertes ([`crate::heimgriff`]);
+    /// `None` heisst, es gibt keinen Heimordner, und dann erkennt die Regel
+    /// allein `tasks.txt` am Namen, sonst entscheidet die Endung. Weder die
     /// Erkennung noch die Endung beruehren die Platte.
     #[must_use]
     pub fn von_pfad(pfad: &Path, heim: Option<&Heimordner>) -> Self {
-        if let Some(sonderdatei) = heim.and_then(|heim| heim.sonderdatei(pfad)) {
+        if let Some(sonderdatei) = krk_core::heimordner::eintragsdatei(pfad, heim) {
             return Dateityp::Eintraege(sonderdatei);
         }
         let endung = pfad
@@ -4082,8 +4086,9 @@ mod tests {
 
     /// C4.1 fuer den Dateityp: `tasks.txt` und `secrets.txt` im erkannten
     /// Ordner sind Eintragsdateien, ueber die geschriebene und ueber die
-    /// aufgeloeste Form, und eine gleichnamige Datei anderswo bleibt, was ihre
-    /// Endung sagt. **`notes.txt` ist seit dem 261111 auch im erkannten Ordner,
+    /// aufgeloeste Form. **Seit dem 261202 ist eine `tasks.txt` auch anderswo
+    /// und ohne Heimordner eine Aufgabenliste**, eine `secrets.txt` anderswo
+    /// bleibt, was ihre Endung sagt. **`notes.txt` ist seit dem 261111 auch im erkannten Ordner,
     /// was ihre Endung sagt** (C3.1 des Spec
     /// `261111-0809-spec-menue-navigation-und-notizordner-mit-minutes.md`):
     /// daraus folgt, dass der Editor ihr keine Tabelle anbietet und die
@@ -4115,18 +4120,46 @@ mod tests {
         let daneben = ordner.datei("tasks.txt", "- [ ] a\n");
         assert_eq!(
             Dateityp::von_pfad(&daneben, Some(&heim)),
-            Dateityp::Sonstiges
+            Dateityp::Eintraege(Sonderdatei::Aufgaben),
+            "eine tasks.txt neben dem Heimordner ist eine Aufgabenliste"
         );
         assert_eq!(
             Dateityp::von_pfad(&geschrieben.join("tasks.txt"), None),
+            Dateityp::Eintraege(Sonderdatei::Aufgaben),
+            "auch ohne Heimordner"
+        );
+        let geheimnis_daneben = ordner.datei("secrets.txt", "");
+        assert_eq!(
+            Dateityp::von_pfad(&geheimnis_daneben, Some(&heim)),
             Dateityp::Sonstiges,
-            "ohne Heimordner entscheidet die Endung"
+            "secrets.txt bleibt am Notizordner"
         );
         assert_eq!(
             Dateityp::von_pfad(&geschrieben.join("lies.md"), Some(&heim)),
             Dateityp::Markdown,
             "eine andere Datei im Heimordner bleibt bei ihrer Endung"
         );
+    }
+
+    /// Eine `tasks.txt` an jedem Ort ist eine Aufgabenliste, mit und ohne
+    /// fremden Heimordner; `Tasks.txt` und `secrets.txt` dort sind es nicht.
+    #[test]
+    fn tasks_txt_ist_an_jedem_ort_eine_aufgabenliste() {
+        let fremd = Heimordner::im_benutzerverzeichnis(Path::new("/Users/probe"));
+        for heim in [None, Some(&fremd)] {
+            assert_eq!(
+                Dateityp::von_pfad(Path::new("/anderswo/tasks.txt"), heim),
+                Dateityp::Eintraege(Sonderdatei::Aufgaben)
+            );
+            assert_eq!(
+                Dateityp::von_pfad(Path::new("/anderswo/Tasks.txt"), heim),
+                Dateityp::Sonstiges
+            );
+            assert_eq!(
+                Dateityp::von_pfad(Path::new("/anderswo/secrets.txt"), heim),
+                Dateityp::Sonstiges
+            );
+        }
     }
 
     /// E2 des Plans der Protokollknoepfe: das Modell merkt beim Uebernehmen,

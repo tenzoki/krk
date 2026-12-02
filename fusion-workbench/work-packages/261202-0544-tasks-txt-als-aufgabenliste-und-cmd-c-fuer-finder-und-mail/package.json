@@ -1,0 +1,53 @@
+{
+  "schema": "fusion.package/v1",
+  "id": "535acc08-839c-4c12-bfa2-c81e2c9496e9",
+  "workbench_id": "c7696ae5-2068-4e85-968d-64a4d8f23845",
+  "domain": "code",
+  "status": "claimed",
+  "claim": {
+    "checkout_id": "9be83618",
+    "person": "Kai Stalmann <ks@qantr.com>",
+    "claimed_at": "2026-12-02T04:44:48Z"
+  },
+  "mode": {
+    "value": "autonomous",
+    "source": {
+      "kind": "user-word",
+      "ref": {
+        "path": "work-packages/261202-0544-tasks-txt-als-aufgabenliste-und-cmd-c-fuer-finder-und-mail/261202-0544-tasks-txt-als-aufgabenliste-und-cmd-c-fuer-finder-und-mail.md",
+        "sha256": "sha256:55b134e2ec5d282ae75c8ecce0fb02d2aaffbfbf05a6b5d34563e6d0527a0dfd",
+        "kind": "other"
+      }
+    }
+  },
+  "origin": {
+    "kind": "user-request",
+    "ref": null
+  },
+  "filed_by": {
+    "actor": "user",
+    "person": "Kai Stalmann <ks@qantr.com>"
+  },
+  "narrative": {
+    "path": "work-packages/261202-0544-tasks-txt-als-aufgabenliste-und-cmd-c-fuer-finder-und-mail/261202-0544-tasks-txt-als-aufgabenliste-und-cmd-c-fuer-finder-und-mail.md"
+  },
+  "depends_on": [],
+  "active_documents": [
+    {
+      "ref": {
+        "workbench_id": "c7696ae5-2068-4e85-968d-64a4d8f23845",
+        "record_id": "643ce68c-8e9b-4606-b23b-b8589527ff56"
+      },
+      "role": "plan",
+      "revision": "sha256:0d88dcfd364b11636becdde0da71ab6da56ed24c42fdfd72add9a74e58c67565"
+    }
+  ],
+  "references": [],
+  "evidence": [],
+  "outcome": null,
+  "provenance": {
+    "source": "created",
+    "legacy_fields": {}
+  },
+  "extensions": {}
+}

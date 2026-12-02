@@ -12573,6 +12573,22 @@ mod tests {
         );
     }
 
+    /// Seit dem 261202: eine `tasks.txt` ausserhalb des Notizordners zeigt in
+    /// der Formatansicht die Aufgabentabelle und fuehrt die Eintragsart der
+    /// Aufgaben, also ist `Lage::eintragsdatei` vor ihr wahr und die
+    /// Eintragsbefehle wirken.
+    #[test]
+    fn tasks_txt_anderswo_zeigt_die_aufgabentabelle() {
+        let typ = Dateityp::von_pfad(Path::new("/anderswo/tasks.txt"), None);
+        assert_eq!(typ, Dateityp::Eintraege(Sonderdatei::Aufgaben));
+        assert_eq!(editorform(Ansicht::Format, typ), Editorform::Aufgaben);
+        assert_eq!(editorform(Ansicht::Roh, typ), Editorform::Text);
+        assert_eq!(
+            eintragsart_der_datei(typ, None),
+            Some(Eintragsart::Aufgaben)
+        );
+    }
+
     /// C3.2 des Spec
     /// `261111-0809-spec-menue-navigation-und-notizordner-mit-minutes.md`:
     /// `appointments.md` im erkannten Notizordner ist gewoehnliches Markdown.
