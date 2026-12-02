@@ -202,12 +202,31 @@
 //! [`crate::kommandos::operationen`], wo die Statuszeile denselben Namen
 //! bezieht. So ist der Name in der Meldung derselbe wie der in der Ablage.
 //!
-//! **Welche Sorten ein Datei-`NSURL` neben dem Verweis von sich aus ablegt,
-//! ist am Buendel zu messen und nicht hier entschieden.** Die Probe
-//! `der_zweite_ausgang_legt_verweise_und_namen_ab` liest genau
+//! **Welche Sorten neben dem Verweis auf der Ablage stehen, ist seit dem
+//! 261202 an der Probenablage gemessen** und nicht mehr allein am Abnahmelauf
+//! der Runde 22: `cmd_c_legt_datei_und_ordner_mit_den_sorten_des_finders_ab`
+//! haelt fuer eine Datei und einen Ordner je Eintrag `NSPasteboardTypeFileURL`,
+//! die Ordneradresse mit Schraegstrich am Ende, die Namenszeilen allein am
+//! ersten Eintrag und **`NSFilenamesPboardType` als Feld der vollen Pfade**.
+//! Die letzte Sorte ist die aeltere, die Mail und aeltere Cocoa-Programme
+//! fragen, und sie schreibt die Huelle nicht selbst: der Ablageserver leitet
+//! sie aus den Dateiverweisen ab, und die Probe wird rot, sobald er das nicht
+//! mehr tut. Erst dann bekaeme der Rumpf von
+//! [`dateiverweise_auf_ablage_schreiben`] ein `setPropertyList:forType:`.
+//! `der_zweite_ausgang_legt_verweise_und_namen_ab` liest daneben genau
 //! `NSPasteboardTypeString` zurueck und wird rot, sobald eine mitgeschriebene
-//! Sorte die Namenszeilen verdraengt; die Sortenliste selbst nennt der
-//! Abnahmelauf der Runde 22.
+//! Sorte die Namenszeilen verdraengt.
+//!
+//! **Die Namenszeilen bleiben, obwohl ein Ziel, das Text vor Dateien liest,
+//! dann die Namen statt der Dateien einfuegte.** Der Finder legt beim Kopieren
+//! dieselbe Form ab, Verweise und daneben die Namen als Text am ersten
+//! Eintrag, und jedes Programm, das eine im Finder kopierte Datei als Anhang
+//! einfuegt, liest dieselbe Form bei KRK. Eine Abweichung vom Finder waere
+//! eine Vermutung ueber den Lesecode fremder Programme; die Form des Finders
+//! ist die eine, die sie nachweislich lesen. Ob Mail auf dem Mac des Nutzers
+//! einen Anhang ablegt, sagt allein ein Lauf am Buendel, und faellt er rot
+//! aus, ist der naechste Schritt die gemessene Sortenliste nach `cmd+c` im
+//! Finder gegen die nach `cmd+c` in KRK und keine Aenderung auf Verdacht.
 //!
 //! # Ab welchem macOS die angesprochenen Klassen stehen
 //!
@@ -230,6 +249,11 @@
 //! nicht seit 10.6, wie diese Stelle bis zur Runde 13 sagte. Die Zahl ist am
 //! SDK nachgelesen und berichtigt; an der Untergrenze des Buendels aendert sie
 //! nichts, weil 10.13 weit darunter liegt.
+//!
+//! Allein das Pruefmodul liest dazu `NSFilenamesPboardType` (seit 10.0, seit
+//! 10.14 als veraltet gekennzeichnet und weiter vorhanden), `types` und
+//! `propertyListForType:` (seit 10.0) sowie `pasteboardItems` und
+//! `NSPasteboardItem` (seit 10.6); der Betriebscode nennt keinen davon.
 //!
 //! Das Buendel zielt auf 15.0
 //! (`.cargo/config.toml`); keine von ihnen ist nach macOS 15 hinzugekommen, und
@@ -892,6 +916,120 @@ pub(crate) mod proben {
         assert_eq!(
             zurueckgelesen, "geschriebener Text",
             "der geschriebene Text kommt unveraendert zurueck"
+        );
+    }
+
+    /// `cmd+c` auf eine Datei und einen Ordner legt die Sorten ab, die der
+    /// Finder ablegt (Schritt 3 des Plans
+    /// `261202-0549-plan-tasks-txt-ueberall-cmd-c-fuer-finder-und-mail-und-release.md`).
+    ///
+    /// Gehalten werden fuenf Dinge: je Eintrag ein Ablageeintrag mit
+    /// `NSPasteboardTypeFileURL` (a), beide Pfade in der Reihenfolge der
+    /// Auswahl (b), der Schraegstrich am Ende allein an der Adresse des Ordners
+    /// (c), die aeltere Sorte `NSFilenamesPboardType` als Feld der zwei vollen
+    /// Pfade (d) und die Namenszeilen allein am ersten Eintrag (e). **Teil (d)
+    /// ist die gemessene Antwort auf die Frage, ob die Huelle diese Sorte
+    /// selbst schreiben muss**: der Ablageserver leitet sie aus den
+    /// Dateiverweisen ab, und die Huelle schreibt sie deshalb nicht. Ob Mail
+    /// die Sorten annimmt, entscheidet diese Probe nicht; das ist ein Lauf am
+    /// Buendel.
+    #[test]
+    fn cmd_c_legt_datei_und_ordner_mit_den_sorten_des_finders_ab() {
+        let ordner = Pruefordner::neu("sorten-des-finders");
+        let datei = ordner.datei("bericht.txt", b"bericht");
+        let unterordner = ordner.ordner("Belege");
+
+        let ablage = probenablage();
+        assert!(
+            dateiverweise_auf_ablage_schreiben(
+                &ablage,
+                &[(datei.as_path(), false), (unterordner.as_path(), true)],
+                "bericht.txt\nBelege",
+            ),
+            "die Probenablage nimmt Datei und Ordner an"
+        );
+
+        let datei_url = unsafe { NSPasteboardTypeFileURL };
+        let text = unsafe { NSPasteboardTypeString };
+        let eintraege = ablage
+            .pasteboardItems()
+            .expect("die Probenablage traegt Ablageeintraege");
+        assert_eq!(eintraege.len(), 2, "(a) je Eintrag ein Ablageeintrag");
+        for eintrag in eintraege.iter() {
+            assert!(
+                eintrag.types().containsObject(datei_url),
+                "(a) jeder Ablageeintrag traegt `NSPasteboardTypeFileURL`"
+            );
+        }
+
+        assert_eq!(
+            dateiverweise(&ablage),
+            vec![datei.clone(), unterordner.clone()],
+            "(b) beide Pfade in der Reihenfolge der Auswahl"
+        );
+
+        let adresse = |stelle: usize| -> String {
+            eintraege
+                .objectAtIndex(stelle)
+                .stringForType(datei_url)
+                .expect("der Ablageeintrag traegt seine Dateiadresse")
+                .to_string()
+        };
+        assert!(
+            !adresse(0).ends_with('/'),
+            "(c) die Adresse der Datei endet nicht auf `/`: {}",
+            adresse(0)
+        );
+        assert!(
+            adresse(1).ends_with('/'),
+            "(c) die Adresse des Ordners endet auf `/`, wie der Finder sie schreibt: {}",
+            adresse(1)
+        );
+
+        // Die Sorte ist seit macOS 10.14 als veraltet gekennzeichnet; gelesen
+        // wird sie hier gerade deshalb, weil aeltere Leser wie Mail sie fragen.
+        #[allow(deprecated)]
+        let dateinamen = unsafe { objc2_app_kit::NSFilenamesPboardType };
+        let sorten = ablage.types().expect("die Probenablage nennt ihre Sorten");
+        assert!(
+            sorten.containsObject(dateinamen),
+            "(d) der Ablageserver leitet `NSFilenamesPboardType` aus den Dateiverweisen ab; \
+             gefunden: {sorten:?}"
+        );
+        let feld = ablage
+            .propertyListForType(dateinamen)
+            .expect("(d) die Sorte traegt eine Eigenschaftsliste")
+            .downcast::<NSArray>()
+            .expect("(d) die Eigenschaftsliste ist ein Feld");
+        let pfade: Vec<String> = feld
+            .iter()
+            .map(|pfad| {
+                pfad.downcast::<NSString>()
+                    .expect("(d) jedes Glied ist eine Zeichenkette")
+                    .to_string()
+            })
+            .collect();
+        assert_eq!(
+            pfade,
+            vec![
+                datei.to_string_lossy().into_owned(),
+                unterordner.to_string_lossy().into_owned()
+            ],
+            "(d) das Feld nennt genau die zwei vollen Pfade, in dieser Reihenfolge"
+        );
+
+        assert_eq!(
+            eintraege
+                .objectAtIndex(0)
+                .stringForType(text)
+                .map(|namen| namen.to_string())
+                .as_deref(),
+            Some("bericht.txt\nBelege"),
+            "(e) der erste Ablageeintrag traegt die Namenszeilen"
+        );
+        assert!(
+            eintraege.objectAtIndex(1).stringForType(text).is_none(),
+            "(e) der zweite Ablageeintrag traegt keinen Text"
         );
     }
 

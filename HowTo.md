@@ -318,6 +318,38 @@ Hauptmenü, und wer eine Taste will, weist sie in der Belegungsansicht zu.
 
 ---
 
+## Dateien und Ordner kopieren (`cmd+c`, `cmd+x`)
+
+**Mit dem Fokus in der Dateiliste legt `cmd+c` die Einträge selbst in die
+Zwischenablage**, Dateien wie Ordner, ebenso „Bearbeiten › Kopieren“. Betroffen
+sind die markierten Einträge, ohne Markierung der Eintrag unter der Auswahl.
+Die Statuszeile nennt, was abgelegt ist, etwa „kopiert: Bericht.pdf“ oder „3
+Einträge kopiert“.
+
+**Was beim Einfügen mit `cmd+v` entsteht, entscheidet das Programm, in das man
+einfügt.** KRK legt die Einträge in derselben Form ab wie der Finder:
+
+- **im Finder** entstehen Kopien der Dateien und Ordner im Zielordner,
+- **in Mail und anderen Programmen, die Dateien annehmen**, kommen sie als
+  Anhang oder eingefügte Datei an,
+- **in einem Textfeld** stehen die Namen, einer je Zeile.
+
+**`cmd+x` legt dasselbe ab wie `cmd+c`**, und die Statuszeile sagt dazu
+„verschieben tut das Ziel (Finder: opt+cmd+v)“. KRK selbst verschiebt und
+entfernt dabei nichts: im Finder verschiebt `opt+cmd+v` die Einträge, ein
+gewöhnliches `cmd+v` kopiert sie.
+
+**In einem Archiv und in einem Ordner auf einem Server geht das nicht**; die
+Statuszeile sagt es, und die Zwischenablage bleibt, wie sie war (siehe
+„Archive im Dateifenster“ und „Ordner auf einem Server“).
+
+**Pfade als Text kopieren zwei andere Befehle:** `shift+cmd+c` kopiert die
+Pfade der betroffenen Einträge, `opt+cmd+c` den Pfad des angezeigten Ordners.
+Sie legen allein Text ab, und ein Einfügen im Finder legt deshalb keine Datei
+an.
+
+---
+
 ## Eine Datei duplizieren
 
 **Der Eintrag steht allein im Menü der rechten Maustaste über der Dateiliste**
@@ -1842,9 +1874,20 @@ Tabelle** (`ctrl+cmd+e`): `tasks.txt` mit einer Zeile je Aufgabe, `secrets.txt`
 mit sechs Spalten je Eintrag. Wie man die zwei Tabellen bedient, steht am Ende
 dieses Abschnitts.
 
-**Die Kästchen gibt es nur für `tasks.txt` im Notizordner.** Eine `.md`-Datei
-mit `- [ ]` an einem anderen Ort zeigt die Vorschau wie bisher, ohne Kästchen.
-Eine `tasks.txt` in einem anderen Ordner bleibt gewöhnlicher Text.
+**Jede Datei namens `tasks.txt` ist eine Aufgabenliste, an jedem Ort auf dem
+Mac.** Die Vorschau zeigt sie mit Kästchen, und die Formatansicht des Editors
+(`ctrl+cmd+e`) zeigt sie als Aufgabentabelle mit denselben Befehlen wie die
+`tasks.txt` im Notizordner. Der Name muss genau so geschrieben sein: eine
+`Tasks.txt` oder eine `tasks.txt.bak` bleibt gewöhnlicher Text. Eine
+`.md`-Datei mit `- [ ]` zeigt die Vorschau wie bisher, ohne Kästchen. Liegt eine
+`tasks.txt` in einem Archiv, zeigt die Vorschau die Kästchen; der Editor öffnet
+sie dort nicht, so wenig wie in einem Ordner auf einem Server. Hat eine fremde
+`tasks.txt` keine Zeilen in Aufgabenform, ist ihre Tabelle leer, und die
+Rohansicht zeigt den Text unverändert; geschrieben wird allein, was man ändert.
+
+Was am Notizordner hängt, bleibt dort: `f2` legt `tasks.txt` allein im
+Notizordner an, und `secrets.txt` ist allein dort verschlüsselt und durch die
+PIN geschützt. Eine `secrets.txt` an einem anderen Ort ist gewöhnlicher Text.
 
 **Die Zettel des früheren Notizblatts übernimmt KRK nicht mehr.** `note-1.txt`
 und `note-2.txt` bleiben unverändert im Ablageordner liegen (siehe „Wo KRK
@@ -1866,9 +1909,10 @@ schon angelegter Ordner zieht vorher mit seinem Inhalt an das Ziel um. KRK
 behandelt dann das Ziel des Verweises als `~/krkhome/` und legt fehlende
 Dateien dort an. Erkannt wird der Ordner über den Verweis `~/krkhome` und über
 sein Ziel. Ein weiterer Verweis, den man selbst anderswo auf denselben Ordner
-setzt, wird nicht erkannt: dort erscheint `tasks.txt` wie eine gewöhnliche
-Textdatei, eine in `minutes/` angelegte Datei bekommt dort weder Datum noch
-`.md`, und verloren geht nichts.
+setzt, wird nicht erkannt: `tasks.txt` erscheint dort trotzdem als
+Aufgabenliste, weil das für jede `tasks.txt` gilt, aber `secrets.txt` erscheint
+dort wie eine gewöhnliche Textdatei, eine in `minutes/` angelegte Datei bekommt
+dort weder Datum noch `.md`, und verloren geht nichts.
 
 **Auch mit einer eigenen `keymap.toml` heißt der Menüeintrag „Notizordner
 öffnen“.** Der Name eines Befehls kommt aus KRK selbst, in der Sprache, die
@@ -2007,8 +2051,9 @@ nichts ändert sich.
 > alles liegen, und F2 führt zum neuen
 
 Jeder Tab auf dem alten oder dem neuen Ort liest seinen Ordner neu, auch ein
-verdeckter. Die Vorschau zeigt `tasks.txt` ohne neue Auswahl so,
-wie es zum neuen Ort passt: dort gerendert, am alten Ort als Text. **Angelegt
+verdeckter, und die Vorschau lädt eine `tasks.txt` dort ohne neue Auswahl neu;
+gerendert erscheint sie an beiden Orten, weil jede `tasks.txt` eine
+Aufgabenliste ist. **Angelegt
 wird dabei nichts, und kein Tab geht auf.** Was am neuen Ort fehlt, legt erst
 der nächste `f2` an. Ist der gewählte Ordner schon der Notizordner, bleibt alles,
 wie es ist:
@@ -2022,8 +2067,8 @@ Notizordner bleibt, wo er ist“.
 
 **Solange der Editor eine Datei des Notizordners hält, wählt KRK keinen anderen
 Ort.** Gemeint sind `tasks.txt` und `secrets.txt`, am geltenden Ort wie am
-gewählten; das zweite trifft etwa eine `tasks.txt`, die am gewählten Ort noch
-als gewöhnlicher Text offen ist. Die Statuszeile nennt die Datei:
+gewählten; das zweite trifft etwa eine `tasks.txt`, die am gewählten Ort offen
+ist. Die Statuszeile nennt die Datei:
 
 > Zuerst tasks.txt im Editor schließen; solange der Editor eine Datei des
 > Notizordners hält, wählt KRK keinen anderen Ort
@@ -2111,7 +2156,9 @@ arbeitet mit ihren eigenen Vorgaben weiter.
 ### Aufgaben in der Tabelle bearbeiten
 
 **In der Formatansicht des Editors steht `tasks.txt` als Tabelle**, eine Zeile
-je Aufgabe, vorn das Kästchen, dahinter der Text. `ctrl+cmd+e` wechselt
+je Aufgabe, vorn das Kästchen, dahinter der Text. Das gilt für jede Datei
+dieses Namens, im Notizordner wie in jedem anderen Ordner auf dem Mac, und
+alles in diesem Abschnitt wirkt dort genauso. `ctrl+cmd+e` wechselt
 zwischen Tabelle und Rohtext, und der Fokus bleibt dabei im Editor. Die
 Rohansicht zeigt die Datei so, wie sie auf der Platte steht.
 
