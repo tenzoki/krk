@@ -35,8 +35,8 @@ use krk_core::heimordner::eintraege::geheimnisse::{
     self, Feld, Geheimnisentwurf, Geheimnisse, Passwort, Suchfehler,
 };
 use krk_core::heimordner::eintraege::{
-    Abweisung, Aufgaben, Notiz, Notizen, Richtung, aufgabe_in_grundform, aufgaben, aufgabenzeile,
-    ist_themenzeile, notizen,
+    Abweisung, Aufgaben, Kopfzeile, Notiz, Notizen, Richtung, aufgabe_in_grundform, aufgaben,
+    aufgabenzeile, ist_themenzeile, kopfzeile, notizen, ueberschrift_mit_text, ueberschriftzeile,
 };
 use krk_core::heimordner::ort::{
     Notizort, Ortsfehler, abweisungssatz, gehaltene_notizdatei, im_ablageordner, notizort,
@@ -795,19 +795,21 @@ fn die_grundform_ist_bindestrich_und_kleines_x() {
     assert_eq!((gelesen.erledigt, gelesen.text), (false, "rund"));
 }
 
-/// Die Zerlegung: fremde Zeilen haengen an der Aufgabe darueber, der Vorspann
-/// steht fuer sich; in `notes.txt` ist alles nach der Themenzeile Text.
+/// Die Zerlegung: fremde Zeilen haengen am Block darueber, eine Zeile mit `#`
+/// vorn ist ein eigener Block, der Vorspann steht fuer sich; in `secrets.txt`
+/// ist alles nach der Themenzeile Text.
 #[test]
 fn fremde_zeilen_haengen_am_eintrag_darueber() {
-    let aufgaben = Aufgaben::lesen("Vorspann\n- [ ] a\nfremd\n## auch fremd\n* [x] b\n");
+    let aufgaben =
+        Aufgaben::lesen("Vorspann\n- [ ] a\nfremd\n## eigene Zeile\nunter ihr\n* [x] b\n");
     assert_eq!(aufgaben.vorspann(), ["Vorspann\n"]);
-    assert_eq!(aufgaben.bloecke().len(), 2);
-    assert_eq!(aufgaben.bloecke()[0].kopf(), "- [ ] a\n");
+    assert_eq!(aufgaben.bloecke().len(), 3);
+    assert_eq!(aufgaben.bloecke()[0].zeilen(), ["- [ ] a\n", "fremd\n"]);
     assert_eq!(
-        aufgaben.bloecke()[0].anhang(),
-        ["fremd\n", "## auch fremd\n"]
+        aufgaben.bloecke()[1].zeilen(),
+        ["## eigene Zeile\n", "unter ihr\n"]
     );
-    assert_eq!(aufgaben.bloecke()[1].zeilen(), ["* [x] b\n"]);
+    assert_eq!(aufgaben.bloecke()[2].zeilen(), ["* [x] b\n"]);
 
     let notizen = Notizen::lesen("# Titel\n## Eins\n- [ ] kein Eintrag\n### tiefer\n## Zwei\n");
     assert_eq!(notizen.vorspann(), ["# Titel\n"]);
@@ -823,12 +825,12 @@ fn fremde_zeilen_haengen_am_eintrag_darueber() {
 /// fremde Zeile mit, und der Vorspann bleibt oben.
 #[test]
 fn eine_verschobene_aufgabe_nimmt_ihre_fremde_zeile_mit() {
-    let stand = "# Aufgaben\n- [ ] eins\n  gehoert zu eins\n* [X] zwei\n  gehoert zu zwei\n";
+    let stand = "Aufgaben:\n- [ ] eins\n  gehoert zu eins\n* [X] zwei\n  gehoert zu zwei\n";
 
     let hoch = aufgaben::verschieben(stand, 1, Richtung::Hoch).expect("zwei steht nicht oben");
     assert_eq!(
         hoch.text,
-        "# Aufgaben\n* [X] zwei\n  gehoert zu zwei\n- [ ] eins\n  gehoert zu eins\n"
+        "Aufgaben:\n* [X] zwei\n  gehoert zu zwei\n- [ ] eins\n  gehoert zu eins\n"
     );
     assert_eq!(hoch.auswahl, Some(0));
 
@@ -849,6 +851,112 @@ fn am_rand_gibt_es_nichts_zu_verschieben() {
     assert_eq!(aufgaben::verschieben(stand, 1, Richtung::Runter), None);
     assert_eq!(aufgaben::verschieben(stand, 2, Richtung::Hoch), None);
     assert_eq!(aufgaben::verschieben("", 0, Richtung::Runter), None);
+}
+
+/// Die Leseregel vom 261202: jede Zeile, deren erstes Zeichen `#` ist, ist
+/// eine Ueberschrift, gleich wie viele `#` und ob ein Leerzeichen folgt; eine
+/// eingerueckte nicht. Marke und Text trennen sich am Leerraum nach den `#`.
+#[test]
+fn eine_zeile_mit_raute_vorn_ist_eine_ueberschrift() {
+    let gelesen = |zeile| ueberschriftzeile(zeile).map(|u| (u.marke, u.text));
+    assert_eq!(gelesen("# Titel\n"), Some(("# ", "Titel")));
+    assert_eq!(gelesen("## Backend"), Some(("## ", "Backend")));
+    assert_eq!(gelesen("#notiz"), Some(("#", "notiz")));
+    assert_eq!(gelesen("####### sieben"), Some(("####### ", "sieben")));
+    assert_eq!(gelesen("#\t Tab"), Some(("#\t ", "Tab")));
+    assert_eq!(gelesen("#\n"), Some(("#", "")));
+    assert_eq!(gelesen(" # eingerueckt"), None);
+    assert_eq!(gelesen("- [ ] # keine"), None);
+    assert_eq!(gelesen("Text # mitten"), None);
+
+    assert!(matches!(
+        kopfzeile("## a"),
+        Some(Kopfzeile::Ueberschrift(_))
+    ));
+    assert!(matches!(kopfzeile("- [ ] a"), Some(Kopfzeile::Aufgabe(_))));
+    assert_eq!(kopfzeile("fremd"), None);
+}
+
+/// Eine Ueberschrift haengt nie an der Aufgabe darueber, auch im Vorspann
+/// nicht; eine eingerueckte Aufgabe ist ein eigener Block.
+#[test]
+fn eine_ueberschrift_ist_ein_eigener_block() {
+    let aufgaben = Aufgaben::lesen("# Titel\n## Backend\n- [ ] a\n  - [ ] unter a\n#notiz\n");
+    assert_eq!(aufgaben.vorspann(), [] as [&str; 0]);
+    let koepfe: Vec<&str> = aufgaben.bloecke().iter().map(|b| b.kopf()).collect();
+    assert_eq!(
+        koepfe,
+        [
+            "# Titel\n",
+            "## Backend\n",
+            "- [ ] a\n",
+            "  - [ ] unter a\n",
+            "#notiz\n"
+        ]
+    );
+    assert!(aufgaben.bloecke().iter().all(|b| b.anhang().is_empty()));
+}
+
+/// Das Beispiel aus dem Defekt `261202-0609`: „b nach unten“ ueberquert die
+/// Ueberschrift und steht danach im naechsten Abschnitt; kein Byte geht
+/// verloren, und „nach oben“ stellt den alten Stand wieder her.
+#[test]
+fn eine_aufgabe_wandert_ueber_die_ueberschrift_in_den_naechsten_abschnitt() {
+    let stand = "## Backend\n- [ ] a\n- [ ] b\n## Frontend\n- [ ] c\n";
+    let runter = aufgaben::verschieben(stand, 2, Richtung::Runter).expect("b steht nicht unten");
+    assert_eq!(
+        runter.text,
+        "## Backend\n- [ ] a\n## Frontend\n- [ ] b\n- [ ] c\n"
+    );
+    assert_eq!(runter.auswahl, Some(3));
+    let mut alt: Vec<&str> = stand.split_inclusive('\n').collect();
+    let mut neu: Vec<&str> = runter.text.split_inclusive('\n').collect();
+    alt.sort_unstable();
+    neu.sort_unstable();
+    assert_eq!(alt, neu, "dieselben Zeilen, nur umgeordnet");
+
+    let zurueck = aufgaben::verschieben(&runter.text, 3, Richtung::Hoch).expect("zurueck");
+    assert_eq!(zurueck.text, stand);
+
+    // Die Ueberschrift selbst wandert wie ein Eintrag, samt ihrem Anhang.
+    let ueberschrift_hoch =
+        aufgaben::verschieben("- [ ] a\n# Kopf\nAnhang\n", 1, Richtung::Hoch).expect("hoch");
+    assert_eq!(ueberschrift_hoch.text, "# Kopf\nAnhang\n- [ ] a\n");
+}
+
+/// Eine Ueberschrift laesst sich im Text aendern und loeschen; abhaken laesst
+/// sie sich nicht.
+#[test]
+fn eine_ueberschrift_wird_geaendert_und_geloescht_aber_nicht_abgehakt() {
+    let stand = "## Backend\n- [ ] a\n#notiz\n";
+
+    assert_eq!(aufgaben::abhaken(stand, 0), None);
+    assert_eq!(aufgaben::abhaken(stand, 2), None);
+
+    let neu = aufgaben::text_aendern(stand, 0, "Server")
+        .expect("einzeilig")
+        .expect("die Ueberschrift gibt es");
+    assert_eq!(neu.text, "## Server\n- [ ] a\n#notiz\n");
+    assert_eq!(aufgaben::text_aendern(stand, 0, "Backend"), Ok(None));
+
+    // Ohne Leerraum nach der Marke bleibt die Form, solange der Text als
+    // dieser Text zurueckkommt.
+    let ohne = aufgaben::text_aendern(stand, 2, "merken")
+        .expect("einzeilig")
+        .expect("die Ueberschrift gibt es");
+    assert_eq!(ohne.text, "## Backend\n- [ ] a\n#merken\n");
+    assert_eq!(ueberschrift_mit_text("#", "notiz", "#mehr"), "# #mehr");
+    assert_eq!(ueberschrift_mit_text("#", "", "neu"), "# neu");
+    assert_eq!(ueberschrift_mit_text("## ", "alt", ""), "##");
+
+    assert_eq!(
+        aufgaben::text_aendern(stand, 0, "zwei\nZeilen"),
+        Err(Abweisung::UmbruchImAufgabentext)
+    );
+
+    let ohne_kopf = aufgaben::loeschen(stand, 0).expect("die Ueberschrift gibt es");
+    assert_eq!(ohne_kopf.text, "- [ ] a\n#notiz\n");
+    assert_eq!(ohne_kopf.auswahl, Some(0));
 }
 
 /// Der fehlende Schlussumbruch gehoert dem Dateiende: der nach oben gewanderte
@@ -872,7 +980,7 @@ fn der_fehlende_schlussumbruch_bleibt_am_dateiende() {
 /// Ein Stand mit Vorspann, einer grosszuegig geschriebenen Aufgabe, fremden
 /// Zeilen an zwei Aufgaben und einer Grundform-Aufgabe dazwischen.
 const HANDLUNGSSTAND: &str = "\
-# Aufgaben
+Aufgaben:
 - [ ] eins
   gehoert zu eins
 \t* [X] zwei
@@ -907,11 +1015,11 @@ fn hinzufuegen_haengt_eine_offene_aufgabe_ans_ende() {
     let leer = aufgaben::hinzufuegen("", "erste").expect("einzeilig");
     assert_eq!(leer.text, "- [ ] erste\n");
     assert_eq!(leer.auswahl, Some(0));
-    let nur_vorspann = aufgaben::hinzufuegen("# Titel\n", "").expect("leer ist zulaessig");
-    assert_eq!(nur_vorspann.text, "# Titel\n- [ ] \n");
+    let nur_vorspann = aufgaben::hinzufuegen("Titel\n", "").expect("leer ist zulaessig");
+    assert_eq!(nur_vorspann.text, "Titel\n- [ ] \n");
     assert_eq!(nur_vorspann.auswahl, Some(0));
     let gelesen = Aufgaben::lesen(&nur_vorspann.text);
-    assert_eq!(gelesen.vorspann(), ["# Titel\n"]);
+    assert_eq!(gelesen.vorspann(), ["Titel\n"]);
     assert_eq!(
         aufgabenzeile(gelesen.bloecke()[0].kopf()).map(|a| a.text),
         Some("")
@@ -964,7 +1072,7 @@ fn text_aendern_schreibt_allein_die_aufgabenzeile_neu() {
         .expect("die Aufgabe gibt es");
     assert_eq!(
         neu.text,
-        "# Aufgaben\n- [ ] eins\n  gehoert zu eins\n- [x] zwei neu\n- [ ] drei\n  gehoert zu drei\n"
+        "Aufgaben:\n- [ ] eins\n  gehoert zu eins\n- [x] zwei neu\n- [ ] drei\n  gehoert zu drei\n"
     );
     assert_eq!(neu.auswahl, Some(1));
     assert_eq!(abweichende_zeilen(HANDLUNGSSTAND, &neu.text), [3]);
@@ -1035,7 +1143,7 @@ fn loeschen_entfernt_allein_die_aufgabenzeile() {
     let neu = aufgaben::loeschen(HANDLUNGSSTAND, 2).expect("die Aufgabe gibt es");
     assert_eq!(
         neu.text,
-        "# Aufgaben\n- [ ] eins\n  gehoert zu eins\n\t* [X] zwei\n  gehoert zu drei\n"
+        "Aufgaben:\n- [ ] eins\n  gehoert zu eins\n\t* [X] zwei\n  gehoert zu drei\n"
     );
     assert_eq!(neu.auswahl, Some(1));
     let gelesen = Aufgaben::lesen(&neu.text);
@@ -1046,12 +1154,12 @@ fn loeschen_entfernt_allein_die_aufgabenzeile() {
     let erste = aufgaben::loeschen(HANDLUNGSSTAND, 0).expect("die Aufgabe gibt es");
     assert_eq!(
         erste.text,
-        "# Aufgaben\n  gehoert zu eins\n\t* [X] zwei\n- [ ] drei\n  gehoert zu drei\n"
+        "Aufgaben:\n  gehoert zu eins\n\t* [X] zwei\n- [ ] drei\n  gehoert zu drei\n"
     );
     assert_eq!(erste.auswahl, Some(0));
     assert_eq!(
         Aufgaben::lesen(&erste.text).vorspann(),
-        ["# Aufgaben\n", "  gehoert zu eins\n"]
+        ["Aufgaben:\n", "  gehoert zu eins\n"]
     );
 
     // Die letzte und einzige: keine Auswahl bleibt.

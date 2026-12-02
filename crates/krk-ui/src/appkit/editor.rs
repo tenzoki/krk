@@ -91,7 +91,8 @@
 //!
 //! # Zwei Flaechen fuer eine Formatansicht
 //!
-//! **`tasks.txt` im erkannten `~/krkhome/` zeigt die Formatansicht als Tabelle**
+//! **Jede `tasks.txt`, an jedem Ort, zeigt die Formatansicht als Tabelle**, und
+//! ebenso `secrets.txt` im erkannten Notizordner
 //! ([`super::eintragsansicht`]), deckungsgleich mit der Rolle der Textflaeche;
 //! jede andere Datei und jede Datei in der Rohansicht zeigt die Textflaeche.
 //! Welche der beiden zu sehen ist, folgt aus der [`Editorform`], die
@@ -1490,6 +1491,9 @@ pub enum Eintragsantwort {
     Abgehakt,
     /// Die Aufgabe ist wieder offen.
     WiederOffen,
+    /// Gewaehlt ist eine Ueberschrift der Aufgabentabelle, und eine
+    /// Ueberschrift hat kein Kaestchen; abgehakt ist nichts.
+    UeberschriftOhneKaestchen,
     /// Die Aufgabe hat mit ihrer Nachbarin getauscht.
     Verschoben,
     /// Die Aufgabe steht schon zuoberst.
@@ -1544,7 +1548,9 @@ impl Eintragsantwort {
             (Self::Hinzugefuegt, Z) => Text::EintragZeileHinzugefuegt,
             (Self::BearbeitungBegonnen, Z) => Text::EintragZelleBearbeitung,
             (Self::Uebernommen, Z) => Text::EintragZelleUebernommen,
-            (Self::Abgehakt | Self::WiederOffen, Z) => Text::EintragZeileOhneKaestchen,
+            (Self::Abgehakt | Self::WiederOffen | Self::UeberschriftOhneKaestchen, Z) => {
+                Text::EintragZeileOhneKaestchen
+            }
             (Self::Verschoben, Z) => Text::EintragZeileVerschoben,
             (Self::SchonOben, Z) => Text::EintragZeileSchonOben,
             (Self::SchonUnten, Z) => Text::EintragZeileSchonUnten,
@@ -1560,7 +1566,10 @@ impl Eintragsantwort {
             (Self::Uebernommen, A) => Text::EintragAufgabeUebernommen,
             (Self::Uebernommen, G) => Text::EintragGeheimnisUebernommen,
             (Self::Abgehakt, A) => Text::EintragAufgabeAbgehakt,
-            (Self::Abgehakt | Self::WiederOffen, G) => Text::EintragGeheimnisOhneKaestchen,
+            (Self::Abgehakt | Self::WiederOffen | Self::UeberschriftOhneKaestchen, G) => {
+                Text::EintragGeheimnisOhneKaestchen
+            }
+            (Self::UeberschriftOhneKaestchen, A) => Text::EintragUeberschriftOhneKaestchen,
             (Self::WiederOffen, A) => Text::EintragAufgabeWiederOffen,
             (Self::Verschoben, A) => Text::EintragAufgabeVerschoben,
             (Self::Verschoben, G) => Text::EintragGeheimnisVerschoben,
@@ -1700,10 +1709,15 @@ fn handlung_rechnen(
             None,
         ),
         Handlung::Abhaken => {
-            let Some((stelle, neustand)) = gewaehlt
-                .and_then(|stelle| aufgaben::abhaken(stand, stelle).map(|neu| (stelle, neu)))
-            else {
+            let Some(stelle) = gewaehlt else {
                 return ohne_auswahl;
+            };
+            // Eine Ueberschrift hat kein Kaestchen, und der Kern rechnet fuer
+            // sie keinen Umbau (Modulkopf von `heimordner::eintraege`,
+            // „Handlungen“); gesagt wird es trotzdem, weil jede Handlung
+            // antwortet.
+            let Some(neustand) = aufgaben::abhaken(stand, stelle) else {
+                return (antwort(A::UeberschriftOhneKaestchen), None);
             };
             let erledigt = eintragsansicht::aufgabenzeilen(&neustand.text)
                 .get(stelle)
@@ -3314,8 +3328,9 @@ impl Editorbereich {
     ///
     /// `heim` ist der eine geteilte Griff des Anwendungsdelegierten; das
     /// Modell fragt ihn, wenn es eine gelesene Datei uebernimmt, und ordnet
-    /// `tasks.txt` und `secrets.txt` im erkannten `~/krkhome/` damit als
-    /// [`crate::editormodell::Dateityp::Eintraege`] ein.
+    /// `secrets.txt` im erkannten Notizordner damit als
+    /// [`crate::editormodell::Dateityp::Eintraege`] ein; jede `tasks.txt` ist
+    /// das an jedem Ort, auch ohne Notizordner.
     ///
     /// `merker` ist der Schluesselmerker des Prozesses, ebenfalls geteilt;
     /// der Editorbereich liest ihn allein ([`EditorIvars::merker`]).
@@ -4411,8 +4426,9 @@ impl Editorbereich {
         }
     }
 
-    /// Ob der Editor eine Eintragsdatei des Notizordners haelt, gleich in
-    /// welcher Ansicht; der Wert von `Lage::eintragsdatei`.
+    /// Ob der Editor eine Eintragsdatei haelt (`tasks.txt` an jedem Ort,
+    /// `secrets.txt` im Notizordner), gleich in welcher Ansicht; der Wert von
+    /// `Lage::eintragsdatei`.
     ///
     /// Gelesen am Dateityp des Modells, der seit dem Laden feststeht; die
     /// Frage stellt keinen Systemaufruf.
@@ -9672,7 +9688,7 @@ mod tests {
 
     /// `tasks.txt` der Proben: Vorspann, zwei Aufgaben, eine fremde Zeile an
     /// der ersten.
-    const AUFGABEN: &str = "# Aufgaben\n- [ ] Brot\n  fremde Zeile\n- [x] Steuer\n";
+    const AUFGABEN: &str = "Aufgaben:\n- [ ] Brot\n  fremde Zeile\n- [x] Steuer\n";
 
     define_class!(
         /// Ein Glied der Antwortkette, das einen Rueckgaengigverwalter hat.
@@ -11431,6 +11447,46 @@ mod tests {
         assert!(rumpf.contains("editor.meldung_melden(meldung)"), "{rumpf}");
     }
 
+    /// Eine Ueberschrift der Aufgabentabelle (Zeile mit `#` vorn) laesst sich
+    /// nicht abhaken: kein Umbau, und die Antwort sagt warum. Verschieben und
+    /// Loeschen wirken an ihr wie an einer Aufgabe.
+    #[test]
+    fn eine_ueberschrift_wird_nicht_abgehakt_aber_verschoben_und_geloescht() {
+        use Eintragsantwort as A;
+        let stand = "## Backend\n- [ ] a\n- [ ] b\n## Frontend\n- [ ] c\n";
+        let antwort = |antwort| Editormeldung::Eintrag(Eintragsart::Aufgaben, antwort);
+
+        assert_eq!(
+            handlung_rechnen(stand, Eintragsart::Aufgaben, Handlung::Abhaken, Some(3)),
+            (antwort(A::UeberschriftOhneKaestchen), None)
+        );
+        assert!(
+            A::UeberschriftOhneKaestchen
+                .text(Eintragsart::Aufgaben)
+                .contains("Überschrift")
+        );
+
+        let (meldung, neu) = handlung_rechnen(
+            stand,
+            Eintragsart::Aufgaben,
+            Handlung::Verschieben(Richtung::Runter),
+            Some(2),
+        );
+        assert_eq!(meldung, antwort(A::Verschoben));
+        assert_eq!(
+            neu.map(|neu| neu.text).as_deref(),
+            Some("## Backend\n- [ ] a\n## Frontend\n- [ ] b\n- [ ] c\n")
+        );
+
+        let (meldung, neu) =
+            handlung_rechnen(stand, Eintragsart::Aufgaben, Handlung::Loeschen, Some(3));
+        assert_eq!(meldung, antwort(A::Geloescht));
+        assert_eq!(
+            neu.map(|neu| neu.text).as_deref(),
+            Some("## Backend\n- [ ] a\n- [ ] b\n- [ ] c\n")
+        );
+    }
+
     /// Jede Handlung rechnet ueber den Kern und antwortet: mit Umbau, wo sie
     /// etwas aendert, ohne, wo sie nichts tun kann, und nie kommentarlos.
     #[test]
@@ -11448,7 +11504,7 @@ mod tests {
         assert_eq!(
             text.as_deref(),
             Some(concat!(
-                "# Aufgaben\n- [ ] Brot\n  fremde Zeile\n- [x] Steuer\n",
+                "Aufgaben:\n- [ ] Brot\n  fremde Zeile\n- [x] Steuer\n",
                 "- [ ] \n"
             ))
         );
@@ -11464,7 +11520,7 @@ mod tests {
         assert_eq!(umbau(Handlung::Abhaken, Some(1)).0, antwort(A::WiederOffen));
         assert_eq!(
             umbau(Handlung::Abhaken, Some(1)).1.as_deref(),
-            Some("# Aufgaben\n- [ ] Brot\n  fremde Zeile\n- [ ] Steuer\n")
+            Some("Aufgaben:\n- [ ] Brot\n  fremde Zeile\n- [ ] Steuer\n")
         );
         assert_eq!(
             umbau(Handlung::Verschieben(Richtung::Hoch), Some(0)),
@@ -11478,13 +11534,13 @@ mod tests {
             umbau(Handlung::Verschieben(Richtung::Runter), Some(0))
                 .1
                 .as_deref(),
-            Some("# Aufgaben\n- [x] Steuer\n- [ ] Brot\n  fremde Zeile\n")
+            Some("Aufgaben:\n- [x] Steuer\n- [ ] Brot\n  fremde Zeile\n")
         );
         assert_eq!(
             umbau(Handlung::Loeschen, Some(0)),
             (
                 antwort(A::Geloescht),
-                Some("# Aufgaben\n  fremde Zeile\n- [x] Steuer\n".to_owned())
+                Some("Aufgaben:\n  fremde Zeile\n- [x] Steuer\n".to_owned())
             )
         );
         assert_eq!(

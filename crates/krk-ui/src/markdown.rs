@@ -261,11 +261,18 @@
 //! [`Lesart::Markdown`] ist der Grundumfang von CommonMark mit genau einem
 //! Merkmal der Kiste, `ENABLE_TABLES` (seit dem Arbeitspaket
 //! `261031-1645-markdown-vorschau-richtet-tabellenspalten-aus`), und so bleibt
-//! es fuer jede Markdown-Datei. [`Lesart::Eintragsdatei`] gilt allein
-//! `tasks.txt` im erkannten `~/krkhome/` (C4 des
-//! Arbeitspakets `260925-2356-f2-oeffnet-krkhome-statt-notizfenster`; bis zum
-//! 261111 auch `notes.txt`, die seitdem gewoehnlicher Text ist) und
-//! schaltet dazu genau ein Merkmal hinzu, `ENABLE_TASKLISTS`. **Welche Lesart gilt,
+//! es fuer jede Markdown-Datei. [`Lesart::Eintragsdatei`] gilt jeder Datei
+//! namens `tasks.txt`, an jedem Ort (seit `d51ce5d7`; zuerst allein der im
+//! erkannten `~/krkhome/`, C4 des Arbeitspakets
+//! `260925-2356-f2-oeffnet-krkhome-statt-notizfenster`, und bis zum 261111
+//! auch `notes.txt`, die seitdem gewoehnlicher Text ist), und
+//! schaltet dazu genau ein Merkmal hinzu, `ENABLE_TASKLISTS`. **Dazu gilt in
+//! ihr die Leseregel vom 261202**: jede Zeile, deren erstes Zeichen `#` ist,
+//! steht als eigene fette Zeile da, ohne Kaestchen und ohne ihre `#`, ob die
+//! Kiste sie als Ueberschrift laese oder nicht (`#notiz`, sieben `#`), und
+//! nie als Fortsetzung der Aufgabe darueber ([`ereignisse`]); die Regel selbst
+//! steht einmal, in `krk_core::heimordner::eintraege::ueberschriftzeile`, und
+//! die Tabelle des Editors liest dieselbe. **Welche Lesart gilt,
 //! entscheidet der Dateityp und nicht diese Datei** ([`Lesart::von_dateityp`]);
 //! eine `.md` mit `- [ ]` an anderem Ort erscheint deshalb wie vor dieser
 //! Arbeit.
@@ -358,7 +365,8 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use krk_core::heimordner::Sonderdatei;
-use pulldown_cmark::{Alignment, Event, Options, Parser, Tag};
+use krk_core::heimordner::eintraege::ueberschriftzeile;
+use pulldown_cmark::{Alignment, CowStr, Event, Options, Parser, Tag, TagEnd};
 
 use crate::editormodell::Dateityp;
 use crate::hervorhebung::{
@@ -374,8 +382,8 @@ use crate::hervorhebung::{
 pub enum Lesart {
     /// Der Grundumfang von CommonMark mit Tabellen, fuer jede Markdown-Datei.
     Markdown,
-    /// Dazu die Aufgabenkaestchen, allein fuer `tasks.txt` im erkannten
-    /// Ordner.
+    /// Dazu die Aufgabenkaestchen und die fetten Zeilen mit `#` vorn, fuer
+    /// jede Datei namens `tasks.txt`.
     Eintragsdatei,
 }
 
@@ -774,7 +782,7 @@ pub fn rendern(quelle: &str, tafel: Tafel, lesart: Lesart) -> Gerendert {
     // immer einen Text. Eine Schleife statt eines zweiten Rufs mit Abbruchpfad,
     // damit kein `expect` an einer Stelle steht, die nie erreicht wird.
     loop {
-        if let Some(gerendert) = durchgang(quelle, tafel, optionen, grenze) {
+        if let Some(gerendert) = durchgang(quelle, tafel, lesart, optionen, grenze) {
             return gerendert;
         }
         optionen.remove(Options::ENABLE_TABLES);
@@ -790,11 +798,12 @@ pub fn rendern(quelle: &str, tafel: Tafel, lesart: Lesart) -> Gerendert {
 fn durchgang(
     quelle: &str,
     tafel: Tafel,
+    lesart: Lesart,
     optionen: Options,
     grenze: Option<usize>,
 ) -> Option<Gerendert> {
     let mut zerlegung = Zerlegung::neu(quelle, linkfarbe(tafel));
-    let mut ereignisse = Parser::new_ext(quelle, optionen).into_offset_iter();
+    let mut ereignisse = ereignisse(quelle, lesart, optionen);
     while let Some((ereignis, bereich)) = ereignisse.next() {
         // Der erste Satz der Deckung, vor jedem Ereignis und ohne seine Art zu
         // kennen: was seit dem letzten Stand ungelesen blieb, steht da.
@@ -904,6 +913,127 @@ fn durchgang(
         }
     }
     Some(zerlegung.abschliessen())
+}
+
+/// Die Ereignisse der Quelle, jedes mit seinem Quellbereich.
+///
+/// Unter [`Lesart::Markdown`] allein die der Kiste ueber die ganze Quelle.
+/// Unter [`Lesart::Eintragsdatei`] gilt zuerst die Leseregel von `tasks.txt`
+/// (Modulkopf, „Zwei Lesarten“): jede Zeile, deren erstes Zeichen `#` ist, ist
+/// eine eigene fette Zeile. Die Quelle zerfaellt dafuer in [`Stueck`]e; die
+/// Stuecke dazwischen liest die Kiste wie bisher, je fuer sich und mit ihren
+/// Bereichen auf die ganze Quelle verschoben, und fuer jede Zeile mit `#` vorn
+/// entsteht die Ereignisfolge eines Absatzes mit starker Betonung ueber ihren
+/// Text. Der Durchgang sieht damit keine neue Art Ereignis, und die Kachelung
+/// haelt aus demselben Grund wie fuer jede andere Quelle.
+fn ereignisse<'q>(
+    quelle: &'q str,
+    lesart: Lesart,
+    optionen: Options,
+) -> Box<dyn Iterator<Item = (Event<'q>, Range<usize>)> + 'q> {
+    match lesart {
+        Lesart::Markdown => kiste_lesen(quelle, 0..quelle.len(), optionen),
+        Lesart::Eintragsdatei => Box::new(
+            stuecke_der_eintragsdatei(quelle)
+                .into_iter()
+                .flat_map(move |stueck| stueck.ereignisse(quelle, optionen)),
+        ),
+    }
+}
+
+/// Ein Stueck der Quelle einer Eintragsdatei.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Stueck {
+    /// Ein Bereich, den die Kiste als Markdown liest.
+    Markdown(Range<usize>),
+    /// Eine Zeile mit `#` vorn: `zeile` ohne ihren Umbruch, `text` ohne die
+    /// `#` und den Leerraum danach.
+    Kopfzeile {
+        /// Die ganze Zeile ohne Umbruch.
+        zeile: Range<usize>,
+        /// Ihr Text.
+        text: Range<usize>,
+    },
+}
+
+impl Stueck {
+    /// Die Ereignisse dieses Stuecks, mit Bereichen in der ganzen Quelle.
+    fn ereignisse<'q>(
+        self,
+        quelle: &'q str,
+        optionen: Options,
+    ) -> Box<dyn Iterator<Item = (Event<'q>, Range<usize>)> + 'q> {
+        match self {
+            Stueck::Markdown(bereich) => kiste_lesen(quelle, bereich, optionen),
+            Stueck::Kopfzeile { zeile, text } => {
+                let mut folge = vec![(Event::Start(Tag::Paragraph), zeile.clone())];
+                // Eine Zeile aus nichts als `#` hat keinen Text; ihr Absatz
+                // gibt dann seinen Quellbereich woertlich heraus (Satz 3 der
+                // Deckung im Modulkopf).
+                if !text.is_empty() {
+                    let inhalt = CowStr::Borrowed(&quelle[text.clone()]);
+                    folge.push((Event::Start(Tag::Strong), text.clone()));
+                    folge.push((Event::Text(inhalt), text.clone()));
+                    folge.push((Event::End(TagEnd::Strong), text));
+                }
+                folge.push((Event::End(TagEnd::Paragraph), zeile));
+                Box::new(folge.into_iter())
+            }
+        }
+    }
+}
+
+/// Der Ereignisstrom der Kiste ueber `bereich` der Quelle, die Bereiche auf
+/// die ganze Quelle verschoben.
+///
+/// **Die eine Stelle, an der die Kiste liest**, fuer beide Lesarten; die Probe
+/// `genau_ein_durchgang_liest_die_markdown_quelle` zaehlt sie. Unter
+/// [`Lesart::Eintragsdatei`] liest sie je Stueck einen anderen Bereich, und
+/// jedes Byte liest sie dabei hoechstens einmal.
+fn kiste_lesen<'q>(
+    quelle: &'q str,
+    bereich: Range<usize>,
+    optionen: Options,
+) -> Box<dyn Iterator<Item = (Event<'q>, Range<usize>)> + 'q> {
+    let versatz = bereich.start;
+    Box::new(
+        Parser::new_ext(&quelle[bereich], optionen)
+            .into_offset_iter()
+            .map(move |(ereignis, innen)| (ereignis, innen.start + versatz..innen.end + versatz)),
+    )
+}
+
+/// Die Quelle einer Eintragsdatei in Stuecke zerlegt, nach der einen
+/// Leseregel `krk_core::heimordner::eintraege::ueberschriftzeile`: jede Zeile
+/// mit `#` vorn ist eine [`Stueck::Kopfzeile`], alles zwischen ihnen ein
+/// [`Stueck::Markdown`].
+///
+/// **Die Regel gilt auch innerhalb eines Quelltextblocks**, denn die Tabelle
+/// des Editors liest dieselbe Datei ohne Markdown und muss dieselben Zeilen
+/// als Ueberschrift zeigen wie die Vorschau.
+fn stuecke_der_eintragsdatei(quelle: &str) -> Vec<Stueck> {
+    let mut stuecke = Vec::new();
+    let mut anfang = 0;
+    let mut stelle = 0;
+    for zeile in quelle.split_inclusive('\n') {
+        let ende = stelle + zeile.len();
+        if let Some(ueberschrift) = ueberschriftzeile(zeile) {
+            if anfang < stelle {
+                stuecke.push(Stueck::Markdown(anfang..stelle));
+            }
+            let ohne_umbruch = stelle + zeile.strip_suffix('\n').unwrap_or(zeile).len();
+            stuecke.push(Stueck::Kopfzeile {
+                zeile: stelle..ohne_umbruch,
+                text: stelle + ueberschrift.marke.len()..ohne_umbruch,
+            });
+            anfang = ende;
+        }
+        stelle = ende;
+    }
+    if anfang < quelle.len() {
+        stuecke.push(Stueck::Markdown(anfang..quelle.len()));
+    }
+    stuecke
 }
 
 /// Was aus einem Element wird.
@@ -1093,7 +1223,9 @@ const ZELLENGRENZE: usize = 20_000;
 /// zweites Mal da. Gezaehlt wird die Tiefe, damit ein verschachteltes Element
 /// nicht das falsche Ende trifft; die Kiste sagt zu, dass Anfang und Ende
 /// ausgeglichen sind.
-fn bis_zum_ende_ueberspringen(ereignisse: &mut pulldown_cmark::OffsetIter<'_>) {
+fn bis_zum_ende_ueberspringen<'q>(
+    ereignisse: &mut impl Iterator<Item = (Event<'q>, Range<usize>)>,
+) {
     let mut tiefe = 1usize;
     for (ereignis, _) in ereignisse.by_ref() {
         match ereignis {
@@ -3404,9 +3536,9 @@ mod tests {
         // Kopf 2, kurze Zeile 1 + 1 angehaengte, lange Zeile 2 von 3.
         let quelle = "| a | b |\n|---|---|\n| 1 |\n| x | y | z |\n";
         let optionen = Lesart::Markdown.optionen();
-        assert!(durchgang(quelle, Tafel::Hell, optionen, Some(6)).is_some());
-        assert!(durchgang(quelle, Tafel::Hell, optionen, Some(5)).is_none());
-        assert!(durchgang(quelle, Tafel::Hell, optionen, None).is_some());
+        assert!(durchgang(quelle, Tafel::Hell, Lesart::Markdown, optionen, Some(6)).is_some());
+        assert!(durchgang(quelle, Tafel::Hell, Lesart::Markdown, optionen, Some(5)).is_none());
+        assert!(durchgang(quelle, Tafel::Hell, Lesart::Markdown, optionen, None).is_some());
     }
 
     /// Das dritte Abnahmekriterium von C4, erster Fall: ein Bild erscheint als
@@ -4313,6 +4445,62 @@ mod tests {
                 assert_eq!(ergebnis.quellbezug.quelltext(stelle), zeile, "{quelle:?}");
             }
         }
+    }
+
+    /// Die Leseregel vom 261202 in der Vorschau: jede Zeile mit `#` vorn steht
+    /// als eigene Zeile da, fett ueber ihren Text, ohne Kaestchen und ohne ihre
+    /// `#`, auch wenn die Kiste sie nicht als Ueberschrift liest (`#notiz`)
+    /// und auch unmittelbar unter einer Aufgabe, wo sie sonst deren faule
+    /// Fortsetzung waere. Die Kachelung haelt, und die Auswahl ueber alles
+    /// liefert die Quelle.
+    #[test]
+    fn eine_zeile_mit_raute_vorn_steht_fett_und_ohne_kaestchen_da() {
+        let quelle = "## Backend\n- [ ] a\n#notiz\n- [x] b\n####### sieben\n#\n";
+        let ergebnis = als_eintragsdatei(quelle);
+        assert_eq!(
+            ergebnis.text,
+            "Backend\n\n☐ a\n\nnotiz\n\n☑ b\n\nsieben\n\n#"
+        );
+        let fett: Vec<String> = stellen(&ergebnis, Auszeichnung::StarkeBetonung)
+            .into_iter()
+            .map(|(anfang, laenge)| stueck(&ergebnis.text, anfang, laenge))
+            .collect();
+        assert_eq!(fett, ["Backend", "notiz", "sieben"]);
+        assert!(stellen(&ergebnis, Auszeichnung::Ueberschrift { stufe: 2 }).is_empty());
+        assert_eq!(
+            ergebnis
+                .quellbezug
+                .quelltext(0..ergebnis.formatierung.laenge),
+            quelle
+        );
+        // Unter `Lesart::Markdown` bleibt `## Backend` eine Ueberschrift.
+        let markdown = rendern(quelle, Tafel::Hell, Lesart::Markdown);
+        assert_eq!(
+            stellen(&markdown, Auszeichnung::Ueberschrift { stufe: 2 }).len(),
+            1
+        );
+    }
+
+    /// Die Zerlegung in Stuecke: die Zeilen mit `#` vorn fuer sich, alles
+    /// dazwischen zusammen, und eine eingerueckte Raute ist keine Kopfzeile.
+    #[test]
+    fn die_eintragsdatei_zerfaellt_an_den_zeilen_mit_raute_vorn() {
+        let quelle = "- [ ] a\n# Kopf\n  # eingerueckt\n- [ ] b";
+        assert_eq!(
+            stuecke_der_eintragsdatei(quelle),
+            [
+                Stueck::Markdown(0..8),
+                Stueck::Kopfzeile {
+                    zeile: 8..14,
+                    text: 10..14
+                },
+                Stueck::Markdown(15..quelle.len()),
+            ]
+        );
+        assert_eq!(
+            stuecke_der_eintragsdatei("- [ ] a\n"),
+            [Stueck::Markdown(0..8)]
+        );
     }
 
     /// Ein Dateityp wird an genau einer Stelle zur Lesart, und allein

@@ -363,9 +363,11 @@ impl Ansicht {
 
 /// Was die Formatansicht ueber die gehaltene Datei **aus ihrem Pfad** weiss.
 ///
-/// # Die Eintragsdateien in `~/krkhome/`
+/// # Die Eintragsdateien
 ///
-/// `tasks.txt` und `secrets.txt` im erkannten Heimordner sind ein eigener Wert,
+/// Jede Datei namens `tasks.txt`, an jedem Ort, und `secrets.txt` im
+/// erkannten Notizordner (Schutz und PIN haengen allein an ihm) sind ein
+/// eigener Wert,
 /// [`Dateityp::Eintraege`], und **keine zweite Endungsregel**: sie tragen die
 /// Endung `.txt` und waeren nach der Endung `Sonstiges`. `notes.txt` und
 /// `appointments.md` waren es bis zum 261111 ebenso; seitdem sind sie dort
@@ -448,7 +450,8 @@ impl Dateityp {
 /// Die Art Trenntext, die der Name dieser Datei meint (E1), am Namen und
 /// ohne Systemaufruf, ueber die eine Stelle `trenntext::Art::aus_namen`.
 ///
-/// **Eine Eintragsdatei des Notizordners ist nie Trenntext**: sie wird zuerst
+/// **Eine Eintragsdatei (`tasks.txt` an jedem Ort, `secrets.txt` im
+/// Notizordner) ist nie Trenntext**: sie wird zuerst
 /// erkannt, wie E1 es verlangt, und keiner ihrer Namen traegt heute eine
 /// dieser Endungen; die Regel steht trotzdem hier, damit ein spaeterer Name
 /// sie nicht unterlaeuft.
@@ -1251,7 +1254,8 @@ pub struct Editormodell {
     typ: Dateityp,
     /// Ob die Datei nach ihrer Endung CSV oder TSV ist (E1 des Plans
     /// `261018-0822_*_plan-csv-und-tsv-als-tabelle-in-vorschau-und-editor.md`);
-    /// `None` fuer jede andere und fuer jede Eintragsdatei des Notizordners.
+    /// `None` fuer jede andere und fuer jede Eintragsdatei (`tasks.txt` an
+    /// jedem Ort, `secrets.txt` im Notizordner).
     ///
     /// **Ein Feld neben [`Self::typ`] und kein Wert von [`Dateityp`]**, anders
     /// als der Plan es vorschlug: [`Dateityp`] fragt auch die Vorschau, und
@@ -2761,7 +2765,7 @@ mod tests {
     fn ein_uebernommener_zellentext_steht_nach_dem_sichern_in_der_datei() {
         use krk_core::heimordner::eintraege::aufgaben;
         let ordner = Pruefordner::neu("zellentext");
-        let vorher = "# Aufgaben\n- [ ] Brot\n  fremde Zeile\n* [X] Steuer\n";
+        let vorher = "Aufgaben:\n- [ ] Brot\n  fremde Zeile\n* [X] Steuer\n";
         let pfad = ordner.datei("tasks.txt", vorher);
         let mut modell = geoeffnet(&pfad);
 
@@ -2772,7 +2776,7 @@ mod tests {
         assert_eq!(modell.sichern(), Sicherungsausgang::Gesichert(pfad.clone()));
         assert_eq!(
             std::fs::read_to_string(&pfad).expect("die Datei ist nach dem Sichern lesbar"),
-            "# Aufgaben\n- [ ] Brot und Butter\n  fremde Zeile\n* [X] Steuer\n"
+            "Aufgaben:\n- [ ] Brot und Butter\n  fremde Zeile\n* [X] Steuer\n"
         );
     }
 

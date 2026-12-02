@@ -1447,6 +1447,9 @@ pub enum Text {
     EintragAufgabeAbgehakt,
     /// `Eintragsantwort::Abgehakt` und `WiederOffen` in der Geheimnistabelle.
     EintragGeheimnisOhneKaestchen,
+    /// `Eintragsantwort::UeberschriftOhneKaestchen`: abgehakt werden sollte
+    /// eine Ueberschrift der Aufgabentabelle.
+    EintragUeberschriftOhneKaestchen,
     /// `Eintragsantwort::WiederOffen`, Aufgaben.
     EintragAufgabeWiederOffen,
     /// `Eintragsantwort::Verschoben`, Aufgaben.
@@ -1908,7 +1911,7 @@ pub enum Text {
 
 impl Text {
     /// Alle Schluessel, in der Reihenfolge der Aufzaehlung.
-    pub const ALLE: [Text; 769] = [
+    pub const ALLE: [Text; 770] = [
         Text::WirkungsbereichDateifenster,
         Text::WirkungsbereichLeiste,
         Text::WirkungsbereichDateibereiche,
@@ -2499,6 +2502,7 @@ impl Text {
         Text::EintragGeheimnisUebernommen,
         Text::EintragAufgabeAbgehakt,
         Text::EintragGeheimnisOhneKaestchen,
+        Text::EintragUeberschriftOhneKaestchen,
         Text::EintragAufgabeWiederOffen,
         Text::EintragAufgabeVerschoben,
         Text::EintragGeheimnisVerschoben,

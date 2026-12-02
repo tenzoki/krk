@@ -1853,8 +1853,24 @@ KRK mit einer PIN; davon handelt der letzte Teil dieses Abschnitts.
 ```
 
 KRK liest großzügig: `- [X]`, `* [ ]`, `* [x]` und eingerückte Aufgaben gelten
-ebenso. Eine Zeile, die keiner dieser Formen folgt, bleibt erhalten. In
-`tasks.txt` gehört sie zur Aufgabe über ihr, wie die Werkstattzeile im Beispiel.
+ebenso. Eine eingerückte Aufgabe ist eine Aufgabe für sich und gehört nicht zur
+Aufgabe über ihr. Eine Zeile, die keiner dieser Formen folgt, bleibt erhalten.
+In `tasks.txt` gehört sie zur Zeile über ihr, wie die Werkstattzeile im
+Beispiel.
+
+**Eine Zeile, die mit `#` beginnt, ist eine Überschrift.** Das gilt für
+`# Titel`, `## Backend` und ebenso für `#Notiz` oder einen Kommentar wie
+`# erst nach Ostern`, gleich wie viele `#` dastehen. Das `#` muss das erste
+Zeichen der Zeile sein; eine eingerückte Zeile mit `#` ist keine Überschrift.
+Eine Überschrift gehört nie zur Aufgabe über ihr, sondern steht für sich:
+
+```text
+## Backend
+- [ ] Datenbank sichern
+- [ ] Protokolle aufräumen
+## Frontend
+- [ ] Knöpfe beschriften
+```
 
 **Die Vorschau zeigt `tasks.txt` gerendert.** Jede Aufgabe trägt ein
 Kästchen: ☐ für offen, ☑ für erledigt, in der Reihenfolge der Datei. Das
@@ -1863,7 +1879,10 @@ stehen. Die Vorschau liest nur: ein Klick auf das Kästchen hakt nichts ab, und
 die Datei wird dabei nicht geschrieben. Abgehakt wird im Editor, in der
 Aufgabentabelle (siehe unten).
 
-Eine Zeile ohne Eintragsform erscheint in der Vorschau als gewöhnlicher Text.
+Eine Überschrift steht in der Vorschau als eigene fette Zeile da, ohne
+Kästchen und ohne die `#` davor.
+
+Eine andere Zeile ohne Eintragsform erscheint in der Vorschau als gewöhnlicher Text.
 Wo sie steht, entscheidet, wie: unmittelbar unter einer Aufgabe zeigt die
 Vorschau sie als Fortsetzungszeile dieser Aufgabe, so wie die Werkstattzeile im
 Beispiel. Mit einer Leerzeile davor steht sie als eigener Absatz. KRK folgt
@@ -2162,11 +2181,26 @@ alles in diesem Abschnitt wirkt dort genauso. `ctrl+cmd+e` wechselt
 zwischen Tabelle und Rohtext, und der Fokus bleibt dabei im Editor. Die
 Rohansicht zeigt die Datei so, wie sie auf der Platte steht.
 
-**Die Tabelle zeigt allein die Aufgaben.** Eine Zeile ohne Aufgabenform, wie die
-Werkstattzeile im Beispiel oben, sieht man nur in der Rohansicht. Verloren geht
-sie trotzdem nicht. Beim Verschieben wandert sie mit ihrer Aufgabe. Beim Löschen
-bleibt sie stehen und gehört danach zur Aufgabe darüber, bei der ersten Aufgabe
-zum Anfang der Datei.
+**Die Tabelle zeigt die Aufgaben und die Überschriften.** Eine Überschrift, also
+eine Zeile, die mit `#` beginnt, steht als eigene Zeile in Fettschrift da, ohne
+Kästchen und ohne die `#` davor. Man bearbeitet, löscht und verschiebt sie wie
+eine Aufgabe; abhaken lässt sie sich nicht, und `shift+cmd+x` sagt dann in der
+Statuszeile, dass eine Überschrift kein Kästchen hat. Ändert man ihren Text,
+bleiben die `#` davor, wie sie waren.
+
+Jede andere Zeile ohne Aufgabenform, wie die Werkstattzeile im Beispiel oben,
+sieht man nur in der Rohansicht. Verloren geht sie trotzdem nicht. Beim
+Verschieben wandert sie mit der Aufgabe oder Überschrift über ihr. Beim Löschen
+bleibt sie stehen und gehört danach zur Zeile darüber, bei der ersten zum
+Anfang der Datei.
+
+**Eine Aufgabe, die man über eine Überschrift hinweg verschiebt, wechselt den
+Abschnitt.** Steht im Beispiel oben „Protokolle aufräumen“ gewählt, setzt
+`opt+cmd+down` sie unter „Frontend“: die Überschrift rückt eine Stelle nach
+oben, die Aufgabe steht jetzt als erste im nächsten Abschnitt. Es geht dabei
+nichts verloren, und `cmd+z` nimmt es zurück. **Eine eingerückte Aufgabe wandert
+nicht mit ihrer Oberaufgabe**, denn sie ist eine eigene Zeile der Tabelle; wer
+eine Gruppe als Ganzes umordnen will, tut das in der Rohansicht.
 
 | Griff | Wirkung |
 |---|---|

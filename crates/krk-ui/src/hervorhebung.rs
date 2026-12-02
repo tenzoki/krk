@@ -504,7 +504,8 @@ fn sprache_fuer(pfad: Option<&Path>) -> Option<&'static SyntaxReference> {
 /// zwei Antworten nebeneinander waeren eine Datei mit fester Schrift ohne
 /// Einfaerbung oder umgekehrt.
 ///
-/// **`tasks.txt` aus `~/krkhome/` ist Markdown**, obwohl sie `.txt`
+/// **Jede Datei namens `tasks.txt` ist Markdown**, an jedem Ort (seit
+/// `d51ce5d7`, zuvor allein die aus `~/krkhome/`), obwohl sie `.txt`
 /// heisst: die Vorschau rendert sie, und die Formatansicht des Editors zeigt
 /// sie bis zur Tabellenform ebenso. `notes.txt` war es bis zum 261111 ebenso
 /// und ist seitdem `Sonstiges` wie jede andere `.txt` (Schritt 2.1 des Arbeitspakets
@@ -1760,7 +1761,7 @@ mod tests {
         assert!(formatierung.auszeichnungen.is_empty());
     }
 
-    /// `tasks.txt` aus `~/krkhome/` zeigt die Formatansicht als
+    /// Eine `tasks.txt`, an jedem Ort, zeigt die Formatansicht als
     /// Markdown, mit ihren Ueberschriften, obwohl ihre Endung
     /// `.txt` ist; dieselbe Datei nach der Endung bekaeme keine (Schritt 2.1).
     /// So steht seit dem 261111 `notes.txt` da, die keine Eintragsdatei mehr

@@ -880,6 +880,7 @@ pub(in super::super) const fn text(schluessel: Text) -> &'static str {
         Text::EintragGeheimnisUebernommen => "entry accepted",
         Text::EintragAufgabeAbgehakt => "task checked off",
         Text::EintragGeheimnisOhneKaestchen => "an entry has no checkbox",
+        Text::EintragUeberschriftOhneKaestchen => "a heading has no checkbox",
         Text::EintragAufgabeWiederOffen => "task open again",
         Text::EintragAufgabeVerschoben => "task moved",
         Text::EintragGeheimnisVerschoben => "entry moved",

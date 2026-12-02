@@ -1,7 +1,11 @@
-//! Die Eintragsansicht: `tasks.txt` und `secrets.txt` aus dem
-//! erkannten `~/krkhome/` als Tabelle in der Formatansicht des Editors (C6 und
-//! C5 des Arbeitspakets `260925-2356-f2-oeffnet-krkhome-statt-notizfenster`),
-//! dazu die Tabelle einer CSV- oder TSV-Datei.
+//! Die Eintragsansicht: jede Datei namens `tasks.txt`, an jedem Ort (seit
+//! `d51ce5d7`), und `secrets.txt` aus dem erkannten Notizordner (ab Werk
+//! `~/krkhome/`) als Tabelle in der Formatansicht des Editors (C6 und C5 des
+//! Arbeitspakets `260925-2356-f2-oeffnet-krkhome-statt-notizfenster`), dazu
+//! die Tabelle einer CSV- oder TSV-Datei. In der Aufgabentabelle ist jede
+//! Zeile mit `#` vorn eine eigene Zeile, fett und ohne Kaestchen
+//! ([`Eintragszeile::ueberschrift`]; die Leseregel steht im Modulkopf von
+//! `krk_core::heimordner::eintraege`).
 //! Bis zum 261111 zeigte sie daneben `notes.txt` als Notiztabelle mit den
 //! Spalten Thema und Notiz und `appointments.md` als Termintabelle, nach dem
 //! Datum geordnet; beide sind gefallen (Schritte 3 und 4 des Plans
@@ -265,7 +269,8 @@
 //! `setDrawsBackground:`, `stringValue`, `setStringValue:`,
 //! `setRefusesFirstResponder:`, `isFieldEditor` (`NSText.h:93`), `string`,
 //! `delegate`, `isDescendantOf:`, `window`, `firstResponder`, `makeFirstResponder:`,
-//! `object`, `systemFontOfSize:`, `smallSystemFontSize`, `systemFontSize`,
+//! `object`, `systemFontOfSize:`, `boldSystemFontOfSize:` (fuer die
+//! Ueberschriften der Aufgabentabelle), `smallSystemFontSize`, `systemFontSize`,
 //! `indexSetWithIndex:`, `tableColumns`, `removeTableColumn:`, `setTitle:`,
 //! `setWidth:`, `setMinWidth:`, `width`, `identifier`, `columnWithIdentifier:`,
 //! `sizeLastColumnToFit`, `setColumnAutoresizingStyle:`, `headerView`,
@@ -388,7 +393,7 @@ use objc2_foundation::{
 };
 
 use krk_core::heimordner::eintraege::geheimnisse::{Feld, Geheimnisse};
-use krk_core::heimordner::eintraege::{Aufgaben, aufgabenzeile};
+use krk_core::heimordner::eintraege::{Aufgaben, Kopfzeile, kopfzeile};
 use krk_core::sprache::{Text, text};
 use krk_core::tasten::{ModMaske, Tastendruck};
 use krk_core::trenntext::{self, Satzindex, Zellbereich};
@@ -931,32 +936,45 @@ pub fn naechste_zelle(zelle: Zelle, vorwaerts: bool, zeilen: &Zeilen) -> Option<
 /// Eine Zeile der Aufgabentabelle, abgeleitet aus einem Block des Standes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Eintragszeile {
-    /// Ob das Kaestchen `[x]` oder `[X]` traegt.
+    /// Ob das Kaestchen `[x]` oder `[X]` traegt; bei einer Ueberschrift nie.
     pub erledigt: bool,
-    /// Der Text der Aufgabe, ohne Kaestchen und ohne Zeilenumbruch.
+    /// Ob die Zeile eine Ueberschrift ist, eine Zeile mit `#` vorn: sie steht
+    /// fett und ohne Kaestchen da ([`Eintragsansicht`], `aufgabenzelle`).
+    pub ueberschrift: bool,
+    /// Der Text der Aufgabe ohne Kaestchen, der Ueberschrift ohne ihre `#` und
+    /// den Leerraum danach, je ohne Zeilenumbruch.
     pub text: String,
 }
 
 /// Die Zeilen der Aufgabentabelle zu einem Stand von `tasks.txt`.
 ///
 /// **Die eine Stelle der Ableitung**, und sie zaehlt wie der Kern: eine Zeile
-/// je Block aus `Aufgaben::bloecke`, der Vorspann ohne Zeile, eine fremde Zeile
-/// als Teil der Aufgabe darueber und ohne eigene Zeile. Damit ist die Stelle
-/// einer Zeile dieselbe Zahl, die `Neustand::auswahl` und jede Handlung des
-/// Kerns als `index` fuehren.
+/// je Block aus `Aufgaben::bloecke`, Aufgaben und Ueberschriften zusammen, der
+/// Vorspann ohne Zeile, eine fremde Zeile als Teil des Blocks darueber und
+/// ohne eigene Zeile. Damit ist die Stelle einer Zeile dieselbe Zahl, die
+/// `Neustand::auswahl` und jede Handlung des Kerns als `index` fuehren.
 ///
-/// Die Kopfzeile eines Blocks ist nach der Zerlegung immer eine Aufgabenzeile;
-/// `filter_map` statt eines Abbruchs, weil eine Tabelle mit einer Zeile weniger
-/// ein Anzeigefehler waere und ein Absturz des Editors ein Verlust.
+/// Die Kopfzeile eines Blocks ist nach der Zerlegung immer eine Aufgabe oder
+/// eine Ueberschrift (`kopfzeile`); `filter_map` statt eines Abbruchs, weil
+/// eine Tabelle mit einer Zeile weniger ein Anzeigefehler waere und ein Absturz
+/// des Editors ein Verlust.
 #[must_use = "die Zeilen sind die ganze Auskunft"]
 pub fn aufgabenzeilen(stand: &str) -> Vec<Eintragszeile> {
     Aufgaben::lesen(stand)
         .bloecke()
         .iter()
-        .filter_map(|block| aufgabenzeile(block.kopf()))
-        .map(|zeile| Eintragszeile {
-            erledigt: zeile.erledigt,
-            text: zeile.text.to_owned(),
+        .filter_map(|block| kopfzeile(block.kopf()))
+        .map(|kopf| match kopf {
+            Kopfzeile::Aufgabe(aufgabe) => Eintragszeile {
+                erledigt: aufgabe.erledigt,
+                ueberschrift: false,
+                text: aufgabe.text.to_owned(),
+            },
+            Kopfzeile::Ueberschrift(ueberschrift) => Eintragszeile {
+                erledigt: false,
+                ueberschrift: true,
+                text: ueberschrift.text.to_owned(),
+            },
         })
         .collect()
 }
@@ -3171,6 +3189,10 @@ impl Eintragsansicht {
 
     /// Die Ansicht fuer eine Aufgabe: das Ankreuzfeld und daneben der Text.
     ///
+    /// **Eine Ueberschrift bekommt kein Ankreuzfeld und eine fette Schrift**
+    /// (`NSFont::boldSystemFontOfSize`), ihr Text steht an derselben Stelle wie
+    /// der einer Aufgabe; bearbeitbar ist er wie jeder andere.
+    ///
     /// Eine `NSTableCellView` mit dem Textfeld als `textField`, damit
     /// `editColumn:row:withEvent:select:` weiss, welches Feld es bearbeitet.
     /// Das Ankreuzfeld nimmt den Ersthelferrang nicht an: der gehoert der
@@ -3199,7 +3221,12 @@ impl Eintragsansicht {
         ));
 
         let feld = NSTextField::textFieldWithString(&NSString::from_str(&eintrag.text), mtm);
-        feld.setFont(Some(&NSFont::systemFontOfSize(NSFont::systemFontSize())));
+        let schrift = if eintrag.ueberschrift {
+            NSFont::boldSystemFontOfSize(NSFont::systemFontSize())
+        } else {
+            NSFont::systemFontOfSize(NSFont::systemFontSize())
+        };
+        feld.setFont(Some(&schrift));
         feld.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
         feld.setBordered(false);
         feld.setDrawsBackground(false);
@@ -3220,7 +3247,9 @@ impl Eintragsansicht {
             NSRect::new(NSPoint::ZERO, NSSize::new(AUFBAUBREITE, ZEILENHOEHE)),
         );
         zelle.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
-        zelle.addSubview(&kasten);
+        if !eintrag.ueberschrift {
+            zelle.addSubview(&kasten);
+        }
         zelle.addSubview(&feld);
         // SAFETY: Das Feld ist eine Unteransicht der Zelle und lebt so lange
         // wie sie; die Eigenschaft ist `weak` (`NSTableCellView.h`).
@@ -3542,18 +3571,44 @@ mod tests {
     /// Kaestchens; die fremde Zeile ist keine Zeile der Tabelle.
     #[test]
     fn aus_vorspann_zwei_aufgaben_und_einer_fremden_zeile_entstehen_zwei_zeilen() {
-        let stand = "# Aufgaben\n\n- [ ] Brot\n  fremde Zeile\n  * [X] Steuer\n";
+        let stand = "Aufgaben:\n\n- [ ] Brot\n  fremde Zeile\n  * [X] Steuer\n";
         assert_eq!(
             aufgabenzeilen(stand),
             vec![
                 Eintragszeile {
                     erledigt: false,
+                    ueberschrift: false,
                     text: "Brot".to_owned(),
                 },
                 Eintragszeile {
                     erledigt: true,
+                    ueberschrift: false,
                     text: "Steuer".to_owned(),
                 },
+            ]
+        );
+    }
+
+    /// Die Leseregel vom 261202 in der Tabelle: eine Zeile mit `#` vorn ist
+    /// eine eigene Zeile, als Ueberschrift markiert (fett, ohne Kaestchen),
+    /// ihr Text ohne die `#` und den Leerraum danach; die Zeile darunter haengt
+    /// an ihr und hat keine Zeile.
+    #[test]
+    fn eine_zeile_mit_raute_vorn_ist_eine_ueberschriftszeile_der_tabelle() {
+        let stand = "## Backend\n- [ ] a\n- [x] b\n#notiz\nfremd\n- [ ] c\n";
+        let zeilen = aufgabenzeilen(stand);
+        let kurz: Vec<(bool, bool, &str)> = zeilen
+            .iter()
+            .map(|z| (z.ueberschrift, z.erledigt, z.text.as_str()))
+            .collect();
+        assert_eq!(
+            kurz,
+            [
+                (true, false, "Backend"),
+                (false, false, "a"),
+                (false, true, "b"),
+                (true, false, "notiz"),
+                (false, false, "c"),
             ]
         );
     }

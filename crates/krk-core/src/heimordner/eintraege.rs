@@ -28,10 +28,25 @@
 //!   seiner Zellen aendert, und Lesen und Schreiben ohne Handlung ergeben
 //!   dieselben Bytes; beim Uebergang geht also nichts verloren, weil nichts
 //!   geschrieben wird, das der Nutzer nicht beruehrt hat.
+//! - **Eine Ueberschrift** in `tasks.txt` ist jede Zeile, deren erstes Zeichen
+//!   `#` ist ([`ueberschriftzeile`]), gleich wie viele `#` folgen und ob ein
+//!   Leerzeichen danach steht: `# Titel`, `## Backend` und `#notiz` sind es,
+//!   ` # eingerueckt` ist es nicht. Sie ist **ein eigener Block und haengt nie
+//!   an der Aufgabe darueber**, nach dem Entscheid des Nutzers vom 261202
+//!   („wenn eine Zeile mit # beginnt, dann wollte sie fett gerendert werden
+//!   (Header oder Comment Zeile)“, zum Defekt
+//!   `261202-0609-verschieben-in-einer-fremden-tasks-txt-ordnet-unsichtbare-ueberschriften-und-unteraufgaben-um.md`).
+//!   Die Tabelle zeigt sie als fette Zeile ohne Kaestchen, die Vorschau als
+//!   fette Zeile; der Text ist die Zeile ohne die fuehrenden `#` und den
+//!   Leerraum danach. Was die Handlungen mit ihr tun, steht unter „Handlungen“.
+//!   In `secrets.txt` gilt diese Regel nicht: dort ist alles nach einer
+//!   Themenzeile Text des Eintrags, auch `#` und `###`.
 //! - **Eine fremde Zeile**, die keiner Eintragsform folgt, bleibt erhalten. In
-//!   `tasks.txt` haengt sie an der Aufgabe ueber ihr und wandert mit ihr; nach
-//!   einer Themenzeile ist alles Text des Eintrags. Was vor dem ersten Eintrag
-//!   steht, ist der **Vorspann** und bleibt oben stehen.
+//!   `tasks.txt` haengt sie am Block ueber ihr, einer Aufgabe oder einer
+//!   Ueberschrift, und wandert mit ihm; nach einer Themenzeile ist alles Text
+//!   des Eintrags. Was vor dem ersten Eintrag steht, ist der **Vorspann** und
+//!   bleibt oben stehen. **Eine eingerueckte Aufgabe ist ein eigener Block**
+//!   und kein Anhang ihrer Oberaufgabe: verschoben wird jede fuer sich.
 //!
 //! # Die Notizform ist die Form der Geheimnisse
 //!
@@ -81,6 +96,15 @@
 //! Aufgabenzeile oder einen ganzen Eintrag weg, Verschieben schreibt gar keine
 //! Zeile neu. Jede andere Zeile bleibt Byte fuer Byte, und fuer das Dateiende
 //! gilt die Regel aus dem vorigen Abschnitt.
+//!
+//! **Eine Ueberschrift ist ein Eintrag wie eine Aufgabe, ausser beim
+//! Abhaken.** Sie zaehlt als Stelle mit, laesst sich im Text aendern, loeschen
+//! und verschieben, und eine Aufgabe, die ueber sie hinweg wandert, wechselt
+//! damit in den naechsten Abschnitt: aus `## Backend / a / b / ## Frontend / c`
+//! wird mit „b nach unten“ `## Backend / a / ## Frontend / b / c`. Abhaken
+//! liefert fuer sie `None`, also keinen Umbau; ein Kaestchen hat sie nicht.
+//! Textaendern schreibt ihre Marke aus `#` und den Leerraum danach so, wie sie
+//! dastanden ([`ueberschrift_mit_text`]), und allein den Text neu.
 //!
 //! **Keine Handlung liefert einen Neustand, der nichts aendert.** `None` heisst
 //! bei jeder: es gibt nichts zu tun, weil der Eintrag fehlt, am Rand steht oder
@@ -150,6 +174,81 @@ pub fn aufgabenzeile(zeile: &str) -> Option<Aufgabenzeile<'_>> {
     Some(Aufgabenzeile { erledigt, text })
 }
 
+/// Eine als Ueberschrift gelesene Zeile von `tasks.txt`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ueberschriftzeile<'a> {
+    /// Die fuehrenden `#` samt dem Leerraum danach, so wie sie dastehen.
+    pub marke: &'a str,
+    /// Der Text nach der Marke, ohne Zeilenumbruch.
+    pub text: &'a str,
+}
+
+/// Die Zeile als Ueberschrift gelesen, oder `None`, wenn ihr erstes Zeichen
+/// kein `#` ist.
+///
+/// Die Marke sind alle fuehrenden `#` und der Leerraum aus Leerzeichen und
+/// Tabulatoren danach; der Text ist der Rest ohne Zeilenumbruch. Eine Zeile
+/// `#` allein ist eine Ueberschrift mit leerem Text. Eine Aufgabenzeile ist
+/// nie zugleich eine Ueberschrift, denn sie beginnt mit Leerraum, `-` oder `*`.
+pub fn ueberschriftzeile(zeile: &str) -> Option<Ueberschriftzeile<'_>> {
+    if !zeile.starts_with('#') {
+        return None;
+    }
+    let zeile = zeile.strip_suffix('\n').unwrap_or(zeile);
+    let ohne_rauten = zeile.trim_start_matches('#');
+    let text = ohne_rauten.trim_start_matches([' ', '\t']);
+    Some(Ueberschriftzeile {
+        marke: &zeile[..zeile.len() - text.len()],
+        text,
+    })
+}
+
+/// Die Ueberschrift mit der Marke `marke` und dem Text `text`, ohne
+/// Zeilenumbruch; die Form, in der Textaendern eine Ueberschrift schreibt.
+///
+/// Die Marke bleibt, wie sie dastand. Endet sie ohne Leerraum, kommt ein
+/// Leerzeichen dazwischen, wenn der neue Text sonst nicht als dieser Text
+/// zurueckgelesen wuerde (er beginnt mit `#`, Leerzeichen oder Tabulator) oder
+/// wenn die alte Zeile keinen Text trug; aus `#notiz` wird so `#neu`, aus `#`
+/// aber `# neu`. Ein leerer Text laesst allein die Rauten stehen.
+pub fn ueberschrift_mit_text(marke: &str, alter_text: &str, text: &str) -> String {
+    let rauten = marke.trim_end_matches([' ', '\t']);
+    if text.is_empty() {
+        return rauten.to_owned();
+    }
+    let trenner = &marke[rauten.len()..];
+    let braucht_leerzeichen =
+        trenner.is_empty() && (alter_text.is_empty() || text.starts_with(['#', ' ', '\t']));
+    if braucht_leerzeichen {
+        format!("{rauten} {text}")
+    } else {
+        format!("{marke}{text}")
+    }
+}
+
+/// Die Kopfzeile eines Blocks von `tasks.txt`: eine Aufgabe oder eine
+/// Ueberschrift.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kopfzeile<'a> {
+    /// Eine Zeile `- [ ] …` in einer ihrer grosszuegigen Formen.
+    Aufgabe(Aufgabenzeile<'a>),
+    /// Eine Zeile, deren erstes Zeichen `#` ist.
+    Ueberschrift(Ueberschriftzeile<'a>),
+}
+
+/// Die Zeile als Kopfzeile eines Blocks von `tasks.txt` gelesen, oder `None`,
+/// wenn sie keinen Block eroeffnet, sondern am Block darueber haengt.
+///
+/// **Die eine Frage, an der die Zerlegung von `tasks.txt` haengt**: was hier
+/// `Some` ist, eroeffnet in [`Aufgaben::lesen`] einen Block, und jede Handlung
+/// in [`aufgaben`] liest dieselbe Kopfzeile ueber dieselbe Funktion.
+pub fn kopfzeile(zeile: &str) -> Option<Kopfzeile<'_>> {
+    if let Some(ueberschrift) = ueberschriftzeile(zeile) {
+        return Some(Kopfzeile::Ueberschrift(ueberschrift));
+    }
+    aufgabenzeile(zeile).map(Kopfzeile::Aufgabe)
+}
+
 /// Eine Aufgabe in der Grundform, ohne Zeilenumbruch.
 ///
 /// Das ist die Form, in der eine Handlung eine Zeile schreibt, die sie
@@ -165,9 +264,10 @@ pub fn aufgabe_in_grundform(erledigt: bool, text: &str) -> String {
 
 /// Ein Eintrag mit seinen Zeilen, roh und samt Umbruch.
 ///
-/// Die erste Zeile ist die Kopfzeile: die Aufgabenzeile oder die Themenzeile.
-/// Die uebrigen sind in `tasks.txt` die fremden Zeilen, die an der Aufgabe
-/// haengen, im Klartext von `secrets.txt` der Text des Eintrags.
+/// Die erste Zeile ist die Kopfzeile: in `tasks.txt` die Aufgabenzeile oder
+/// die Ueberschrift ([`kopfzeile`]), im Klartext von `secrets.txt` die
+/// Themenzeile. Die uebrigen sind in `tasks.txt` die fremden Zeilen, die an
+/// der Kopfzeile haengen, im Klartext von `secrets.txt` der Text des Eintrags.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Block<'a> {
     zeilen: Vec<&'a str>,
@@ -343,21 +443,21 @@ pub struct Aufgaben<'a> {
 }
 
 impl<'a> Aufgaben<'a> {
-    /// Zerlegt einen Stand: jede Aufgabenzeile eroeffnet einen Block, jede
-    /// andere haengt am Block darueber oder, vor der ersten Aufgabe, am
-    /// Vorspann.
+    /// Zerlegt einen Stand: jede Aufgabenzeile und jede Ueberschrift
+    /// eroeffnet einen Block ([`kopfzeile`]), jede andere Zeile haengt am Block
+    /// darueber oder, vor dem ersten, am Vorspann.
     pub fn lesen(stand: &'a str) -> Self {
         Self {
-            zerlegung: Zerlegung::lesen(stand, |zeile| aufgabenzeile(zeile).is_some()),
+            zerlegung: Zerlegung::lesen(stand, |zeile| kopfzeile(zeile).is_some()),
         }
     }
 
-    /// Die Zeilen vor der ersten Aufgabe, roh.
+    /// Die Zeilen vor dem ersten Block, roh.
     pub fn vorspann(&self) -> &[&'a str] {
         &self.zerlegung.vorspann
     }
 
-    /// Die Aufgaben in der Reihenfolge der Datei.
+    /// Die Aufgaben und Ueberschriften in der Reihenfolge der Datei.
     pub fn bloecke(&self) -> &[Block<'a>] {
         &self.zerlegung.bloecke
     }
@@ -502,12 +602,14 @@ impl Abweisung {
 
 /// Die Handlungen an `tasks.txt`.
 ///
-/// `index` zaehlt jeweils ueber die Aufgaben ohne den Vorspann, wie
-/// [`Aufgaben::bloecke`] und [`Neustand::auswahl`].
+/// `index` zaehlt jeweils ueber die Bloecke ohne den Vorspann, Aufgaben und
+/// Ueberschriften zusammen, wie [`Aufgaben::bloecke`] und
+/// [`Neustand::auswahl`]; was eine Handlung an einer Ueberschrift tut, sagt
+/// der Modulkopf unter „Handlungen“.
 pub mod aufgaben {
     use super::{
-        Abweisung, Aufgaben, Aufgabenzeile, Neustand, Richtung, aufgabe_in_grundform,
-        aufgabenzeile, auswahl_nach_loeschen,
+        Abweisung, Aufgaben, Kopfzeile, Neustand, Richtung, aufgabe_in_grundform,
+        auswahl_nach_loeschen, kopfzeile, ueberschrift_mit_text,
     };
 
     /// Weist einen Aufgabentext ab, der keine Zeile ist.
@@ -551,8 +653,10 @@ pub mod aufgaben {
     /// Ersetzt den Text der Aufgabe an `index` und laesst ihren Erledigt-Zustand.
     ///
     /// Die Aufgabenzeile wird in der Grundform geschrieben, ihre fremden Zeilen
-    /// und jede andere Zeile bleiben. `Ok(None)`, wenn es die Aufgabe nicht
-    /// gibt oder sie den Text schon traegt: eine Zelle, die ohne Aenderung
+    /// und jede andere Zeile bleiben. Steht an `index` eine Ueberschrift,
+    /// bleibt ihre Marke, und allein der Text wird neu geschrieben
+    /// ([`ueberschrift_mit_text`]). `Ok(None)`, wenn es den Eintrag nicht
+    /// gibt oder er den Text schon traegt: eine Zelle, die ohne Aenderung
     /// verlassen wird, schreibt ihre Zeile deshalb nicht in die Grundform um.
     #[must_use = "der Neustand ist die ganze Wirkung; fallengelassen ist nichts geaendert"]
     pub fn text_aendern(
@@ -565,15 +669,17 @@ pub mod aufgaben {
         let Some(alt) = gelesen(&aufgaben, index) else {
             return Ok(None);
         };
-        if alt.text == text {
-            return Ok(None);
-        }
+        let zeile = match alt {
+            Kopfzeile::Aufgabe(aufgabe) if aufgabe.text != text => {
+                aufgabe_in_grundform(aufgabe.erledigt, text)
+            }
+            Kopfzeile::Ueberschrift(ueberschrift) if ueberschrift.text != text => {
+                ueberschrift_mit_text(ueberschrift.marke, ueberschrift.text, text)
+            }
+            Kopfzeile::Aufgabe(_) | Kopfzeile::Ueberschrift(_) => return Ok(None),
+        };
         Ok(Some(Neustand {
-            text: aufgaben.zerlegung.mit_kopfzeile(
-                index,
-                Some(&aufgabe_in_grundform(alt.erledigt, text)),
-                stand,
-            ),
+            text: aufgaben.zerlegung.mit_kopfzeile(index, Some(&zeile), stand),
             auswahl: Some(index),
         }))
     }
@@ -581,11 +687,14 @@ pub mod aufgaben {
     /// Hakt die Aufgabe an `index` ab oder oeffnet sie wieder.
     ///
     /// Geschrieben wird allein ihre Zeile, in der Grundform; die Aufgabe bleibt
-    /// an ihrer Stelle. `None`, wenn es die Aufgabe nicht gibt.
+    /// an ihrer Stelle. `None`, wenn es die Aufgabe nicht gibt oder an `index`
+    /// eine Ueberschrift steht, die kein Kaestchen hat.
     #[must_use = "der Neustand ist die ganze Wirkung; fallengelassen ist nichts abgehakt"]
     pub fn abhaken(stand: &str, index: usize) -> Option<Neustand> {
         let aufgaben = Aufgaben::lesen(stand);
-        let alt = gelesen(&aufgaben, index)?;
+        let Kopfzeile::Aufgabe(alt) = gelesen(&aufgaben, index)? else {
+            return None;
+        };
         Some(Neustand {
             text: aufgaben.zerlegung.mit_kopfzeile(
                 index,
@@ -596,9 +705,9 @@ pub mod aufgaben {
         })
     }
 
-    /// Entfernt die Aufgabenzeile an `index`.
+    /// Entfernt die Aufgabenzeile oder Ueberschrift an `index`.
     ///
-    /// **Allein die Aufgabenzeile**: ihre fremden Zeilen bleiben stehen und
+    /// **Allein die Kopfzeile**: ihre fremden Zeilen bleiben stehen und
     /// haengen danach an der Aufgabe darueber oder, war es die erste, am
     /// Vorspann. Was der Nutzer von Hand geschrieben hat, verschwindet so nicht
     /// mit einer Handlung, die ihm nur die Aufgabe zeigt. Gewaehlt ist danach
@@ -618,16 +727,17 @@ pub mod aufgaben {
         })
     }
 
-    /// Die Aufgabe an `index`, als Aufgabenzeile gelesen.
+    /// Die Kopfzeile des Blocks an `index`.
     ///
-    /// `None` allein, wenn es die Aufgabe nicht gibt: jede Kopfzeile eines
-    /// Aufgabenblocks ist nach [`Aufgaben::lesen`] eine Aufgabenzeile, weil die
-    /// Zerlegung dieselbe Frage stellt.
-    fn gelesen<'a>(aufgaben: &Aufgaben<'a>, index: usize) -> Option<Aufgabenzeile<'a>> {
-        aufgabenzeile(aufgaben.bloecke().get(index)?.kopf())
+    /// `None` allein, wenn es den Block nicht gibt: jede Kopfzeile ist nach
+    /// [`Aufgaben::lesen`] eine Aufgabe oder eine Ueberschrift, weil die
+    /// Zerlegung dieselbe Frage stellt ([`kopfzeile`]).
+    fn gelesen<'a>(aufgaben: &Aufgaben<'a>, index: usize) -> Option<Kopfzeile<'a>> {
+        kopfzeile(aufgaben.bloecke().get(index)?.kopf())
     }
 
-    /// Tauscht die Aufgabe an `index` mit ihrer Nachbarin in `richtung`.
+    /// Tauscht den Block an `index`, eine Aufgabe oder eine Ueberschrift, mit
+    /// seinem Nachbarn in `richtung`.
     ///
     /// **Ein bewegter Block behaelt seine Bytes**, samt der fremden Zeilen, die
     /// an ihm haengen; nur die Reihenfolge aendert sich, und der Vorspann bleibt

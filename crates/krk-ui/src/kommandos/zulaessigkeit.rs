@@ -331,11 +331,11 @@ pub struct Lage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Editorform {
     /// Die Textflaeche: jede Datei in der Rohansicht und jede Datei ausser
-    /// `tasks.txt` und `secrets.txt` im erkannten Heimordner und einer CSV-
-    /// oder TSV-Datei in der Formatansicht.
+    /// `tasks.txt` (an jedem Ort), `secrets.txt` im erkannten Heimordner und
+    /// einer CSV- oder TSV-Datei in der Formatansicht.
     Text,
-    /// Die Aufgabentabelle: `tasks.txt` im erkannten Heimordner in der
-    /// Formatansicht.
+    /// Die Aufgabentabelle: jede Datei namens `tasks.txt`, an jedem Ort, in
+    /// der Formatansicht.
     Aufgaben,
     /// Die Tabelle der Geheimnisse: `secrets.txt` im erkannten Heimordner in
     /// der Formatansicht, entsperrt mit der PIN (Schritt 5.4b). Eine

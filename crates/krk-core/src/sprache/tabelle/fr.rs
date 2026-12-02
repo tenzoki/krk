@@ -1001,6 +1001,7 @@ pub(in super::super) const fn text(schluessel: Text) -> &'static str {
         Text::EintragGeheimnisUebernommen => "entrée validée",
         Text::EintragAufgabeAbgehakt => "tâche cochée",
         Text::EintragGeheimnisOhneKaestchen => "une entrée n’a pas de case à cocher",
+        Text::EintragUeberschriftOhneKaestchen => "un titre n’a pas de case à cocher",
         Text::EintragAufgabeWiederOffen => "tâche de nouveau ouverte",
         Text::EintragAufgabeVerschoben => "tâche déplacée",
         Text::EintragGeheimnisVerschoben => "entrée déplacée",

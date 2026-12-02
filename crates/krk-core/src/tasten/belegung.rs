@@ -388,7 +388,8 @@ pub enum Wirkungsbereich {
     /// 261005 [`Wirkungsbereich::Eintragsdatei`].
     Eintraege,
     /// Wirkt nur, wenn der Fokus im Editor steht und der Editor eine
-    /// Eintragsdatei des Notizordners haelt, gleich ob er sie als Tabelle
+    /// Eintragsdatei haelt (`tasks.txt` an jedem Ort, `secrets.txt` im
+    /// Notizordner), gleich ob er sie als Tabelle
     /// (Formatansicht) oder als Text (Rohansicht) zeigt (Nutzerauftrag vom
     /// 261005: `cmd+n` legt einen neuen Eintrag an, gleich wo der Fokus im
     /// Editor steht und gleich in welcher Ansicht).

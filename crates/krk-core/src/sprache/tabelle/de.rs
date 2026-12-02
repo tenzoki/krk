@@ -932,6 +932,7 @@ pub(in super::super) const fn text(schluessel: Text) -> &'static str {
         Text::EintragGeheimnisUebernommen => "Eintrag übernommen",
         Text::EintragAufgabeAbgehakt => "Aufgabe abgehakt",
         Text::EintragGeheimnisOhneKaestchen => "ein Eintrag hat kein Kästchen",
+        Text::EintragUeberschriftOhneKaestchen => "eine Überschrift hat kein Kästchen",
         Text::EintragAufgabeWiederOffen => "Aufgabe wieder offen",
         Text::EintragAufgabeVerschoben => "Aufgabe verschoben",
         Text::EintragGeheimnisVerschoben => "Eintrag verschoben",
