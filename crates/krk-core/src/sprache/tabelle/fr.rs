@@ -1111,6 +1111,10 @@ pub(in super::super) const fn text(schluessel: Text) -> &'static str {
         Text::TrenntextZuVieleSpalten => {
             "Le fichier compte {spalten} colonnes, le tableau en affiche au plus {hoechstens}\u{202f}; le fichier reste en vue brute."
         }
+        Text::VorschauGeheimnishinweisArchiv => {
+            "KRK n’affiche pas ici le contenu de secrets.txt. Copiez le fichier hors de \
+             l’archive, puis ouvrez-le avec F4."
+        }
         Text::VorschauGeheimnishinweis => {
             "KRK n’affiche pas ici le contenu de secrets.txt. F4 ouvre le fichier dans l’Éditeur avec le code PIN."
         }
@@ -1280,6 +1284,14 @@ pub(in super::super) const fn text(schluessel: Text) -> &'static str {
         Text::LeisteUeberschriftVerbindungen => "Connexions",
         Text::LeisteSinnbildVerbindung => "Connexion",
         Text::KontextVerbinden => "Se connecter…",
+        Text::VerbindungGeheimnisseImKlartext => {
+            "secrets.txt n’est pas chiffré dans le dossier de notes. Ouvrez-le une fois avec \
+             F4 pour que KRK le chiffre, puis relancez la connexion."
+        }
+        Text::VerbindungGeheimnisseUnterAndererPin => {
+            "secrets.txt, dans le dossier de notes, n’est pas encore protégé par le code PIN \
+             commun. Ouvrez-le une fois avec F4, puis relancez la connexion."
+        }
         Text::VerbindungKeinEintrag => "Aucune entrée «\u{a0}{name}\u{a0}» dans secrets.txt.",
         Text::VerbindungMehrdeutig => {
             "{zahl} entrées de secrets.txt s’appellent «\u{a0}{name}\u{a0}»\u{202f}; la connexion attend un nom unique."

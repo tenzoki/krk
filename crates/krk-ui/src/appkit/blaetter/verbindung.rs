@@ -203,7 +203,7 @@ pub fn zeigen(
 
     // Unten die Zeile mit dem Grund, darueber die Felder, von unten nach oben
     // gebaut, weil AppKit von unten nach oben misst.
-    let grundzeile = NSTextField::labelWithString(&NSString::from_str(grund.unwrap_or("")), mtm);
+    let grundzeile = NSTextField::labelWithString(&NSString::new(), mtm);
     grundzeile.setFrame(NSRect::new(
         NSPoint::ZERO,
         NSSize::new(BREITE, BESCHRIFTUNGSHOEHE),
@@ -242,7 +242,16 @@ pub fn zeigen(
         text(Text::VerbindenFrage),
         text(Text::AnlegenBestaetigen),
     );
-    blatt.erlaeuterung_setzen(text(Text::VerbindenHinweis));
+    // Der Grund steht in der Erlaeuterung und nicht in der Zeile unter den
+    // Feldern: die ist einzeilig, und ein Satz mit einem Pfad darin braucht
+    // mehrere.
+    let mut erlaeuterung = String::new();
+    if let Some(grund) = grund {
+        erlaeuterung.push_str(grund);
+        erlaeuterung.push_str("\n\n");
+    }
+    erlaeuterung.push_str(text(Text::VerbindenHinweis));
+    blatt.erlaeuterung_setzen(&erlaeuterung);
     blatt.beigabe_setzen(&beigabe);
     blatt.ersthelfer_setzen(&felder[0]);
     for feld in &felder {

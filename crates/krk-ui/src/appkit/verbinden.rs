@@ -4,7 +4,7 @@
 //!
 //! ```text
 //!  Hauptfaden                      Faden krk-verbinden (fern::faden, mit Pfand)
-//!  herstellen(pfad, name, mittel, register)
+//!  herstellen(pfad, name, schluessel, register)
 //!                                ──> tresorweg::verbindung_vorbereiten
 //!                                       │  Einhaengen: NetFSMountURLSync(url, konto, passwort)
 //!                                       │              EEXIST: Einhaengepunkt suchen
@@ -17,7 +17,7 @@
 //!                                       │                 ssh_plan, Gespraech
 //!                                       │        zugang.startordner(startpfad)
 //!                                       v
-//!  fertig(mtm, Verbindungsergebnis) <── DispatchQueue::main()
+//!  fertig(mtm, Verbindungsausgang)  <── DispatchQueue::main()
 //!  uebergeben(url) ──> NSWorkspace.openURL:
 //!
 //!  Blatt Rechnerschluessel, „Annehmen“:
@@ -25,7 +25,8 @@
 //!                                       dann derselbe Weg wie oben
 //!
 //!  Hauptfaden                      Faden krk-tresor
-//!  anhaengen(pfad, entwurf, mittel) ──> tresorweg::anhaengen
+//!  anhaengen(pfad, entwurf, schluessel, leer_erlaubt)
+//!                                ──> tresorweg::anhaengen
 //!  fertig(mtm, entwurf, ausgang)   <── DispatchQueue::main()
 //! ```
 //!
@@ -184,7 +185,7 @@ use krk_core::fern::{
     Zugangsregister, ssh_plan,
 };
 use krk_core::heimordner::eintraege::geheimnisse::Passwort;
-use krk_core::heimordner::tresor::{Oeffnungsmittel, Schluessel};
+use krk_core::heimordner::tresor::Schluessel;
 use krk_core::ort::FernerOrt;
 
 use crate::anmeldehilfe::{self, Anmeldehilfe};
@@ -308,21 +309,12 @@ pub enum Verbindungsausgang {
     FernAbgewiesen(String),
 }
 
-/// Was der Faden zurueckgibt: den Ausgang und den Schluessel, falls er aus
-/// einer eben geprueften PIN stammt und gemerkt werden darf.
-#[derive(Debug)]
-pub struct Verbindungsergebnis {
-    /// Der Schluessel aus der PIN, oder `None`.
-    pub zu_merken: Option<Schluessel>,
-    /// Was geschehen ist.
-    pub ausgang: Verbindungsausgang,
-}
-
 /// Stellt die Verbindung `name` aus `secrets.txt` auf dem Faden
 /// `krk-verbinden` her und ruft danach `fertig` auf dem Hauptfaden.
 ///
 /// **Kehrt sofort zurueck**; auf dem Hauptfaden steht allein das Starten des
-/// Fadens. Lesen, Entschluesseln (samt Ableitung bei einer PIN), Finden und
+/// Fadens. Den Schluessel hat der Gang hinter der gemeinsamen PIN geprueft
+/// ([`crate::geheimnisgang`]). Lesen, Entschluesseln, Finden und
 /// Einhaengen laufen dort, und Klartext, Eintrag und Passwort fallen dort
 /// (Entscheidung 11). Laesst sich der Faden nicht starten, kommt der Fehler
 /// zurueck und `fertig` laeuft nie.
@@ -335,35 +327,32 @@ pub struct Verbindungsergebnis {
 pub fn herstellen(
     pfad: PathBuf,
     name: String,
-    mittel: Oeffnungsmittel,
+    schluessel: Schluessel,
     register: Zugangsregister,
     annahme: Option<Box<Gescannt>>,
-    fertig: impl FnOnce(MainThreadMarker, Verbindungsergebnis) + Send + 'static,
+    fertig: impl FnOnce(MainThreadMarker, Verbindungsausgang) + Send + 'static,
 ) -> io::Result<()> {
     let _faden = krk_core::fern::faden("krk-verbinden".to_owned(), move |pfand| {
         if let Some(gescannt) = annahme
             && let Err(fehler) = rechnerschluessel::anhaengen(pfand, &gescannt)
         {
-            drop(mittel);
-            let ergebnis = Verbindungsergebnis {
-                zu_merken: None,
-                ausgang: Verbindungsausgang::RechnerschluesselNichtEingetragen {
-                    datei: gescannt.datei().map(PathBuf::from).unwrap_or_default(),
-                    grund: fehler.to_string(),
-                },
+            drop(schluessel);
+            let ausgang = Verbindungsausgang::RechnerschluesselNichtEingetragen {
+                datei: gescannt.datei().map(PathBuf::from).unwrap_or_default(),
+                grund: fehler.to_string(),
             };
             DispatchQueue::main().exec_async(move || {
                 let Some(mtm) = MainThreadMarker::new() else {
                     // Kann nicht eintreten, wie unten.
                     return;
                 };
-                fertig(mtm, ergebnis);
+                fertig(mtm, ausgang);
             });
             return;
         }
-        let vorbereitung = tresorweg::verbindung_vorbereiten(&pfad, &name, &mittel);
-        drop(mittel);
-        let ausgang = match vorbereitung.plan {
+        let plan = tresorweg::verbindung_vorbereiten(&pfad, &name, &schluessel);
+        drop(schluessel);
+        let ausgang = match plan {
             Err(hindernis) => Verbindungsausgang::Hindernis(hindernis),
             Ok(Verbindungsplan::Uebergeben { url }) => Verbindungsausgang::Uebergeben(url),
             Ok(Verbindungsplan::Einhaengen {
@@ -375,17 +364,13 @@ pub fn herstellen(
                 fern_verbinden(pfand, &register, &name, &ziel, passwort)
             }
         };
-        let ergebnis = Verbindungsergebnis {
-            zu_merken: vorbereitung.zu_merken,
-            ausgang,
-        };
         DispatchQueue::main().exec_async(move || {
             let Some(mtm) = MainThreadMarker::new() else {
                 // Kann nicht eintreten: die Hauptschlange laeuft auf dem
                 // Hauptfaden. Dieselbe Erwaegung wie in `auswurf`.
                 return;
             };
-            fertig(mtm, ergebnis);
+            fertig(mtm, ausgang);
         });
     })?;
     Ok(())
@@ -527,13 +512,14 @@ fn trennungsart(trennung: &Trennung) -> Verbindungsausgang {
 /// danach `fertig` auf dem Hauptfaden, mit dem Entwurf und dem Ausgang
 /// (Entscheidungen 13 und 20).
 ///
-/// **Kehrt sofort zurueck**; Lesen, Entschluesseln samt Ableitung,
-/// Verschliessen und das atomare Schreiben laufen auf dem Faden. Laesst sich
+/// **Kehrt sofort zurueck**; Lesen, Entschluesseln, Verschliessen und das
+/// atomare Schreiben laufen auf dem Faden. Laesst sich
 /// der Faden nicht starten, kommt der Fehler zurueck und `fertig` laeuft nie.
 pub fn anhaengen(
     pfad: PathBuf,
     entwurf: tresorweg::Verbindungsentwurf,
-    mittel: Oeffnungsmittel,
+    schluessel: Schluessel,
+    leer_erlaubt: bool,
     fertig: impl FnOnce(MainThreadMarker, tresorweg::Verbindungsentwurf, tresorweg::Anhaengausgang)
     + Send
     + 'static,
@@ -541,8 +527,9 @@ pub fn anhaengen(
     let _faden = std::thread::Builder::new()
         .name("krk-tresor".to_owned())
         .spawn(move || {
-            let ausgang = tresorweg::anhaengen(&pfad, &entwurf.entwurf(), &mittel);
-            drop(mittel);
+            let ausgang =
+                tresorweg::anhaengen(&pfad, &entwurf.entwurf(), &schluessel, leer_erlaubt);
+            drop(schluessel);
             DispatchQueue::main().exec_async(move || {
                 let Some(mtm) = MainThreadMarker::new() else {
                     // Kann nicht eintreten, wie in `herstellen`.

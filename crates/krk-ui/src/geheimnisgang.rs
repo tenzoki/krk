@@ -9,7 +9,7 @@
 //!        │                                                                 │
 //!        └── Schritt <─────────────────────────────────────────────────────┘
 //!             Arbeiten │ Zustimmung │ PinErfragen │ Register │ Merken
-//!             MerkerVerwerfen │ Aufnehmen │ Abweisen
+//!             MerkerVerwerfen │ Melden │ Aufnehmen │ Verweisen │ Abweisen
 //! ```
 //!
 //! **Hier steht, was folgt, und nicht, wie es geschieht**: kein AppKit, kein
@@ -33,6 +33,21 @@
 //!   [`Schritt::Aufnehmen`] traegt welchen, und davor steht kein Blatt. Eine
 //!   Datei, die erst umzustellen ist, liest [`tresorweg::umstellen`] neu.
 //! - **Wer Nein sagt oder eine falsche PIN eingibt, hat nichts geschrieben.**
+//!
+//! # Derselbe Gang vor einer Verbindung
+//!
+//! Der Klick auf eine Verbindung und „Verbinden…“ brauchen von der Datei des
+//! Notizordners allein den Schluessel und holen ihn auf demselben Weg
+//! ([`Gangzweck`], Schritt 8 des Plans). Der Schluessel steht in
+//! [`Schritt::Aufnehmen`]; gelesen und geschrieben wird danach in `tresorweg`.
+//! **Umgestellt wird auf diesen zwei Wegen nie**: eine Datei im Klartext und
+//! eine unter einer anderen PIN verweisen auf F4 ([`Schritt::Verweisen`]),
+//! damit das Nachziehen eine Stelle behaelt.
+//!
+//! **Der Klick ersetzt auch kein stehendes Pruefstueck.** Er liest allein, und
+//! mit dem Ersetzen fragte danach jede andere `secrets.txt` nach ihrer frueheren
+//! PIN. „Verbinden…“ und F4 aendern die Datei oder geben sie zum Aendern heraus;
+//! dort fuehrt sie.
 //!
 //! # Ohne Register
 //!
@@ -60,6 +75,17 @@ use crate::tresorweg::{
     self, Befund, Bezugslesefehler, Bezugslesung, Entsperrt, Gesperrt, Umgestellt, Umstellerfolg,
     Umstellhindernis, Umstellquelle, gesperrt,
 };
+
+/// Wofuer die `secrets.txt` gebraucht wird.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gangzweck {
+    /// Sie soll in den Editor, an jedem Ort.
+    Editor,
+    /// Eine Verbindung liest ihren Eintrag aus der Datei des Notizordners.
+    Klick,
+    /// „Verbinden…“ haengt einen Eintrag an die Datei des Notizordners.
+    Eintragen,
+}
 
 /// Was das Lesen des Registers ergeben hat.
 #[derive(Debug, Clone)]
@@ -282,8 +308,14 @@ pub enum Schritt {
     Merken(Schluessel, Box<Schritt>),
     /// Den gemerkten Schluessel fallen lassen, dann weitergehen.
     MerkerVerwerfen(Box<Schritt>),
-    /// Die Datei in den Editor geben.
+    /// Einen Satz in die Statuszeile setzen, dann weitergehen.
+    Melden(String, Box<Schritt>),
+    /// Die Datei in den Editor geben oder, vor einer Verbindung, ihren
+    /// Schluessel verwenden.
     Aufnehmen(Box<Geheimnisaufnahme>),
+    /// Nichts geschieht, und der Satz verweist auf F4; allein vor einer
+    /// Verbindung.
+    Verweisen(Text),
     /// Nichts oeffnet sich; der Grund geht in die Statuszeile.
     Abweisen(Abweisung),
 }
@@ -302,6 +334,7 @@ enum Kenntnis {
 /// Ein Oeffnen einer `secrets.txt`; siehe den Modulkopf.
 #[derive(Debug, Clone)]
 pub struct Geheimnisgang {
+    zweck: Gangzweck,
     pfad: PathBuf,
     heim: Option<Heimordner>,
     kenntnis: Kenntnis,
@@ -310,6 +343,7 @@ pub struct Geheimnisgang {
 impl Geheimnisgang {
     /// Beginnt den Gang und nennt den ersten Auftrag.
     pub fn beginnen(
+        zweck: Gangzweck,
         pfad: PathBuf,
         heim: Option<Heimordner>,
         register: Registerlage,
@@ -325,6 +359,7 @@ impl Geheimnisgang {
         };
         (
             Self {
+                zweck,
                 pfad,
                 heim,
                 kenntnis,
@@ -489,8 +524,9 @@ impl Geheimnisgang {
     }
 
     /// Was folgt, wenn sich das Register nicht schreiben laesst: **keine Datei
-    /// wird geschrieben**. Die schon verschluesselte Datei des Notizordners geht
-    /// trotzdem auf, denn mit ihr oeffnet sich allein, was schon dasteht.
+    /// kommt unter einen anderen Schluessel**. Die schon verschluesselte Datei
+    /// des Notizordners geht trotzdem auf, denn mit ihr oeffnet sich allein, was
+    /// schon dasteht.
     pub fn ohne_register(&self, danach: Schritt, grund: String) -> Schritt {
         let (gemerkt, kern) = match danach {
             Schritt::Merken(schluessel, danach) => (Some(schluessel), *danach),
@@ -513,6 +549,8 @@ impl Geheimnisgang {
             | Schritt::Register { .. }
             | Schritt::Merken(..)
             | Schritt::MerkerVerwerfen(_)
+            | Schritt::Melden(..)
+            | Schritt::Verweisen(_)
             | Schritt::Abweisen(_) => self.abweisen(grund),
         }
     }
@@ -548,15 +586,24 @@ impl Geheimnisgang {
     }
 
     fn nach_dem_befund(&self, befund: &Befund, gemerkt: Option<Schluessel>) -> Schritt {
-        match befund.lage {
-            Dateilage::Klartext => match befund.bezug.blattform() {
+        match (befund.lage, self.zweck) {
+            (Dateilage::Klartext, Gangzweck::Editor) => match befund.bezug.blattform() {
                 // Ohne Bezug gaebe es nach dem Ja nichts, wohin die Datei kaeme.
                 Blattform::Abweisen(hindernis) => self.abweisen(bezugsgrund(hindernis)),
                 Blattform::Eingeben | Blattform::Festlegen => Schritt::Zustimmung {
                     weitere_namen: befund.verweise.saturating_sub(1),
                 },
             },
-            Dateilage::Leer | Dateilage::Chiffrat => self.mit_gemerktem(
+            (Dateilage::Klartext, Gangzweck::Klick | Gangzweck::Eintragen) => {
+                Schritt::Verweisen(Text::VerbindungGeheimnisseImKlartext)
+            }
+            // Eben noch trug sie etwas, sonst waere der Klick schon beantwortet.
+            // Eine PIN festzulegen, um nichts zu finden, waere die falsche Frage.
+            (Dateilage::Leer, Gangzweck::Klick) => {
+                self.abweisen(text(Text::GeheimnisInzwischenGeaendert).to_owned())
+            }
+            (Dateilage::Leer, Gangzweck::Editor | Gangzweck::Eintragen)
+            | (Dateilage::Chiffrat, _) => self.mit_gemerktem(
                 befund,
                 gemerkt,
                 |schluessel| Geheimnisauftrag::Lesen(Oeffnungsmittel::Schluessel(schluessel)),
@@ -620,6 +667,34 @@ impl Geheimnisgang {
         self.eintragen(None, gemeinsamer, danach)
     }
 
+    /// Die eingegebene PIN oeffnet nichts. **„Verbinden…“ fragt gleich noch
+    /// einmal**, weil daran die Eingaben des Nutzers haengen; die zwei anderen
+    /// Wege enden.
+    fn falsche_pin(&self, abweisung: Abweisung, frage: Pinfrage) -> Schritt {
+        match self.zweck {
+            Gangzweck::Eintragen => Schritt::Melden(
+                abweisung.meldung(),
+                Box::new(Schritt::PinErfragen {
+                    form: Pinform::Eingeben,
+                    frage,
+                }),
+            ),
+            Gangzweck::Editor | Gangzweck::Klick => Schritt::Abweisen(abweisung),
+        }
+    }
+
+    /// `schritt` im Editor; vor einer Verbindung der Verweis auf F4, denn die
+    /// Datei liegt nicht unter dem gemeinsamen Schluessel. Gemerkt und
+    /// eingetragen wird dann nichts.
+    fn nur_im_editor(&self, schritt: impl FnOnce() -> Schritt) -> Schritt {
+        match self.zweck {
+            Gangzweck::Editor => schritt(),
+            Gangzweck::Klick | Gangzweck::Eintragen => {
+                Schritt::Verweisen(Text::VerbindungGeheimnisseUnterAndererPin)
+            }
+        }
+    }
+
     /// Der Schritt, der das Pruefstueck dieses Schluessels setzt.
     fn eintragen(
         &self,
@@ -657,26 +732,35 @@ impl Geheimnisgang {
                 gemeinsamer,
                 umstellen_von: Some(bisher),
                 ..
-            } => self.mit_dem_gemeinsamen(
-                &gemeinsamer.clone(),
-                eingegeben,
-                Schritt::Arbeiten(Geheimnisauftrag::Umstellen {
-                    weg: Umstellweg::Schluessel(bisher),
-                    gemeinsamer,
-                }),
-            ),
-            Oeffnungsfall::FruehereErfragen { gemeinsamer } => self.mit_dem_gemeinsamen(
-                &gemeinsamer.clone(),
-                eingegeben,
-                Schritt::PinErfragen {
-                    form: Pinform::Fruehere,
-                    frage: Pinfrage::Fruehere { gemeinsamer },
-                },
-            ),
-            Oeffnungsfall::GemeinsameErfragen { umstellen_von } => Schritt::PinErfragen {
-                form: Pinform::Gemeinsame,
-                frage: Pinfrage::Gemeinsame(Umstellweg::Schluessel(umstellen_von)),
-            },
+            } => self.nur_im_editor(|| {
+                self.mit_dem_gemeinsamen(
+                    &gemeinsamer.clone(),
+                    eingegeben,
+                    Schritt::Arbeiten(Geheimnisauftrag::Umstellen {
+                        weg: Umstellweg::Schluessel(bisher),
+                        gemeinsamer,
+                    }),
+                )
+            }),
+            Oeffnungsfall::FruehereErfragen { gemeinsamer } => self.nur_im_editor(|| {
+                self.mit_dem_gemeinsamen(
+                    &gemeinsamer.clone(),
+                    eingegeben,
+                    Schritt::PinErfragen {
+                        form: Pinform::Fruehere,
+                        frage: Pinfrage::Fruehere { gemeinsamer },
+                    },
+                )
+            }),
+            Oeffnungsfall::GemeinsameErfragen { umstellen_von } => {
+                self.nur_im_editor(|| Schritt::PinErfragen {
+                    form: Pinform::Gemeinsame,
+                    frage: Pinfrage::Gemeinsame(Umstellweg::Schluessel(umstellen_von)),
+                })
+            }
+            Oeffnungsfall::NotizordnerFuehrt { .. } if self.zweck == Gangzweck::Klick => {
+                Schritt::Verweisen(Text::VerbindungGeheimnisseUnterAndererPin)
+            }
             Oeffnungsfall::NotizordnerFuehrt {
                 klartext,
                 gemeinsamer,
@@ -704,7 +788,15 @@ impl Geheimnisgang {
                 self.abweisen(text(Text::GeheimnisInhaltVeraendert).to_owned())
             }
             Oeffnungsfall::Abgewiesen(Abweisungsgrund::Datei(fehler)) => {
-                self.abweisen(fehler.meldung())
+                let abweisung = gesperrt(&self.pfad, fehler.meldung());
+                match fehler {
+                    Oeffnungsfehler::PinFalschOderVeraendert => {
+                        self.falsche_pin(abweisung, Pinfrage::Oeffnen)
+                    }
+                    Oeffnungsfehler::KopfBeschaedigt(_) | Oeffnungsfehler::System(_) => {
+                        Schritt::Abweisen(abweisung)
+                    }
+                }
             }
         }
     }
@@ -839,6 +931,9 @@ impl Geheimnisgang {
             Err(gesperrt) if gesperrt.mittel_abgewiesen && mit_schluessel => {
                 Schritt::MerkerVerwerfen(Box::new(PIN_OHNE_REGISTER))
             }
+            Err(gesperrt) if gesperrt.mittel_abgewiesen => {
+                self.falsche_pin(gesperrt.abweisung, Pinfrage::OhneRegister)
+            }
             Err(gesperrt) => Schritt::Abweisen(gesperrt.abweisung),
         }
     }
@@ -933,6 +1028,7 @@ mod tests {
     enum Ende {
         Offen(Box<Geheimnisaufnahme>),
         Abgewiesen(String),
+        Verwiesen(Text),
         Abgebrochen,
     }
 
@@ -965,6 +1061,8 @@ mod tests {
         /// Was eine andere Instanz vor dem ersten Schreiben hineinsetzt.
         dazwischen: Option<Pruefstueck>,
         merker: Option<Schluessel>,
+        /// `None` heisst, die Datei soll in den Editor.
+        zweck: Option<Gangzweck>,
         antworten: VecDeque<Antwort>,
         protokoll: Vec<String>,
     }
@@ -982,6 +1080,11 @@ mod tests {
             self
         }
 
+        fn zweck(mut self, zweck: Gangzweck) -> Self {
+            self.zweck = Some(zweck);
+            self
+        }
+
         fn merker(mut self, schluessel: &Schluessel) -> Self {
             self.merker = Some(schluessel.clone());
             self
@@ -992,8 +1095,9 @@ mod tests {
                 Some(grund) => Registerlage::Unzugaenglich(grund.to_owned()),
                 None => Registerlage::Gelesen(self.register.clone()),
             };
+            let zweck = self.zweck.unwrap_or(Gangzweck::Editor);
             let (gang, auftrag) =
-                Geheimnisgang::beginnen(pfad.to_path_buf(), Some(heim.clone()), register);
+                Geheimnisgang::beginnen(zweck, pfad.to_path_buf(), Some(heim.clone()), register);
             (gang, Schritt::Arbeiten(auftrag))
         }
 
@@ -1063,7 +1167,13 @@ mod tests {
                         self.merker = None;
                         *danach
                     }
+                    Schritt::Melden(satz, danach) => {
+                        assert!(!satz.is_empty());
+                        self.protokoll.push("melden".to_owned());
+                        *danach
+                    }
                     Schritt::Aufnehmen(aufnahme) => return Ende::Offen(aufnahme),
+                    Schritt::Verweisen(verweis) => return Ende::Verwiesen(verweis),
                     Schritt::Abweisen(abweisung) => return Ende::Abgewiesen(abweisung.meldung()),
                 };
             }
@@ -1516,6 +1626,7 @@ mod tests {
         std::fs::write(&ort.fremd, KLARTEXT).expect("schreiben");
         let gemeinsamer = schluessel("0417", 5);
         let (gang, befund) = Geheimnisgang::beginnen(
+            Gangzweck::Editor,
             ort.fremd.clone(),
             Some(ort.heim.clone()),
             Registerlage::Gelesen(Some(pruefstueck(&gemeinsamer))),
@@ -1543,6 +1654,7 @@ mod tests {
     fn ein_gewechselter_notizordner_ueberholt_den_gang() {
         let ort = Ort::neu("gang-heim");
         let (gang, _) = Geheimnisgang::beginnen(
+            Gangzweck::Editor,
             ort.fremd.clone(),
             Some(ort.heim.clone()),
             Registerlage::Gelesen(None),
@@ -1551,5 +1663,233 @@ mod tests {
         assert!(!gang.gilt_am(None));
         let anderer = Heimordner::ohne_aufloesung(ort.fremd.with_file_name("anderer"), None);
         assert!(!gang.gilt_am(Some(&anderer)));
+    }
+
+    // -- vor einer Verbindung -------------------------------------------------
+
+    use crate::tresorweg::{Anhaengausgang, Verbindungsentwurf, anhaengen};
+
+    const VERBINDUNGEN: [Gangzweck; 2] = [Gangzweck::Klick, Gangzweck::Eintragen];
+
+    fn nas() -> Verbindungsentwurf {
+        Verbindungsentwurf {
+            name: "NAS".to_owned(),
+            protokoll: "smb".to_owned(),
+            adresse: "nas.local/daten".to_owned(),
+            ..Verbindungsentwurf::default()
+        }
+    }
+
+    /// **Steht ein Pruefstueck, entsteht kein neues Salz**: an einer leeren Datei
+    /// verlangt „Verbinden…“ die gemeinsame PIN oder nimmt den gemerkten
+    /// Schluessel, und das erste Chiffrat traegt Salz und Parameter des
+    /// Pruefstuecks.
+    #[test]
+    fn verbinden_an_einer_leeren_datei_nimmt_den_gemeinsamen_schluessel() {
+        let ort = Ort::neu("gang-verbinden-leer");
+        let gemeinsamer = schluessel("0417", 5);
+        for mit_merker in [false, true] {
+            std::fs::write(&ort.notiz, b"").expect("schreiben");
+            let mut lauf = if mit_merker {
+                Lauf::mit([]).merker(&gemeinsamer)
+            } else {
+                Lauf::mit([P("0417")])
+            }
+            .register(&gemeinsamer)
+            .zweck(Gangzweck::Eintragen);
+            let aufnahme = lauf.fahren(&ort.notiz, &ort.heim).offen();
+            let erwartet: &[&str] = if mit_merker {
+                &[]
+            } else {
+                &["Eingeben", "merken"]
+            };
+            assert_eq!(lauf.protokoll(), erwartet);
+            assert_eq!(aufnahme.schluessel, gemeinsamer);
+            assert!(aufnahme.ort.is_some());
+            assert!(
+                lesen(&ort.notiz).is_empty(),
+                "bis zum Eintrag bleibt sie leer"
+            );
+
+            let ausgang = anhaengen(&ort.notiz, &nas().entwurf(), &aufnahme.schluessel, true);
+            assert!(matches!(ausgang, Anhaengausgang::Angehaengt), "{ausgang:?}");
+            let kopf = tresor::Kopf::lesen(&lesen(&ort.notiz)).expect("ein Kopf");
+            assert!(kopf.gehoert_zu(&gemeinsamer));
+        }
+    }
+
+    /// Gibt es noch keine PIN, legt „Verbinden…“ sie fest, und sie steht im
+    /// Register, bevor der Schluessel herausgeht. Laesst sich das Register nicht
+    /// schreiben oder nicht lesen, geht keiner heraus.
+    #[test]
+    fn verbinden_legt_allein_mit_geschriebenem_register_fest() {
+        let ort = Ort::neu("gang-verbinden-festlegen");
+        std::fs::write(&ort.notiz, b"").expect("schreiben");
+        let mut lauf = Lauf::mit([P("2468")]).zweck(Gangzweck::Eintragen);
+        let aufnahme = lauf.fahren(&ort.notiz, &ort.heim).offen();
+        assert_eq!(lauf.protokoll(), ["Festlegen", "register", "merken"]);
+        assert!(
+            lauf.register
+                .expect("steht")
+                .oeffnet_mit(&aufnahme.schluessel)
+        );
+
+        let mut lauf = Lauf::mit([P("2468")]).zweck(Gangzweck::Eintragen);
+        lauf.schreibgeschuetzt = Some("Platte voll");
+        let satz = lauf.fahren(&ort.notiz, &ort.heim).abgewiesen();
+        assert!(satz.contains("Platte voll"), "{satz}");
+        assert_eq!(lauf.merker, None);
+
+        let mut lauf = Lauf::mit([]).zweck(Gangzweck::Eintragen);
+        lauf.unlesbar = Some("kein Zugang");
+        let satz = lauf.fahren(&ort.notiz, &ort.heim).abgewiesen();
+        assert!(satz.contains("kein Zugang"), "{satz}");
+        assert!(lesen(&ort.notiz).is_empty());
+    }
+
+    /// Steht beim Festlegen inzwischen ein fremdes Pruefstueck da, gilt es: der
+    /// Gang beginnt neu und fragt danach.
+    #[test]
+    fn verbinden_ueberschreibt_kein_fremdes_pruefstueck() {
+        let ort = Ort::neu("gang-verbinden-fremd");
+        std::fs::write(&ort.notiz, b"").expect("schreiben");
+        let fremder = schluessel("0417", 5);
+        let mut lauf = Lauf::mit([P("2468"), P("0417")]).zweck(Gangzweck::Eintragen);
+        lauf.dazwischen = Some(pruefstueck(&fremder));
+        let aufnahme = lauf.fahren(&ort.notiz, &ort.heim).offen();
+        assert_eq!(
+            lauf.protokoll(),
+            ["Festlegen", "neubeginn", "Eingeben", "merken"]
+        );
+        assert_eq!(aufnahme.schluessel, fremder);
+        assert!(lauf.register.expect("steht").oeffnet_mit(&fremder));
+    }
+
+    /// Klartext, eine fruehere PIN und dieselbe PIN mit einem anderen Salz
+    /// verweisen auf F4. Register, Merker und Datei bleiben, wie sie sind.
+    #[test]
+    fn eine_verbindung_verweist_auf_f4_statt_umzustellen() {
+        let ort = Ort::neu("gang-verbinden-verweis");
+        let gemeinsamer = schluessel("0417", 5);
+        let andere_pin = Text::VerbindungGeheimnisseUnterAndererPin;
+        // Inhalt, ob nach der PIN gefragt wird, und der Verweis.
+        let faelle: [(Vec<u8>, bool, Text); 3] = [
+            (
+                KLARTEXT.as_bytes().to_vec(),
+                false,
+                Text::VerbindungGeheimnisseImKlartext,
+            ),
+            (verschlossen(&schluessel("2468", 7)), true, andere_pin),
+            (verschlossen(&schluessel("0417", 9)), true, andere_pin),
+        ];
+        for (inhalt, fragt, erwartet) in faelle {
+            std::fs::write(&ort.notiz, &inhalt).expect("schreiben");
+            let stempel = Stempel::von_pfad(&ort.notiz);
+            for zweck in VERBINDUNGEN {
+                let mut lauf = Lauf::mit(fragt.then_some(P("0417")))
+                    .register(&gemeinsamer)
+                    .zweck(zweck);
+                let ende = lauf.fahren(&ort.notiz, &ort.heim);
+                assert!(
+                    matches!(ende, Ende::Verwiesen(verweis) if verweis == erwartet),
+                    "{zweck:?}: {ende:?}"
+                );
+                let schritte: &[&str] = if fragt { &["Eingeben"] } else { &[] };
+                assert_eq!(lauf.protokoll(), schritte, "{zweck:?}");
+                assert_eq!(lauf.merker, None);
+                assert_eq!(lesen(&ort.notiz), inhalt);
+                assert!(Stempel::von_pfad(&ort.notiz) == stempel);
+            }
+        }
+        for verweis in [Text::VerbindungGeheimnisseImKlartext, andere_pin] {
+            assert!(text(verweis).contains("F4"));
+        }
+    }
+
+    /// Traegt die Datei des Notizordners eine andere PIN als die gemeinsame, und
+    /// wird sie eingegeben: „Verbinden…“ laesst sie fuehren, der Klick ersetzt
+    /// nichts und verweist.
+    #[test]
+    fn allein_der_klick_laesst_die_datei_des_notizordners_nicht_fuehren() {
+        let ort = Ort::neu("gang-verbinden-fuehrt");
+        let gemeinsamer = schluessel("0417", 5);
+        let eigener = schluessel("2468", 7);
+        std::fs::write(&ort.notiz, verschlossen(&eigener)).expect("schreiben");
+        let mut lauf = Lauf::mit([P("2468")])
+            .register(&gemeinsamer)
+            .zweck(Gangzweck::Klick);
+        assert!(matches!(
+            lauf.fahren(&ort.notiz, &ort.heim),
+            Ende::Verwiesen(Text::VerbindungGeheimnisseUnterAndererPin)
+        ));
+        assert_eq!(lauf.protokoll(), ["Eingeben"]);
+        assert!(lauf.register.expect("steht").oeffnet_mit(&gemeinsamer));
+
+        let mut lauf = Lauf::mit([P("2468")])
+            .register(&gemeinsamer)
+            .zweck(Gangzweck::Eintragen);
+        let aufnahme = lauf.fahren(&ort.notiz, &ort.heim).offen();
+        assert_eq!(lauf.protokoll(), ["Eingeben", "register", "merken"]);
+        assert_eq!(aufnahme.schluessel, eigener);
+        assert!(lauf.register.expect("steht").oeffnet_mit(&eigener));
+    }
+
+    /// Ohne Pruefstueck wird der Schluessel der Datei der gemeinsame, auch auf
+    /// einen Klick hin; die Datei selbst fasst er nicht an. Ein gemerkter, der
+    /// nicht zum Pruefstueck gehoert, faellt.
+    #[test]
+    fn der_klick_prueft_den_merker_am_pruefstueck_und_traegt_ein_fehlendes_ein() {
+        let ort = Ort::neu("gang-klick");
+        let eigener = schluessel("0417", 5);
+        let bytes = verschlossen(&eigener);
+        std::fs::write(&ort.notiz, &bytes).expect("schreiben");
+        let mut lauf = Lauf::mit([P("0417")]).zweck(Gangzweck::Klick);
+        let _ = lauf.fahren(&ort.notiz, &ort.heim).offen();
+        assert_eq!(lauf.protokoll(), ["Eingeben", "register", "merken"]);
+        assert_eq!(lauf.merker, Some(eigener.clone()));
+
+        let mut lauf = Lauf::mit([])
+            .register(&eigener)
+            .merker(&eigener)
+            .zweck(Gangzweck::Klick);
+        let _ = lauf.fahren(&ort.notiz, &ort.heim).offen();
+        assert!(lauf.protokoll().is_empty());
+
+        let mut lauf = Lauf::mit([P("0417")])
+            .register(&eigener)
+            .merker(&schluessel("2468", 7))
+            .zweck(Gangzweck::Klick);
+        let _ = lauf.fahren(&ort.notiz, &ort.heim).offen();
+        assert_eq!(lauf.protokoll(), ["verwerfen", "Eingeben", "merken"]);
+        assert_eq!(lesen(&ort.notiz), bytes);
+    }
+
+    /// Ohne zugaengliches Register geht die verschluesselte Datei fuer beide Wege
+    /// auf, und `ort` sagt, dass ihr eigener Schluessel gilt. Eine falsche PIN
+    /// beendet den Klick; „Verbinden…“ fragt noch einmal, mit und ohne Register.
+    #[test]
+    fn eine_falsche_pin_kostet_bei_verbinden_keine_eingabe() {
+        let ort = Ort::neu("gang-verbinden-falsch");
+        let eigener = schluessel("0417", 5);
+        std::fs::write(&ort.notiz, verschlossen(&eigener)).expect("schreiben");
+        for mit_register in [false, true] {
+            let einrichten = |antworten: Vec<Antwort>, zweck| {
+                let mut lauf = Lauf::mit(antworten).register(&eigener).zweck(zweck);
+                lauf.unlesbar = (!mit_register).then_some("kein Zugang");
+                lauf
+            };
+            let mut lauf = einrichten(vec![P("1111")], Gangzweck::Klick);
+            let _ = lauf.fahren(&ort.notiz, &ort.heim).abgewiesen();
+            assert_eq!(lauf.protokoll(), ["Eingeben"]);
+
+            let mut lauf = einrichten(vec![P("1111"), P("0417")], Gangzweck::Eintragen);
+            let aufnahme = lauf.fahren(&ort.notiz, &ort.heim).offen();
+            assert_eq!(
+                lauf.protokoll(),
+                ["Eingeben", "melden", "Eingeben", "merken"]
+            );
+            assert_eq!(aufnahme.ort.is_some(), mit_register);
+            assert_eq!(aufnahme.schluessel, eigener);
+        }
     }
 }

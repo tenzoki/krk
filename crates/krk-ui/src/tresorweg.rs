@@ -71,20 +71,24 @@
 //! # Die zwei Wege der Verbindungen (Schritte 6 und 7 des Plans)
 //!
 //! ```text
-//!  Klick ──> verbindung_vorbereiten(pfad, name, mittel)
-//!              geheimnisse_lesen ──> geheimnisse::finden ──> verbindung::verbindungsziel
-//!          ──> Vorbereitung { zu_merken, plan: Verbindungsplan | Verbindungshindernis }
+//!  Geheimnisgang (Zweck Klick, Eintragen) ──> geprueftes Pruefstueck, Schluessel
 //!
-//!  „Verbinden…“ ──> anhaengen(pfad, entwurf, mittel)
+//!  Klick ──> verbindung_vorbereiten(pfad, name, schluessel)
+//!              geheimnisse_lesen ──> geheimnisse::finden ──> verbindung::verbindungsziel
+//!          ──> Verbindungsplan | Verbindungshindernis
+//!
+//!  „Verbinden…“ ──> anhaengen(pfad, entwurf, schluessel, leer_erlaubt)
 //!              geheimnisse_lesen ──> name_frei ──> geheimnisse::hinzufuegen
 //!              ──> Chiffrat::verschliessen ──> Chiffrat::schreiben
 //!          ──> Anhaengausgang
 //! ```
 //!
 //! **Beide laufen auf einem Arbeitsfaden und lesen den gesicherten Stand der
-//! Platte**, nie den ungesicherten des Editors (Entscheidung 15). Beide
-//! sagen, ob ein Schluessel aus einer eben geprueften PIN stammt
-//! (`zu_merken`); gemerkt wird er beim Anwendungsdelegierten und nicht hier.
+//! Platte**, nie den ungesicherten des Editors (Entscheidung 15). **Beide
+//! nehmen allein einen Schluessel und nie eine PIN**: geprueft hat sie vorher
+//! [`crate::geheimnisgang`], also entsteht hier kein Salz und wird hier nichts
+//! gemerkt. Oeffnet der Schluessel die Datei nicht mehr, hat sie sich seit der
+//! Pruefung geaendert, und der Rufer beginnt den Gang neu.
 //! [`anhaengen`] ist der **zweite Rufer** von [`Chiffrat::schreiben`] neben
 //! dem Sichern des Editors, und die Probe
 //! `kein_weg_schreibt_klartext_nach_secrets_txt` fuehrt ihn mit Namen.
@@ -1129,23 +1133,13 @@ pub fn entwurf_pruefen(entwurf: &Verbindungsentwurf) -> Result<(), Entwurfsfehle
 #[must_use = "der Ausgang entscheidet, ob ein Lesezeichen entsteht oder das Blatt wieder aufgeht"]
 pub enum Anhaengausgang {
     /// Der Eintrag steht am Ende von `secrets.txt`.
-    Angehaengt {
-        /// Der Schluessel, wenn er aus einer eben geprueften PIN stammt.
-        zu_merken: Option<Schluessel>,
-    },
+    Angehaengt,
     /// Ein Eintrag gleichen Namens steht schon da; geschrieben ist nichts.
-    NameVergeben {
-        /// Wie bei [`Anhaengausgang::Angehaengt`]: die PIN war richtig.
-        zu_merken: Option<Schluessel>,
-    },
-    /// Das Mittel oeffnet die Datei nicht: falsche PIN, fremder Schluessel,
-    /// veraendertes Byte, oder ein Schluessel an einer leeren Datei.
-    MittelAbgewiesen {
-        /// Ob die Datei leer gelesen wurde; die PIN wird dann festgelegt.
-        datei_leer: bool,
-        /// Der Satz fuer die Statuszeile, derselbe wie im Editor.
-        grund: String,
-    },
+    NameVergeben,
+    /// Der Schluessel oeffnet die Datei nicht, oder sie ist leer und darf es
+    /// nicht sein: sie hat sich seit der Pruefung der PIN geaendert.
+    /// Geschrieben ist nichts.
+    SchluesselPasstNicht,
     /// Jeder andere Fehler, mit seinem Satz; geschrieben ist nichts, oder
     /// das Schreiben selbst ist gescheitert.
     Gescheitert(String),
@@ -1155,39 +1149,42 @@ pub enum Anhaengausgang {
 /// Schreibgang (Entscheidung 13): lesen, oeffnen, Name frei?, anhaengen,
 /// verschliessen, atomar schreiben. Laeuft auf dem Faden `krk-tresor`.
 ///
-/// **Ein vergebener Name und ein abgewiesenes Mittel schreiben nichts**, und
-/// jede Abweisung vor dem Schreiben laesst Bytes und Stempel der Datei, wie
-/// sie sind. Eine leere Datei bekommt mit einer PIN ihren ersten Schluessel
-/// und ihr erstes Chiffrat, wie das erste Sichern im Editor.
+/// **Ein vergebener Name und ein Schluessel, der nicht passt, schreiben
+/// nichts**, und jede Abweisung vor dem Schreiben laesst Bytes und Stempel der
+/// Datei, wie sie sind.
+///
+/// `leer_erlaubt` sagt, ob das Pruefstueck zu diesem Schluessel im Register
+/// steht. **Nur dann bekommt eine leere Datei ihr erstes Chiffrat**, wie beim
+/// ersten Sichern im Editor; ohne Register entstuende sonst eine PIN, von der
+/// KRK nichts weiss.
 pub fn anhaengen(
     pfad: &Path,
     entwurf: &Geheimnisentwurf,
-    mittel: &Oeffnungsmittel,
+    schluessel: &Schluessel,
+    leer_erlaubt: bool,
 ) -> Anhaengausgang {
-    let entsperrt = match geheimnisse_lesen(pfad, mittel) {
-        Ok(entsperrt) => entsperrt,
+    let mittel = Oeffnungsmittel::Schluessel(schluessel.clone());
+    let stand = match geheimnisse_lesen(pfad, &mittel) {
+        Ok(entsperrt) => entsperrt.stand,
+        Err(gesperrt) if gesperrt.datei_leer && leer_erlaubt => Zeroizing::new(String::new()),
         Err(gesperrt) if gesperrt.mittel_abgewiesen => {
-            return Anhaengausgang::MittelAbgewiesen {
-                datei_leer: gesperrt.datei_leer,
-                grund: gesperrt.abweisung.meldung(),
-            };
+            return Anhaengausgang::SchluesselPasstNicht;
         }
         Err(gesperrt) => return Anhaengausgang::Gescheitert(gesperrt.abweisung.meldung()),
     };
-    let zu_merken = entsperrt.eingegeben.then(|| entsperrt.schluessel.clone());
-    if !geheimnisse::name_frei(&entsperrt.stand, &entwurf.name) {
-        return Anhaengausgang::NameVergeben { zu_merken };
+    if !geheimnisse::name_frei(&stand, &entwurf.name) {
+        return Anhaengausgang::NameVergeben;
     }
-    let neutext = match geheimnisse::hinzufuegen(&entsperrt.stand, entwurf) {
+    let neutext = match geheimnisse::hinzufuegen(&stand, entwurf) {
         Ok(neustand) => Zeroizing::new(neustand.text),
         Err(abweisung) => return Anhaengausgang::Gescheitert(abweisung.meldung().to_owned()),
     };
-    let chiffrat = match Chiffrat::verschliessen(&neutext, &entsperrt.schluessel) {
+    let chiffrat = match Chiffrat::verschliessen(&neutext, schluessel) {
         Ok(chiffrat) => chiffrat,
         Err(fehler) => return Anhaengausgang::Gescheitert(fehler.meldung()),
     };
     match chiffrat.schreiben(pfad) {
-        Ok(()) => Anhaengausgang::Angehaengt { zu_merken },
+        Ok(()) => Anhaengausgang::Angehaengt,
         Err(fehler) => Anhaengausgang::Gescheitert(fehler.to_string()),
     }
 }
@@ -1230,68 +1227,47 @@ pub enum Verbindungshindernis {
     Ziel(Zielfehler),
 }
 
-/// Was [`verbindung_vorbereiten`] liefert.
-#[derive(Debug)]
-pub struct Vorbereitung {
-    /// Der Schluessel, wenn er aus einer eben geprueften PIN stammt; auch
-    /// dann, wenn danach kein Eintrag passt, denn die PIN war richtig.
-    pub zu_merken: Option<Schluessel>,
-    /// Der Plan oder das Hindernis.
-    pub plan: Result<Verbindungsplan, Verbindungshindernis>,
-}
-
 /// Liest `secrets.txt`, findet den Eintrag `name` und baut daraus den Plan
 /// der Verbindung (Entscheidungen 9 und 10). Laeuft auf dem Faden
 /// `krk-verbinden`.
 ///
-/// **Eine leere Datei hat keinen Eintrag**, und ein Schluessel, der dabei
-/// aus einer PIN entstuende, gehoerte zu keiner Datei; er wird nicht gemerkt.
-/// Der Klick kommt hier mit einer leeren Datei ohnehin nicht an, er fragt
-/// vorher die Groesse (Entscheidung 14).
-pub fn verbindung_vorbereiten(pfad: &Path, name: &str, mittel: &Oeffnungsmittel) -> Vorbereitung {
-    let entsperrt = match geheimnisse_lesen(pfad, mittel) {
+/// **Eine leere Datei hat keinen Eintrag.** Der Klick kommt hier mit einer
+/// leeren Datei ohnehin nicht an, er fragt vorher die Groesse (Entscheidung 14).
+pub fn verbindung_vorbereiten(
+    pfad: &Path,
+    name: &str,
+    schluessel: &Schluessel,
+) -> Result<Verbindungsplan, Verbindungshindernis> {
+    let mittel = Oeffnungsmittel::Schluessel(schluessel.clone());
+    let entsperrt = match geheimnisse_lesen(pfad, &mittel) {
         Ok(entsperrt) => entsperrt,
-        Err(gesperrt) => {
-            return Vorbereitung {
-                zu_merken: None,
-                plan: Err(Verbindungshindernis::Gesperrt(gesperrt)),
-            };
+        Err(gesperrt) if gesperrt.datei_leer => {
+            return Err(Verbindungshindernis::Suche(Suchfehler::Keiner));
         }
+        Err(gesperrt) => return Err(Verbindungshindernis::Gesperrt(gesperrt)),
     };
-    if !entsperrt.kopf_auf_platte {
-        return Vorbereitung {
-            zu_merken: None,
-            plan: Err(Verbindungshindernis::Suche(Suchfehler::Keiner)),
-        };
-    }
-    let zu_merken = entsperrt.eingegeben.then(|| entsperrt.schluessel.clone());
-    let plan = geheimnisse::finden(&entsperrt.stand, name)
-        .map_err(Verbindungshindernis::Suche)
-        .and_then(|daten| {
-            let ziel = verbindung::verbindungsziel(&daten.protokoll, &daten.adresse, &daten.konto)
-                .map_err(Verbindungshindernis::Ziel)?;
-            Ok(match ziel {
-                Verbindungsziel::Einhaengen { url, konto } => Verbindungsplan::Einhaengen {
-                    url,
-                    konto,
-                    passwort: daten.passwort,
-                },
-                Verbindungsziel::Uebergeben { url } => Verbindungsplan::Uebergeben { url },
-                Verbindungsziel::Sftp(ziel) => Verbindungsplan::Sftp {
-                    ziel,
-                    passwort: daten.passwort,
-                },
-            })
-        });
-    Vorbereitung { zu_merken, plan }
+    let daten = geheimnisse::finden(&entsperrt.stand, name).map_err(Verbindungshindernis::Suche)?;
+    let ziel = verbindung::verbindungsziel(&daten.protokoll, &daten.adresse, &daten.konto)
+        .map_err(Verbindungshindernis::Ziel)?;
+    Ok(match ziel {
+        Verbindungsziel::Einhaengen { url, konto } => Verbindungsplan::Einhaengen {
+            url,
+            konto,
+            passwort: daten.passwort,
+        },
+        Verbindungsziel::Uebergeben { url } => Verbindungsplan::Uebergeben { url },
+        Verbindungsziel::Sftp(ziel) => Verbindungsplan::Sftp {
+            ziel,
+            passwort: daten.passwort,
+        },
+    })
 }
 
 /// Die Groesse von `secrets.txt`: der eine `stat(2)`, den die zwei Wege der
 /// Verbindungen auf dem Hauptfaden stellen (Entscheidung 14).
 ///
-/// Wie `Editorbereich::datei_oeffnen` fuer das PIN-Blatt: gelesen wird
-/// nichts, entschieden wird allein, ob es die Datei gibt, ob sie leer ist und
-/// welche Form das PIN-Blatt hat. Ein Fehler mit `NotFound` heisst, sie fehlt.
+/// Gelesen wird nichts, entschieden wird allein, ob es die Datei gibt und, beim Klick, ob sie
+/// leer ist. Ein Fehler mit `NotFound` heisst, sie fehlt.
 pub fn groesse(pfad: &Path) -> io::Result<u64> {
     std::fs::metadata(pfad).map(|daten| daten.len())
 }
@@ -1461,24 +1437,32 @@ mod tests {
         String::from_utf8(geoeffnet.klartext).expect("UTF-8")
     }
 
-    /// Akzeptanz (1) von Schritt 7: an eine leere Datei haengt der
-    /// Schreibgang mit einer festgelegten PIN das erste Chiffrat, das mit
-    /// dieser PIN aufgeht und genau den Eintrag in der Grundform traegt; der
-    /// Schluessel ist zu merken.
+    /// Akzeptanz (1) von Schritt 7: an eine leere Datei schreibt der
+    /// Schreibgang das erste Chiffrat, unter genau dem gereichten Schluessel und
+    /// mit genau dem Eintrag in der Grundform. **Ohne die Erlaubnis bleibt sie
+    /// leer.**
     #[test]
-    fn anhaengen_an_eine_leere_datei_schreibt_das_erste_chiffrat() {
+    fn anhaengen_an_eine_leere_datei_verlangt_die_erlaubnis() {
         let ordner = Pruefordner::neu("tresorweg-anhaengen-leer");
         let pfad = ordner.pfad().join("secrets.txt");
         std::fs::write(&pfad, b"").expect("leere Datei");
+        let schluessel = kleiner_schluessel("2468", 5);
+        let entwurf = verbindungsentwurf("NAS").entwurf();
 
-        let ausgang = anhaengen(
-            &pfad,
-            &verbindungsentwurf("NAS").entwurf(),
-            &Oeffnungsmittel::Pin(pin("2468")),
-        );
+        let ausgang = anhaengen(&pfad, &entwurf, &schluessel, false);
         assert!(
-            matches!(ausgang, Anhaengausgang::Angehaengt { zu_merken: Some(_) }),
+            matches!(ausgang, Anhaengausgang::SchluesselPasstNicht),
             "{ausgang:?}"
+        );
+        assert_eq!(std::fs::metadata(&pfad).expect("stat").len(), 0);
+
+        let ausgang = anhaengen(&pfad, &entwurf, &schluessel, true);
+        assert!(matches!(ausgang, Anhaengausgang::Angehaengt), "{ausgang:?}");
+        let bytes = std::fs::read(&pfad).expect("lesen");
+        assert!(
+            Kopf::lesen(&bytes)
+                .expect("ein Kopf")
+                .gehoert_zu(&schluessel)
         );
         assert_eq!(
             klartext(&pfad, "2468"),
@@ -1488,8 +1472,8 @@ mod tests {
     }
 
     /// Akzeptanz (2): an eine Datei im alten Format bleiben alle alten
-    /// Eintraege Byte fuer Byte, und der neue steht hinten; mit einem
-    /// gehaltenen Schluessel ist nichts zu merken.
+    /// Eintraege Byte fuer Byte, und der neue steht hinten. Dafuer braucht es
+    /// keine Erlaubnis fuer eine leere Datei.
     #[test]
     fn anhaengen_an_das_alte_format_laesst_die_alten_eintraege_stehen() {
         let ordner = Pruefordner::neu("tresorweg-anhaengen-alt");
@@ -1504,12 +1488,10 @@ mod tests {
         let ausgang = anhaengen(
             &pfad,
             &verbindungsentwurf("NAS").entwurf(),
-            &Oeffnungsmittel::Schluessel(schluessel),
+            &schluessel,
+            false,
         );
-        assert!(
-            matches!(ausgang, Anhaengausgang::Angehaengt { zu_merken: None }),
-            "{ausgang:?}"
-        );
+        assert!(matches!(ausgang, Anhaengausgang::Angehaengt), "{ausgang:?}");
         let neu = klartext(&pfad, "0417");
         assert!(neu.starts_with(alt), "die alten Eintraege bleiben: {neu}");
         assert!(
@@ -1518,88 +1500,42 @@ mod tests {
         );
     }
 
-    /// Akzeptanz (3) und (4): ein vergebener Name und eine falsche PIN
-    /// schreiben nichts; Bytes und Stempel bleiben.
+    /// Akzeptanz (3) und (4): ein vergebener Name, ein fremder Schluessel und
+    /// eine Datei, die inzwischen im Klartext daliegt, schreiben nichts; Bytes
+    /// und Stempel bleiben.
     #[test]
-    fn ein_vergebener_name_und_eine_falsche_pin_schreiben_nichts() {
+    fn ein_vergebener_name_und_ein_fremder_schluessel_schreiben_nichts() {
         let ordner = Pruefordner::neu("tresorweg-anhaengen-nichts");
         let pfad = ordner.pfad().join("secrets.txt");
         let schluessel = kleiner_schluessel("0417", 5);
-        Chiffrat::verschliessen("## NAS\nalt\n", &schluessel)
-            .expect("verschliessen")
-            .schreiben(&pfad)
-            .expect("schreiben");
-        let vorher = std::fs::read(&pfad).expect("lesen");
-        let stempel = std::fs::metadata(&pfad)
-            .and_then(|daten| daten.modified())
-            .expect("Stempel");
-
-        let vergeben = anhaengen(
-            &pfad,
-            &verbindungsentwurf("  NAS ").entwurf(),
-            &Oeffnungsmittel::Pin(pin("0417")),
-        );
+        let klartext = b"## NAS\nalt\n";
+        let chiffrat = verschlossen(klartext, &schluessel);
+        let versuchen = |inhalt: &[u8], name: &str, schluessel: &Schluessel| {
+            std::fs::write(&pfad, inhalt).expect("schreiben");
+            let stempel = Stempel::von_pfad(&pfad);
+            let ausgang = anhaengen(&pfad, &verbindungsentwurf(name).entwurf(), schluessel, true);
+            assert_eq!(std::fs::read(&pfad).expect("lesen"), inhalt);
+            assert!(Stempel::von_pfad(&pfad) == stempel);
+            ausgang
+        };
+        let vergeben = versuchen(&chiffrat, "  NAS ", &schluessel);
         assert!(
-            matches!(
-                vergeben,
-                Anhaengausgang::NameVergeben { zu_merken: Some(_) }
-            ),
+            matches!(vergeben, Anhaengausgang::NameVergeben),
             "{vergeben:?}"
         );
-        let falsch = anhaengen(
-            &pfad,
-            &verbindungsentwurf("Server").entwurf(),
-            &Oeffnungsmittel::Pin(pin("1111")),
-        );
+        let fremd = versuchen(&chiffrat, "Server", &kleiner_schluessel("0417", 6));
         assert!(
-            matches!(
-                falsch,
-                Anhaengausgang::MittelAbgewiesen {
-                    datei_leer: false,
-                    ..
-                }
-            ),
-            "{falsch:?}"
+            matches!(fremd, Anhaengausgang::SchluesselPasstNicht),
+            "{fremd:?}"
         );
-
-        assert_eq!(std::fs::read(&pfad).expect("lesen"), vorher);
-        assert_eq!(
-            std::fs::metadata(&pfad)
-                .and_then(|daten| daten.modified())
-                .expect("Stempel"),
-            stempel
-        );
-    }
-
-    /// Ein Schluessel an einer leeren Datei ist ein abgewiesenes Mittel mit
-    /// leerer Datei: die PIN wird festgelegt (Entscheidung 6).
-    #[test]
-    fn ein_schluessel_an_einer_leeren_datei_fuehrt_auf_das_festlegen() {
-        let ordner = Pruefordner::neu("tresorweg-anhaengen-schluessel-leer");
-        let pfad = ordner.pfad().join("secrets.txt");
-        std::fs::write(&pfad, b"").expect("leere Datei");
-        let ausgang = anhaengen(
-            &pfad,
-            &verbindungsentwurf("NAS").entwurf(),
-            &Oeffnungsmittel::Schluessel(kleiner_schluessel("0417", 5)),
-        );
-        assert!(
-            matches!(
-                ausgang,
-                Anhaengausgang::MittelAbgewiesen {
-                    datei_leer: true,
-                    ..
-                }
-            ),
-            "{ausgang:?}"
-        );
-        assert_eq!(std::fs::metadata(&pfad).expect("stat").len(), 0);
+        let offen = versuchen(klartext, "Server", &schluessel);
+        assert!(matches!(offen, Anhaengausgang::Gescheitert(_)), "{offen:?}");
     }
 
     /// Der Plan einer Verbindung: einhaengen mit Konto und Passwort neben der
     /// URL, uebergeben ohne Passwort; keiner, mehrere und ein unbekanntes
-    /// Protokoll sind Hindernisse; eine PIN liefert den Schluessel zum Merken
-    /// auch dann, wenn kein Eintrag passt.
+    /// Protokoll sind Hindernisse, und ein fremder Schluessel ist ein
+    /// abgewiesenes Mittel.
     #[test]
     fn der_plan_einer_verbindung_folgt_dem_eintrag() {
         let ordner = Pruefordner::neu("tresorweg-vorbereiten");
@@ -1613,14 +1549,8 @@ mod tests {
             .expect("verschliessen")
             .schreiben(&pfad)
             .expect("schreiben");
-        let mittel = Oeffnungsmittel::Schluessel(schluessel);
 
-        let nas = verbindung_vorbereiten(&pfad, " NAS ", &mittel);
-        assert!(
-            nas.zu_merken.is_none(),
-            "ein gehaltener Schluessel merkt nicht neu"
-        );
-        match nas.plan {
+        match verbindung_vorbereiten(&pfad, " NAS ", &schluessel) {
             Ok(Verbindungsplan::Einhaengen {
                 url,
                 konto,
@@ -1633,31 +1563,26 @@ mod tests {
             }
             anders => panic!("{anders:?}"),
         }
-        match verbindung_vorbereiten(&pfad, "Shell", &mittel).plan {
+        match verbindung_vorbereiten(&pfad, "Shell", &schluessel) {
             Ok(Verbindungsplan::Uebergeben { url }) => assert_eq!(url, "ssh://root@host"),
             anders => panic!("{anders:?}"),
         }
         assert!(matches!(
-            verbindung_vorbereiten(&pfad, "Fehlt", &mittel).plan,
+            verbindung_vorbereiten(&pfad, "Fehlt", &schluessel),
             Err(Verbindungshindernis::Suche(Suchfehler::Keiner))
         ));
         assert!(matches!(
-            verbindung_vorbereiten(&pfad, "Doppelt", &mittel).plan,
+            verbindung_vorbereiten(&pfad, "Doppelt", &schluessel),
             Err(Verbindungshindernis::Suche(Suchfehler::Mehrdeutig(2)))
         ));
         assert!(matches!(
-            verbindung_vorbereiten(&pfad, "Alt", &mittel).plan,
+            verbindung_vorbereiten(&pfad, "Alt", &schluessel),
             Err(Verbindungshindernis::Ziel(
                 Zielfehler::UnbekanntesProtokoll(_)
             ))
         ));
-
-        let mit_pin = verbindung_vorbereiten(&pfad, "Fehlt", &Oeffnungsmittel::Pin(pin("0417")));
-        assert!(mit_pin.zu_merken.is_some(), "die PIN war richtig");
-        let falsch = verbindung_vorbereiten(&pfad, "NAS", &Oeffnungsmittel::Pin(pin("1111")));
-        assert!(falsch.zu_merken.is_none());
         assert!(matches!(
-            falsch.plan,
+            verbindung_vorbereiten(&pfad, "NAS", &kleiner_schluessel("0417", 6)),
             Err(Verbindungshindernis::Gesperrt(Gesperrt {
                 mittel_abgewiesen: true,
                 ..
@@ -1665,19 +1590,17 @@ mod tests {
         ));
     }
 
-    /// Eine leere Datei hat keinen Eintrag, und ein Schluessel, der dabei aus
-    /// einer PIN entstuende, wird nicht gemerkt.
+    /// Eine leere Datei hat keinen Eintrag, und sie bleibt leer.
     #[test]
-    fn eine_leere_datei_hat_keinen_eintrag_und_nichts_zu_merken() {
+    fn eine_leere_datei_hat_keinen_eintrag() {
         let ordner = Pruefordner::neu("tresorweg-vorbereiten-leer");
         let pfad = ordner.pfad().join("secrets.txt");
         std::fs::write(&pfad, b"").expect("leere Datei");
-        let vorbereitung = verbindung_vorbereiten(&pfad, "NAS", &Oeffnungsmittel::Pin(pin("2468")));
-        assert!(vorbereitung.zu_merken.is_none());
         assert!(matches!(
-            vorbereitung.plan,
+            verbindung_vorbereiten(&pfad, "NAS", &kleiner_schluessel("2468", 5)),
             Err(Verbindungshindernis::Suche(Suchfehler::Keiner))
         ));
+        assert_eq!(std::fs::metadata(&pfad).expect("stat").len(), 0);
     }
 
     /// `Debug` eines Entwurfs zeigt das Passwort nicht, und der Entwurf fuer

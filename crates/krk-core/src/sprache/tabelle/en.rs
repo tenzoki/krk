@@ -988,6 +988,10 @@ pub(in super::super) const fn text(schluessel: Text) -> &'static str {
         Text::TrenntextZuVieleSpalten => {
             "The file has {spalten} columns, the table shows at most {hoechstens}; the file stays in the raw view."
         }
+        Text::VorschauGeheimnishinweisArchiv => {
+            "KRK does not show the contents of secrets.txt here. Copy the file out of the \
+             archive and then open it with F4."
+        }
         Text::VorschauGeheimnishinweis => {
             "KRK does not show the content of secrets.txt here. F4 opens the file in the Editor with the PIN."
         }
@@ -1137,6 +1141,14 @@ pub(in super::super) const fn text(schluessel: Text) -> &'static str {
         Text::LeisteUeberschriftVerbindungen => "Connections",
         Text::LeisteSinnbildVerbindung => "Connection",
         Text::KontextVerbinden => "Connect…",
+        Text::VerbindungGeheimnisseImKlartext => {
+            "secrets.txt in the notes folder is not encrypted. Open it once with F4 so that KRK \
+             encrypts it, then connect again."
+        }
+        Text::VerbindungGeheimnisseUnterAndererPin => {
+            "secrets.txt in the notes folder is not yet protected by the shared PIN. Open it \
+             once with F4, then connect again."
+        }
         Text::VerbindungKeinEintrag => "secrets.txt has no entry “{name}”.",
         Text::VerbindungMehrdeutig => {
             "{zahl} entries in secrets.txt are named “{name}”; connecting waits for a unique name."

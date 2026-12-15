@@ -373,7 +373,8 @@ const _: () = assert!(krk_core::text::datei::EDITORGRENZE > TEXTGRENZE);
 /// [`Inhalt::Pdf`]-Meldung dafuer mitfuehrt.
 const PDFENDUNG: &str = "pdf";
 
-/// Was die Vorschau statt des Inhalts einer `secrets.txt` zeigt, an jedem Ort.
+/// Was die Vorschau statt des Inhalts einer `secrets.txt` zeigt, an jedem Ort
+/// ausser in einem Archiv ([`geheimnishinweis_im_archiv`]).
 ///
 /// **Ein Satz an den Nutzer und kein Inhalt**, und er behauptet nicht, die
 /// Datei sei verschluesselt: ob sie es ist, hat die Vorschau nicht gelesen
@@ -383,6 +384,13 @@ const PDFENDUNG: &str = "pdf";
 #[must_use]
 fn geheimnishinweis() -> &'static str {
     text(Text::VorschauGeheimnishinweis)
+}
+
+/// Dasselbe fuer einen Eintrag in einem Archiv. F4 oeffnet dort nichts, also
+/// nennt dieser Satz den Weg ueber eine Kopie.
+#[must_use]
+fn geheimnishinweis_im_archiv() -> &'static str {
+    text(Text::VorschauGeheimnishinweisArchiv)
 }
 
 /// Was die Vorschau fuer ein Dateifenster zu beschreiben hat: einen lokalen
@@ -2581,7 +2589,7 @@ fn archiveintrag_laden(
         Archivformat::Zip | Archivformat::Tar | Archivformat::TarGz | Archivformat::Gz => false,
     };
     if !datenbank && ist_geheimnisname(&name) {
-        return Eintragsergebnis::ersatz(geheimnishinweis().to_owned(), true);
+        return Eintragsergebnis::ersatz(geheimnishinweis_im_archiv().to_owned(), true);
     }
     if !datenbank && Leseart::von(&name) == Leseart::Pdf {
         return Eintragsergebnis::ersatz(ersatz, true);
@@ -3302,7 +3310,7 @@ mod tests {
             }
             angaben
         };
-        let hinweis = Inhalt::Hinweis(geheimnishinweis().to_owned());
+        let hinweis = Inhalt::Hinweis(geheimnishinweis_im_archiv().to_owned());
         for (datei, format) in [
             ("a.zip", Archivformat::Zip),
             ("a.tar", Archivformat::Tar),
@@ -3338,7 +3346,7 @@ mod tests {
         let archiv = ordner.pfad().join("zu.zip");
         gesperrte_datei(&archiv, b"kein Zip");
         for (name, erwartet) in [
-            ("Secrets.txt", geheimnishinweis()),
+            ("Secrets.txt", geheimnishinweis_im_archiv()),
             ("anders.txt", "ANGABEN"),
         ] {
             let mut eintrag = archivdatei(&archiv, Archivformat::Zip, "ordner");
@@ -3384,10 +3392,17 @@ mod tests {
             geheimnishinweis(),
             "KRK zeigt den Inhalt von secrets.txt hier nicht. F4 öffnet die Datei im Editor mit der PIN."
         );
+        // Im Archiv wirkt F4 nicht; der Satz nennt den Weg dahin.
+        assert_eq!(
+            geheimnishinweis_im_archiv(),
+            "KRK zeigt den Inhalt von secrets.txt hier nicht. Kopiere die Datei aus dem \
+             Archiv heraus und öffne sie dann mit F4."
+        );
         // Auch eine Datei im Klartext bekommt ihn; er darf sie nicht
         // verschluesselt nennen.
         for falsch in ["oeffnet", "verschlüsselt"] {
             assert!(!geheimnishinweis().contains(falsch), "{falsch}");
+            assert!(!geheimnishinweis_im_archiv().contains(falsch), "{falsch}");
         }
     }
 

@@ -1040,6 +1040,10 @@ pub(in super::super) const fn text(schluessel: Text) -> &'static str {
         Text::TrenntextZuVieleSpalten => {
             "Die Datei trägt {spalten} Spalten, die Tabelle zeigt höchstens {hoechstens}; die Datei bleibt in der Rohansicht."
         }
+        Text::VorschauGeheimnishinweisArchiv => {
+            "KRK zeigt den Inhalt von secrets.txt hier nicht. Kopiere die Datei aus dem \
+             Archiv heraus und öffne sie dann mit F4."
+        }
         Text::VorschauGeheimnishinweis => {
             "KRK zeigt den Inhalt von secrets.txt hier nicht. F4 öffnet die Datei im Editor mit der PIN."
         }
@@ -1197,6 +1201,14 @@ pub(in super::super) const fn text(schluessel: Text) -> &'static str {
         Text::LeisteUeberschriftVerbindungen => "Verbindungen",
         Text::LeisteSinnbildVerbindung => "Verbindung",
         Text::KontextVerbinden => "Verbinden…",
+        Text::VerbindungGeheimnisseImKlartext => {
+            "secrets.txt im Notizordner ist nicht verschlüsselt. Öffne sie einmal mit F4, damit \
+             KRK sie verschlüsselt, und verbinde danach noch einmal."
+        }
+        Text::VerbindungGeheimnisseUnterAndererPin => {
+            "secrets.txt im Notizordner liegt noch nicht unter der gemeinsamen PIN. Öffne sie \
+             einmal mit F4 und verbinde danach noch einmal."
+        }
         Text::VerbindungKeinEintrag => "In secrets.txt steht kein Eintrag „{name}“.",
         Text::VerbindungMehrdeutig => {
             "In secrets.txt heißen {zahl} Einträge „{name}“; verbunden wird erst, wenn der Name eindeutig ist."

@@ -290,7 +290,7 @@ use krk_core::heimordner::eintraege::geheimnisse::Suchfehler;
 use krk_core::heimordner::gemeinsam::Pruefstueck;
 use krk_core::heimordner::ort::{self, Notizort, Ortsfehler};
 use krk_core::heimordner::schluesselmerker::Schluesselmerker;
-use krk_core::heimordner::tresor::{Oeffnungsmittel, Pin, Schluessel};
+use krk_core::heimordner::tresor::Schluessel;
 use krk_core::heimordner::{self, Heimordner, Sonderdatei};
 use krk_core::leseprofil::Profile;
 use krk_core::operation::{
@@ -303,6 +303,7 @@ use krk_core::tasten::belegung;
 use krk_core::tasten::normalisierung::ModMaske;
 use krk_core::tasten::{Belegung, Kommando, Tastendruck, code_von_pflicht};
 use krk_core::terminalskript;
+use krk_core::text::Abweisung;
 use krk_core::verzeichnis::{Erlaubnisbefund, Warnbefund, arbeitsbaum, sys, umfang};
 
 use crate::angezeigtedatei;
@@ -310,8 +311,7 @@ use crate::auffrischung::{self, Dateifenstersicht};
 use crate::belegungsausgabe;
 use crate::belegungsmodell::Belegungsmodell;
 use crate::editormodell::{
-    Geheimnisweg, Ladeausgang, Pinform, Pinregister, Pinregistereintrag, Sicherungsausgang,
-    geheimnisweg,
+    Ladeausgang, Pinform, Pinregister, Pinregistereintrag, Sicherungsausgang,
 };
 use crate::fenstermodell::{
     BREITENSCHRITT, Bereich, Fenstermodell, Zeilenmass, sichtbar_in, spalte_sichtbar_in,
@@ -319,7 +319,8 @@ use crate::fenstermodell::{
 use crate::fenstertitel::{self, Editoranzeige};
 use crate::filteranzeige;
 use crate::geheimnisgang::{
-    Ergebnis, Geheimnisaufnahme, Geheimnisauftrag, Geheimnisgang, Pinfrage, Registerlage, Schritt,
+    Ergebnis, Gangzweck, Geheimnisaufnahme, Geheimnisauftrag, Geheimnisgang, Pinfrage,
+    Registerlage, Schritt,
 };
 use crate::heimgriff::{self, Heimgriff, Notizlage};
 use crate::kommandos::abwurfregel::Abwurfvorgang;
@@ -379,7 +380,7 @@ use super::statuszeile::{self, Statuszeile};
 use super::tabelle::{Dateifenster, DateifensterQuelle, Rangmitnahme};
 use super::teilen;
 use super::terminal;
-use super::verbinden::{self, Verbindungsausgang, Verbindungsergebnis};
+use super::verbinden::{self, Verbindungsausgang};
 use super::volumes::{self, Datentraeger, Datentraegerwache, Wechsel};
 use super::vorschau::Vorschaufenster;
 use super::weitereinstanz;
@@ -1826,7 +1827,8 @@ pub struct AnwendungsIvars {
     ablaufwecker: RefCell<Option<Retained<NSTimer>>>,
     /// Ob ein Gang an `secrets.txt` auf einem Arbeitsfaden laeuft: ein Klick
     /// auf eine Verbindung oder der Schreibgang von „Verbinden…“ (Entscheidung
-    /// 20 des Plans der sechs Felder).
+    /// 20 des Plans der sechs Felder), auch im Gang hinter der gemeinsamen PIN
+    /// davor.
     ///
     /// **Einer fuer beide Wege**, weil zwei Schreibgaenge nebeneinander
     /// dieselbe Datei lesen und der spaetere den Eintrag des frueheren
@@ -2236,8 +2238,7 @@ impl Registerstoerung {
     }
 }
 
-/// Ein laufendes Oeffnen einer `secrets.txt`: der Gang und der Stand des
-/// Editors, bei dem er begonnen hat.
+/// Ein laufender Gang an einer `secrets.txt` und das, wofuer er faehrt.
 ///
 /// **Er reist durch jede Rueckkehr und liegt in keinem Feld**: was zu ihm
 /// gehoert, kann kein juengeres Oeffnen ueberschreiben, und ein ueberholter
@@ -2245,7 +2246,33 @@ impl Registerstoerung {
 #[derive(Debug, Clone)]
 struct Geheimnislauf {
     gang: Geheimnisgang,
-    stand: Oeffnungsstand,
+    ziel: Laufziel,
+}
+
+/// Wohin ein Gang fuehrt.
+#[derive(Debug, Clone)]
+enum Laufziel {
+    /// In den Editor; der Stand des Editors, bei dem der Gang begonnen hat.
+    Editor(Oeffnungsstand),
+    /// In eine Verbindung.
+    Verbindung(Verbindungsvorhaben),
+}
+
+/// Was ein Nutzer mit einer Verbindung vorhat; daraus laesst sich der Gang
+/// jederzeit neu beginnen, ohne dass eine Eingabe verloren geht.
+#[derive(Debug, Clone)]
+enum Verbindungsvorhaben {
+    /// Der Klick: die Verbindung dieses Namens herstellen, mit dem eben
+    /// angenommenen Rechnerschluessel, wenn es einen gibt.
+    Herstellen {
+        name: String,
+        annahme: Option<Box<Gescannt>>,
+    },
+    /// „Verbinden…“: diesen Entwurf in `secrets.txt` eintragen.
+    Eintragen {
+        seite: Fensterseite,
+        entwurf: Verbindungsentwurf,
+    },
 }
 
 /// Was `cmd+d` anlegt, entschieden in `Anwendungsdelegierter::anlegeziel`.
@@ -11263,9 +11290,9 @@ impl Anwendungsdelegierter {
     /// **Auf dem Hauptfaden steht hier ein einziger Systemaufruf**, der
     /// `stat(2)` aus [`tresorweg::groesse`]: fehlt `secrets.txt` oder ist sie
     /// leer, gibt es keinen Eintrag, und gemeldet wird das, ohne nach einer
-    /// PIN zu fragen. Sonst entscheidet [`geheimnisweg`] wie beim Oeffnen im
-    /// Editor: der gemerkte Schluessel geht ohne Blatt, ohne ihn fragt das
-    /// PIN-Blatt. Lesen, Finden und Verbinden laufen auf dem Faden
+    /// PIN zu fragen. Sonst holt [`Self::verbindung_beginnen`] den Schluessel:
+    /// der gemerkte geht ohne Blatt, wenn er die gemeinsame PIN oeffnet, ohne
+    /// ihn fragt das PIN-Blatt. Lesen, Finden und Verbinden laufen auf dem Faden
     /// `krk-verbinden` ([`verbinden::herstellen`]); die Probe
     /// `der_verbindungsweg_stellt_auf_dem_hauptfaden_nur_den_einen_stat` haelt
     /// das am Rumpf.
@@ -11300,31 +11327,78 @@ impl Anwendungsdelegierter {
             );
             return;
         }
-        match geheimnisweg(
-            groesse,
-            tresorweg::gemerkter_schluessel(&self.ivars().merker),
-        ) {
-            Geheimnisweg::Mittel(mittel) => self.verbindung_starten(pfad, name, mittel, annahme),
-            Geheimnisweg::PinErfragen(form) => {
-                self.tresor_pin_erfragen(form, move |selbst, pin| {
-                    selbst.verbindung_starten(
-                        pfad.clone(),
-                        name.clone(),
-                        Oeffnungsmittel::Pin(pin),
-                        annahme.clone(),
-                    );
-                });
+        self.verbindung_beginnen(pfad, Verbindungsvorhaben::Herstellen { name, annahme });
+    }
+
+    /// Holt den Schluessel der Datei im Notizordner fuer eine Verbindung, auf
+    /// dem Gang jeder `secrets.txt` ([`crate::geheimnisgang`]); was damit
+    /// geschieht, steht in [`Self::verbindung_aufnehmen`].
+    ///
+    /// **Das ist zugleich der Neubeginn**, wenn sich die Datei oder die
+    /// gemeinsame PIN unterwegs geaendert hat: das Vorhaben traegt jede Eingabe.
+    fn verbindung_beginnen(&self, pfad: PathBuf, vorhaben: Verbindungsvorhaben) {
+        let zweck = match vorhaben {
+            Verbindungsvorhaben::Herstellen { .. } => Gangzweck::Klick,
+            Verbindungsvorhaben::Eintragen { .. } => Gangzweck::Eintragen,
+        };
+        self.geheimnislauf_beginnen(zweck, pfad, Laufziel::Verbindung(vorhaben));
+    }
+
+    /// Verwendet den geprueften Schluessel: der Klick verbindet, „Verbinden…“
+    /// schreibt. Der Klartext aus dem Gang faellt hier, ungelesen und getilgt.
+    ///
+    /// Ein `ort` heisst, dass die Datei unter der gemeinsamen PIN liegt. Ohne
+    /// ihn ist das Register nicht zugaenglich, und es gilt allein der eigene
+    /// Schluessel der Datei.
+    fn verbindung_aufnehmen(&self, vorhaben: Verbindungsvorhaben, aufnahme: Geheimnisaufnahme) {
+        let Geheimnisaufnahme {
+            pfad,
+            stand,
+            schluessel,
+            ort,
+            ..
+        } = aufnahme;
+        drop(stand);
+        if let Some(ort) = &ort {
+            self.geheimnisort_eintragen(ort);
+        }
+        match vorhaben {
+            Verbindungsvorhaben::Herstellen { name, annahme } => {
+                self.verbindung_starten(pfad, name, schluessel, annahme);
+            }
+            Verbindungsvorhaben::Eintragen { seite, entwurf } => {
+                self.verbindung_anhaengen(seite, pfad, entwurf, schluessel, ort.is_some());
             }
         }
     }
 
-    /// Startet den Faden `krk-verbinden` mit dem Mittel; der Ausgang kommt in
+    /// Nichts ist geschrieben und nichts verbunden; `grund` sagt, warum.
+    ///
+    /// **„Verbinden…“ zeigt sein Blatt mit allen Feldern wieder**, mit dem Grund
+    /// darin. Er steht ausserdem in der Statuszeile, damit er nach „Abbrechen“
+    /// noch zu lesen ist.
+    fn verbindung_abweisen(&self, vorhaben: &Verbindungsvorhaben, grund: &str) {
+        match vorhaben {
+            Verbindungsvorhaben::Herstellen { .. } => {
+                let aktiv = self.ivars().modell.borrow().aktiv();
+                self.antwort_zeigen(aktiv, grund);
+            }
+            Verbindungsvorhaben::Eintragen { seite, entwurf } => {
+                self.antwort_zeigen(*seite, grund);
+                if !self.blatt_steht() {
+                    self.verbindungsblatt_zeigen(*seite, entwurf, Some(grund));
+                }
+            }
+        }
+    }
+
+    /// Startet den Faden `krk-verbinden` mit dem geprueften Schluessel; der Ausgang kommt in
     /// [`Self::verbindung_einziehen`] an.
     fn verbindung_starten(
         &self,
         pfad: PathBuf,
         name: String,
-        mittel: Oeffnungsmittel,
+        schluessel: Schluessel,
         annahme: Option<Box<Gescannt>>,
     ) {
         let aktiv = self.ivars().modell.borrow().aktiv();
@@ -11332,25 +11406,18 @@ impl Anwendungsdelegierter {
             self.antwort_zeigen(aktiv, text(Text::VerbindungLaeuftSchon));
             return;
         }
-        let mit_schluessel = matches!(mittel, Oeffnungsmittel::Schluessel(_));
         self.ivars().tresorgang.set(true);
         self.antwort_zeigen(aktiv, &satz(Text::VerbindungLaeuft, &[("name", &name)]));
-        let (zurueck_pfad, zurueck_name) = (pfad.clone(), name.clone());
+        let zurueck_name = name.clone();
         let register = self.ivars().fernzugaenge.clone();
         let gestartet = verbinden::herstellen(
             pfad,
             name.clone(),
-            mittel,
+            schluessel,
             register,
             annahme,
-            move |mtm, ergebnis| {
-                Anwendungsdelegierter::verbindung_einziehen(
-                    mtm,
-                    zurueck_pfad,
-                    zurueck_name,
-                    mit_schluessel,
-                    ergebnis,
-                );
+            move |mtm, ausgang| {
+                Anwendungsdelegierter::verbindung_einziehen(mtm, zurueck_name, ausgang);
             },
         );
         if let Err(fehler) = gestartet {
@@ -11371,27 +11438,20 @@ impl Anwendungsdelegierter {
     ///
     /// Gerufen auf dem Hauptfaden aus [`verbinden::herstellen`]; den
     /// Delegierten sucht sie dort, wo er steht, wie
-    /// [`Self::auswurf_einziehen`]. **Zuerst faellt die Sperre des Gangs und
-    /// wird ein Schluessel aus einer PIN gemerkt**, dann geschieht, was der
-    /// Ausgang sagt: ein Einhaengepunkt erscheint im aktiven Dateifenster, eine
+    /// [`Self::auswurf_einziehen`]. **Zuerst faellt die Sperre des Gangs**, dann
+    /// geschieht, was der Ausgang sagt: ein Einhaengepunkt erscheint im aktiven Dateifenster, eine
     /// URL geht an das System, und jedes Hindernis geht als Satz in die
-    /// Statuszeile. **Ein gemerkter Schluessel, der nicht oeffnet, faellt**, und
-    /// das PIN-Blatt geht auf, wie beim Oeffnen im Editor.
-    fn verbindung_einziehen(
-        mtm: MainThreadMarker,
-        pfad: PathBuf,
-        name: String,
-        mit_schluessel: bool,
-        ergebnis: Verbindungsergebnis,
-    ) {
+    /// Statuszeile. **Ein Schluessel, der die Datei nicht mehr oeffnet, beginnt
+    /// den Weg neu**: sie hat sich seit der Pruefung der PIN geaendert, und der
+    /// Gang fragt danach.
+    fn verbindung_einziehen(mtm: MainThreadMarker, name: String, ausgang: Verbindungsausgang) {
         let Some(selbst) = Self::delegierter(mtm) else {
             return;
         };
         selbst.ivars().tresorgang.set(false);
-        selbst.gemerkt_falls(ergebnis.zu_merken);
         let aktiv = selbst.ivars().modell.borrow().aktiv();
         let mit_name = |schluessel: Text| satz(schluessel, &[("name", &name)]);
-        let antwort = match ergebnis.ausgang {
+        let antwort = match ausgang {
             Verbindungsausgang::Eingehaengt(punkt)
             | Verbindungsausgang::SchonEingehaengt(Some(punkt)) => {
                 selbst
@@ -11414,20 +11474,11 @@ impl Anwendungsdelegierter {
                 }
             }
             Verbindungsausgang::Hindernis(Verbindungshindernis::Gesperrt(gesperrt))
-                if gesperrt.mittel_abgewiesen && mit_schluessel =>
+                if gesperrt.mittel_abgewiesen =>
             {
-                selbst.schluessel_verwerfen();
-                let form = Pinform::nach_groesse(gesperrt.datei_leer.then_some(0));
                 // Ohne Annahme: hing eine daran, steht sie schon in
                 // `known_hosts`, denn der Faden haengt vor dem Lesen an.
-                selbst.tresor_pin_erfragen(form, move |selbst, pin| {
-                    selbst.verbindung_starten(
-                        pfad.clone(),
-                        name.clone(),
-                        Oeffnungsmittel::Pin(pin),
-                        None,
-                    );
-                });
+                selbst.verbindung_herstellen(name, None);
                 return;
             }
             Verbindungsausgang::Hindernis(Verbindungshindernis::Gesperrt(gesperrt)) => {
@@ -11621,51 +11672,41 @@ impl Anwendungsdelegierter {
         self.blatt_oeffnet(griff);
     }
 
-    /// Holt den Schluessel fuer den Schreibgang: aus dem Merker oder ueber das
-    /// PIN-Blatt (Entscheidungen 5, 6 und 14).
+    /// Nach dem Blatt „Verbinden“: sorgt dafuer, dass es `secrets.txt` gibt, und
+    /// holt den Schluessel fuer den Schreibgang ([`Self::verbindung_beginnen`]).
     ///
     /// **Fehlt `secrets.txt`, legt [`Self::notizordner_bereitstellen`] sie
     /// an**, denselben Weg wie F2, ohne einen Tab zu oeffnen, und es geht
-    /// weiter wie bei einer leeren Datei: das PIN-Blatt legt fest. Sonst
-    /// entscheidet [`geheimnisweg`] an der Groesse aus dem einen `stat(2)`.
+    /// weiter wie bei einer leeren Datei: sie bekommt die gemeinsame PIN, und
+    /// allein wenn es noch keine gibt, legt das PIN-Blatt sie fest. Ist das
+    /// Register nicht zugaenglich, entsteht auch die Datei nicht: sie bliebe
+    /// leer, denn ihr koennte niemand eine PIN geben.
     fn verbindungsschluessel_holen(&self, seite: Fensterseite, entwurf: Verbindungsentwurf) {
+        let vorhaben = Verbindungsvorhaben::Eintragen { seite, entwurf };
         let pfad = match self.geheimnisdatei() {
             Ok(pfad) => pfad,
             Err(grund) => {
-                self.antwort_zeigen(seite, &grund);
+                self.verbindung_abweisen(&vorhaben, &grund);
                 return;
             }
         };
-        let groesse = match tresorweg::groesse(&pfad) {
-            Ok(groesse) => Some(groesse),
-            Err(fehler) if fehler.kind() == std::io::ErrorKind::NotFound => {
-                let Some((_, meldungen)) = self.notizordner_bereitstellen(seite) else {
-                    return;
-                };
-                if !meldungen.is_empty() {
-                    let antwort = meldungen.join("; ");
-                    self.antwort_zeigen(seite, &antwort);
-                }
-                Some(0)
+        if tresorweg::groesse(&pfad)
+            .is_err_and(|fehler| fehler.kind() == std::io::ErrorKind::NotFound)
+        {
+            if let Err(stoerung) = self.im_register(|register| register.pruefstueck()) {
+                let grund = tresorweg::gesperrt(&pfad, stoerung.grund()).meldung();
+                self.verbindung_abweisen(&vorhaben, &grund);
+                return;
             }
-            Err(_) => None,
-        };
-        match geheimnisweg(
-            groesse,
-            tresorweg::gemerkter_schluessel(&self.ivars().merker),
-        ) {
-            Geheimnisweg::Mittel(mittel) => self.verbindung_anhaengen(seite, pfad, entwurf, mittel),
-            Geheimnisweg::PinErfragen(form) => {
-                self.tresor_pin_erfragen(form, move |selbst, pin| {
-                    selbst.verbindung_anhaengen(
-                        seite,
-                        pfad.clone(),
-                        entwurf.clone(),
-                        Oeffnungsmittel::Pin(pin),
-                    );
-                });
+            let Some((_, meldungen)) = self.notizordner_bereitstellen(seite) else {
+                return;
+            };
+            if !meldungen.is_empty() {
+                let antwort = meldungen.join("; ");
+                self.antwort_zeigen(seite, &antwort);
             }
         }
+        self.verbindung_beginnen(pfad, vorhaben);
     }
 
     /// Startet den Schreibgang auf dem Faden `krk-tresor`; der Ausgang kommt
@@ -11679,12 +11720,20 @@ impl Anwendungsdelegierter {
     /// (`issues/261016-0614_*_verbinden-prueft-die-schreibgangsperre-nur-vor-dem-blatt-und-sieht-einen-laufenden-ladevorgang-des-editors-nicht.md`).
     /// Die Probe `der_verbindungsweg_reisst_nirgends_ab` haelt die Frage vor
     /// `verbinden::anhaengen`.
+    ///
+    /// **Ebenso das Register**, denn zwischen dem Befund und hier stand
+    /// womoeglich ein Blatt: kennt es den Schluessel nicht mehr, beginnt der Weg
+    /// neu und ueberschreibt nichts. Ist es inzwischen nicht zugaenglich, oder
+    /// war es das von Anfang an nicht (`unter_der_gemeinsamen` ist `false`),
+    /// schreibt der Gang allein in eine schon verschluesselte Datei, mit deren
+    /// eigenem Schluessel, und nie in eine leere.
     fn verbindung_anhaengen(
         &self,
         seite: Fensterseite,
         pfad: PathBuf,
         entwurf: Verbindungsentwurf,
-        mittel: Oeffnungsmittel,
+        schluessel: Schluessel,
+        unter_der_gemeinsamen: bool,
     ) {
         if self.ivars().tresorgang.get() {
             self.antwort_zeigen(seite, text(Text::VerbindungLaeuftSchon));
@@ -11699,21 +11748,30 @@ impl Anwendungsdelegierter {
             self.antwort_zeigen(seite, sperre.meldung());
             return;
         }
-        let mit_schluessel = matches!(mittel, Oeffnungsmittel::Schluessel(_));
+        let leer_erlaubt = unter_der_gemeinsamen
+            && match self.im_register(|register| register.pruefstueck()) {
+                Ok((Some(pruefstueck), _)) if pruefstueck.oeffnet_mit(&schluessel) => true,
+                Ok(_) => {
+                    self.verbindung_beginnen(
+                        pfad,
+                        Verbindungsvorhaben::Eintragen { seite, entwurf },
+                    );
+                    return;
+                }
+                Err(_) => false,
+            };
         let name = entwurf.name.trim().to_owned();
         self.ivars().tresorgang.set(true);
         let zurueck = pfad.clone();
-        let gestartet =
-            verbinden::anhaengen(pfad, entwurf, mittel, move |mtm, entwurf, ausgang| {
-                Anwendungsdelegierter::anhaengen_einziehen(
-                    mtm,
-                    seite,
-                    zurueck,
-                    mit_schluessel,
-                    entwurf,
-                    ausgang,
-                );
-            });
+        let gestartet = verbinden::anhaengen(
+            pfad,
+            entwurf,
+            schluessel,
+            leer_erlaubt,
+            move |mtm, entwurf, ausgang| {
+                Anwendungsdelegierter::anhaengen_einziehen(mtm, seite, zurueck, entwurf, ausgang);
+            },
+        );
         if let Err(fehler) = gestartet {
             self.ivars().tresorgang.set(false);
             let grund = fehler.to_string();
@@ -11729,8 +11787,7 @@ impl Anwendungsdelegierter {
 
     /// Nimmt den Ausgang des Schreibgangs entgegen (Entscheidungen 13 und 15).
     ///
-    /// **Angehaengt**: ein Schluessel aus einer PIN wird gemerkt, das
-    /// Lesezeichen entsteht ueber [`Self::verbindungsmarke_anlegen`] und damit
+    /// **Angehaengt**: das Lesezeichen entsteht ueber [`Self::verbindungsmarke_anlegen`] und damit
     /// ueber den einen Durchgang [`Self::lesezeichen_aendern`] mit
     /// [`Ziel::Verbindung`], das allein den Namen traegt, und ein Editor,
     /// der `secrets.txt` des Notizordners ohne ungesicherten Stand haelt, laedt
@@ -11742,14 +11799,14 @@ impl Anwendungsdelegierter {
     /// [`Self::verbindungsmarke_anlegen`] als zweite benannte Ausnahme neben
     /// [`Self::notizordner_bereitstellen`].
     /// **Name vergeben**: das Blatt geht mit allen Feldern und dem Grund
-    /// wieder auf. **Mittel abgewiesen**: ein gemerkter Schluessel faellt, und
-    /// das PIN-Blatt geht wieder auf; die Felder bleiben. **Jeder andere
+    /// wieder auf. **Schluessel passt nicht**: die Datei hat sich seit der
+    /// Pruefung der PIN geaendert, und der Weg beginnt mit allen Feldern neu.
+    /// **Jeder andere
     /// Fehler** geht in die Statuszeile, und die Felder fallen.
     fn anhaengen_einziehen(
         mtm: MainThreadMarker,
         seite: Fensterseite,
         pfad: PathBuf,
-        mit_schluessel: bool,
         entwurf: Verbindungsentwurf,
         ausgang: Anhaengausgang,
     ) {
@@ -11759,8 +11816,7 @@ impl Anwendungsdelegierter {
         selbst.ivars().tresorgang.set(false);
         let name = entwurf.name.trim().to_owned();
         match ausgang {
-            Anhaengausgang::Angehaengt { zu_merken } => {
-                selbst.gemerkt_falls(zu_merken);
+            Anhaengausgang::Angehaengt => {
                 let schluessel = if selbst.verbindungsmarke_anlegen(seite, &name) {
                     Text::VerbindenAngelegt
                 } else {
@@ -11774,26 +11830,12 @@ impl Anwendungsdelegierter {
                     editor.neu_laden();
                 }
             }
-            Anhaengausgang::NameVergeben { zu_merken } => {
-                selbst.gemerkt_falls(zu_merken);
+            Anhaengausgang::NameVergeben => {
                 let grund = satz(Text::VerbindenNameVergeben, &[("name", &name)]);
                 selbst.verbindungsblatt_zeigen(seite, &entwurf, Some(&grund));
             }
-            Anhaengausgang::MittelAbgewiesen { datei_leer, grund } => {
-                if mit_schluessel {
-                    selbst.schluessel_verwerfen();
-                } else {
-                    selbst.antwort_zeigen(seite, &grund);
-                }
-                let form = Pinform::nach_groesse(datei_leer.then_some(0));
-                selbst.tresor_pin_erfragen(form, move |selbst, pin| {
-                    selbst.verbindung_anhaengen(
-                        seite,
-                        pfad.clone(),
-                        entwurf.clone(),
-                        Oeffnungsmittel::Pin(pin),
-                    );
-                });
+            Anhaengausgang::SchluesselPasstNicht => {
+                selbst.verbindung_beginnen(pfad, Verbindungsvorhaben::Eintragen { seite, entwurf });
             }
             Anhaengausgang::Gescheitert(grund) => {
                 selbst.antwort_zeigen(
@@ -11804,42 +11846,6 @@ impl Anwendungsdelegierter {
                     ),
                 );
             }
-        }
-    }
-
-    /// Zeigt das PIN-Blatt fuer einen Gang an `secrets.txt` ausserhalb des
-    /// Editors und reicht die PIN an `weiter` (Klick und „Verbinden…“).
-    ///
-    /// **Dasselbe Blatt wie vor dem Editor** ([`blaetter::pin::zeigen`]), mit
-    /// seinem Griff im Schlitz, damit `esc` es schliesst; abgebrochen wird
-    /// ohne Meldung, wie bei jedem Eingabeblatt.
-    fn tresor_pin_erfragen(
-        &self,
-        form: Pinform,
-        weiter: impl Fn(&Anwendungsdelegierter, Pin) + 'static,
-    ) {
-        let Some(fenster) = self.ivars().fenster.get() else {
-            return;
-        };
-        let schwach = objc2::rc::Weak::from_retained(&self.retain());
-        let griff = blaetter::pin::zeigen(self.mtm(), fenster, form, move |eingabe| {
-            if let Some(selbst) = schwach.load() {
-                weiter(&selbst, eingabe.pin);
-            }
-        });
-        self.blatt_oeffnet(griff);
-    }
-
-    /// Merkt den Schluessel, wenn ein Gang an `secrets.txt` einen aus einer
-    /// eben geprueften PIN liefert (Entscheidung 3); ohne einen tut sie
-    /// nichts.
-    ///
-    /// **Der zweite Rufer von [`Self::schluessel_merken`]** neben dem
-    /// Schluesselmelder des Editorbereichs; die Probe
-    /// `der_merker_hat_genau_einen_schreiber` fuehrt beide mit Namen.
-    fn gemerkt_falls(&self, zu_merken: Option<Schluessel>) {
-        if let Some(schluessel) = zu_merken {
-            self.schluessel_merken(schluessel);
         }
     }
 
@@ -12851,6 +12857,13 @@ impl Anwendungsdelegierter {
         let Some(editor) = self.ivars().editor.get() else {
             return;
         };
+        let ziel = Laufziel::Editor(editor.oeffnungsstand());
+        self.geheimnislauf_beginnen(Gangzweck::Editor, pfad, ziel);
+    }
+
+    /// Beginnt einen Gang, gleich wofuer: liest das Register und gibt den ersten
+    /// Auftrag auf den Faden.
+    fn geheimnislauf_beginnen(&self, zweck: Gangzweck, pfad: PathBuf, ziel: Laufziel) {
         let register = match self.im_register(|register| register.pruefstueck()) {
             Ok((pruefstueck, meldung)) => {
                 self.registermeldung_zeigen(meldung);
@@ -12859,25 +12872,87 @@ impl Anwendungsdelegierter {
             Err(stoerung) => Registerlage::Unzugaenglich(stoerung.grund()),
         };
         let heim = heimgriff::lesen(&self.ivars().heim);
-        let (gang, auftrag) = Geheimnisgang::beginnen(pfad, heim, register);
-        let stand = editor.oeffnungsstand();
-        self.geheimnisarbeit(Geheimnislauf { gang, stand }, auftrag);
+        let (gang, auftrag) = Geheimnisgang::beginnen(zweck, pfad, heim, register);
+        self.geheimnisarbeit(Geheimnislauf { gang, ziel }, auftrag);
     }
 
-    /// Ob ein Lauf noch gilt: der Editor ist beim Stand seines Beginns, und der
-    /// Notizordner ist derselbe.
+    /// Beginnt denselben Weg von vorn, weil die gemeinsame PIN inzwischen eine
+    /// andere ist. Geschrieben ist nichts, und „Verbinden…“ behaelt seine Felder.
+    fn geheimnislauf_neu_beginnen(&self, lauf: Geheimnislauf) {
+        let pfad = lauf.gang.pfad().to_path_buf();
+        match lauf.ziel {
+            Laufziel::Editor(_) => self.geheimnis_oeffnen(pfad),
+            Laufziel::Verbindung(vorhaben) => self.verbindung_beginnen(pfad, vorhaben),
+        }
+    }
+
+    /// Ob ein Lauf noch gilt: der Notizordner ist derselbe, und geht es in den
+    /// Editor, ist dieser beim Stand seines Beginns.
     ///
-    /// Gefragt vor jeder Wirkung, die auf eine Rueckkehr folgt. Ein ueberholter
-    /// Lauf faellt ohne ein Wort: der letzte Befehl des Nutzers gilt inzwischen
-    /// etwas anderem.
+    /// Gefragt vor jeder Wirkung, die auf eine Rueckkehr folgt.
     fn geheimnislauf_gilt(&self, lauf: &Geheimnislauf) -> bool {
         let heim = heimgriff::lesen(&self.ivars().heim);
         lauf.gang.gilt_am(heim.as_ref())
-            && self
-                .ivars()
-                .editor
-                .get()
-                .is_some_and(|editor| editor.oeffnungsstand() == lauf.stand)
+            && match &lauf.ziel {
+                Laufziel::Editor(stand) => self
+                    .ivars()
+                    .editor
+                    .get()
+                    .is_some_and(|editor| editor.oeffnungsstand() == *stand),
+                Laufziel::Verbindung(_) => true,
+            }
+    }
+
+    /// Laesst einen ueberholten Lauf fallen.
+    ///
+    /// Vor dem Editor ohne ein Wort: der letzte Befehl des Nutzers gilt
+    /// inzwischen etwas anderem. Vor einer Verbindung sagt ein Satz es, und das
+    /// Blatt „Verbinden“ kommt mit seinen Feldern zurueck, einen Durchlauf der
+    /// Hauptschlange spaeter, weil der Anlass ein Blatt sein kann, das AppKit
+    /// noch abbaut.
+    fn geheimnislauf_ueberholt(&self, lauf: Geheimnislauf) {
+        match lauf.ziel {
+            Laufziel::Editor(_) => {}
+            Laufziel::Verbindung(vorhaben) => spaeter(move |selbst| {
+                selbst.verbindung_abweisen(&vorhaben, text(Text::GeheimnisInzwischenGeaendert));
+            }),
+        }
+    }
+
+    /// Ob der Gang jetzt auf einen Faden darf, und merkt es sich: der Editor
+    /// nimmt solange kein „Verbinden…“ an, und an einer Verbindung arbeitet
+    /// hoechstens ein Faden ([`Self::gang_geendet`] nimmt beides zurueck).
+    fn gang_begonnen(&self, ziel: &Laufziel) -> bool {
+        match ziel {
+            Laufziel::Editor(stand) => {
+                if let Some(editor) = self.ivars().editor.get() {
+                    editor.geheimnisgang_setzen(stand, true);
+                }
+                true
+            }
+            Laufziel::Verbindung(_) if self.ivars().tresorgang.get() => {
+                let aktiv = self.ivars().modell.borrow().aktiv();
+                self.antwort_zeigen(aktiv, text(Text::VerbindungLaeuftSchon));
+                false
+            }
+            Laufziel::Verbindung(_) => {
+                self.ivars().tresorgang.set(true);
+                true
+            }
+        }
+    }
+
+    /// Das Gegenstueck zu [`Self::gang_begonnen`], vor allem anderen nach der
+    /// Rueckkehr.
+    fn gang_geendet(&self, ziel: &Laufziel) {
+        match ziel {
+            Laufziel::Editor(stand) => {
+                if let Some(editor) = self.ivars().editor.get() {
+                    editor.geheimnisgang_setzen(stand, false);
+                }
+            }
+            Laufziel::Verbindung(_) => self.ivars().tresorgang.set(false),
+        }
     }
 
     /// Gibt einen Auftrag des Ganges auf einen Arbeitsfaden; das Ergebnis kommt
@@ -12898,8 +12973,8 @@ impl Anwendungsdelegierter {
         {
             return;
         }
-        if let Some(editor) = self.ivars().editor.get() {
-            editor.geheimnisgang_setzen(&lauf.stand, true);
+        if !self.gang_begonnen(&lauf.ziel) {
+            return;
         }
         let ist_befund = matches!(
             auftrag,
@@ -12947,14 +13022,12 @@ impl Anwendungsdelegierter {
         match self.im_register(|register| register.pruefstueck()) {
             Ok((Some(pruefstueck), _)) if pruefstueck.oeffnet_mit(gemeinsamer) => true,
             Ok(_) => {
-                self.geheimnis_oeffnen(lauf.gang.pfad().to_path_buf());
+                self.geheimnislauf_neu_beginnen(lauf.clone());
                 false
             }
             Err(stoerung) => {
-                self.editormeldung_zeigen(&Editormeldung::Abgewiesen(tresorweg::gesperrt(
-                    lauf.gang.pfad(),
-                    stoerung.grund(),
-                )));
+                let abweisung = tresorweg::gesperrt(lauf.gang.pfad(), stoerung.grund());
+                self.geheimnis_abweisen(lauf, abweisung);
                 false
             }
         }
@@ -12966,13 +13039,12 @@ impl Anwendungsdelegierter {
     /// umgestellt, geht ihr Ort trotzdem in das Register: sie liegt unter der
     /// gemeinsamen PIN, gleich was der Nutzer inzwischen tut.
     fn geheimnisergebnis(&self, mut lauf: Geheimnislauf, ergebnis: Ergebnis) {
-        if let Some(editor) = self.ivars().editor.get() {
-            editor.geheimnisgang_setzen(&lauf.stand, false);
-        }
+        self.gang_geendet(&lauf.ziel);
         if !self.geheimnislauf_gilt(&lauf) {
             if let Some(ort) = ergebnis.umgestellter_ort() {
                 self.geheimnisort_eintragen(ort);
             }
+            self.geheimnislauf_ueberholt(lauf);
             return;
         }
         let gemerkt = tresorweg::gemerkter_schluessel(&self.ivars().merker);
@@ -13004,7 +13076,7 @@ impl Anwendungsdelegierter {
                 } => match self.pruefstueck_eintragen(erwartet.as_ref(), &neu) {
                     Ok(true) => *danach,
                     Ok(false) => {
-                        self.geheimnis_oeffnen(lauf.gang.pfad().to_path_buf());
+                        self.geheimnislauf_neu_beginnen(lauf);
                         return;
                     }
                     Err(stoerung) => lauf.gang.ohne_register(*danach, stoerung.grund()),
@@ -13021,15 +13093,43 @@ impl Anwendungsdelegierter {
                     self.pin_erfragen(lauf, form, frage);
                     return;
                 }
+                Schritt::Melden(satz, danach) => {
+                    let aktiv = self.ivars().modell.borrow().aktiv();
+                    self.antwort_zeigen(aktiv, &satz);
+                    *danach
+                }
                 Schritt::Aufnehmen(aufnahme) => {
-                    self.geheimnis_aufnehmen(*aufnahme);
+                    match lauf.ziel {
+                        Laufziel::Editor(_) => self.geheimnis_aufnehmen(*aufnahme),
+                        Laufziel::Verbindung(vorhaben) => {
+                            self.verbindung_aufnehmen(vorhaben, *aufnahme);
+                        }
+                    }
+                    return;
+                }
+                Schritt::Verweisen(verweis) => {
+                    if let Laufziel::Verbindung(vorhaben) = &lauf.ziel {
+                        self.verbindung_abweisen(vorhaben, text(verweis));
+                    }
                     return;
                 }
                 Schritt::Abweisen(abweisung) => {
-                    self.editormeldung_zeigen(&Editormeldung::Abgewiesen(abweisung));
+                    self.geheimnis_abweisen(&lauf, abweisung);
                     return;
                 }
             };
+        }
+    }
+
+    /// Sagt, warum eine `secrets.txt` zu bleibt, dort, wo der Weg begann.
+    fn geheimnis_abweisen(&self, lauf: &Geheimnislauf, abweisung: Abweisung) {
+        match &lauf.ziel {
+            Laufziel::Editor(_) => {
+                self.editormeldung_zeigen(&Editormeldung::Abgewiesen(abweisung));
+            }
+            Laufziel::Verbindung(vorhaben) => {
+                self.verbindung_abweisen(vorhaben, &abweisung.meldung());
+            }
         }
     }
 
@@ -13115,6 +13215,7 @@ impl Anwendungsdelegierter {
     /// Der Nutzer hat dem Verschluesseln zugestimmt.
     fn verschluesseln_zugestimmt(&self, lauf: Geheimnislauf) {
         if !self.geheimnislauf_gilt(&lauf) {
+            self.geheimnislauf_ueberholt(lauf);
             return;
         }
         let gemerkt = tresorweg::gemerkter_schluessel(&self.ivars().merker);
@@ -13128,8 +13229,8 @@ impl Anwendungsdelegierter {
     /// **Solange es steht, haelt niemand Klartext**: der Gang traegt den Befund
     /// und hoechstens Schluessel. Der Griff geht in den Schlitz, damit `esc`
     /// ueber den Abbruchbefehl dasselbe tut wie bei jedem anderen Blatt;
-    /// abgebrochen wird ohne Meldung, wie bei jedem Eingabeblatt. Eine falsche
-    /// PIN beendet den Gang, und das Blatt geht nicht wieder auf.
+    /// abgebrochen wird ohne Meldung, wie bei jedem Eingabeblatt. Ob es nach
+    /// einer falschen PIN wieder aufgeht, entscheidet der Gang.
     fn pin_erfragen(&self, lauf: Geheimnislauf, form: Pinform, frage: Pinfrage) {
         let Some(fenster) = self.fenster_fuer_geheimnisblatt() else {
             return;
@@ -13144,6 +13245,8 @@ impl Anwendungsdelegierter {
             };
             if selbst.geheimnislauf_gilt(&lauf) {
                 selbst.geheimnisarbeit(lauf, Geheimnisgang::mit_pin(frage, eingabe.pin));
+            } else {
+                selbst.geheimnislauf_ueberholt(lauf);
             }
         });
         self.blatt_oeffnet(griff);
@@ -13335,13 +13438,11 @@ impl Anwendungsdelegierter {
     ///
     /// **Einer der zwei Schreiber des Merkers**, und der einzige, der
     /// `Schluesselmerker::merken` ruft (`der_merker_hat_genau_einen_schreiber`).
-    /// Gerufen von drei Stellen: von [`Self::geheimnisschritt`], also nach einer
-    /// geprueften oder festgelegten gemeinsamen PIN beim Oeffnen; vom
-    /// Schluesselmelder des Editorbereichs, also nach einem „PIN ändern“; und
-    /// von [`Self::gemerkt_falls`], also nach einem Klick auf eine Verbindung
-    /// oder einem „Verbinden…“, dessen Gang einen Schluessel aus einer eben
-    /// geprueften PIN liefert. Ein Oeffnen mit dem gemerkten
-    /// Schluessel kommt auf keinem der drei Wege hier an und verlaengert
+    /// Gerufen von zwei Stellen: von [`Self::geheimnisschritt`], also nach einer
+    /// geprueften oder festgelegten gemeinsamen PIN, im Editor, nach dem Klick
+    /// auf eine Verbindung und bei „Verbinden…“; und vom Schluesselmelder des
+    /// Editorbereichs, also nach einem „PIN ändern“. Ein Oeffnen mit dem
+    /// gemerkten Schluessel kommt auf keinem der zwei Wege hier an und verlaengert
     /// damit keine Frist. Ein vorher gemerkter Schluessel faellt und wird
     /// getilgt.
     fn schluessel_merken(&self, schluessel: Schluessel) {
@@ -18943,7 +19044,7 @@ mod kontextproben {
     #[test]
     fn der_verbindungsweg_reisst_nirgends_ab() {
         let datei = diese_datei();
-        let glieder: [(&str, &[&str]); 12] = [
+        let glieder: [(&str, &[&str]); 15] = [
             (
                 "gewaehlte_verbindung_herstellen",
                 &[
@@ -18955,9 +19056,30 @@ mod kontextproben {
                 "verbindung_herstellen",
                 &[
                     concat!("tresorweg::", "groesse("),
-                    concat!("geheimnis", "weg("),
+                    concat!("self.verbindung_", "beginnen("),
+                ],
+            ),
+            (
+                "verbindung_beginnen",
+                &[
+                    concat!("Gangzweck::", "Klick"),
+                    concat!("Gangzweck::", "Eintragen"),
+                    concat!("self.geheimnislauf_", "beginnen("),
+                ],
+            ),
+            (
+                "geheimnisschritt",
+                &[
+                    concat!("self.verbindung_", "aufnehmen("),
+                    concat!("self.verbindung_", "abweisen("),
+                    concat!("self.geheimnislauf_neu_", "beginnen("),
+                ],
+            ),
+            (
+                "verbindung_aufnehmen",
+                &[
                     concat!("self.verbindung_", "starten("),
-                    concat!("self.tresor_pin_", "erfragen("),
+                    concat!("self.verbindung_", "anhaengen("),
                 ],
             ),
             (
@@ -19010,7 +19132,7 @@ mod kontextproben {
                 "verbindungsschluessel_holen",
                 &[
                     concat!("tresorweg::", "groesse("),
-                    concat!("self.verbindung_", "anhaengen("),
+                    concat!("self.verbindung_", "beginnen("),
                 ],
             ),
             (
@@ -19027,7 +19149,7 @@ mod kontextproben {
                     concat!("tresorgang.", "set(false)"),
                     concat!("selbst.verbindungsmarke_", "anlegen(seite, &name)"),
                     concat!("selbst.verbindungsblatt_", "zeigen("),
-                    concat!("selbst.tresor_pin_", "erfragen("),
+                    concat!("selbst.verbindung_", "beginnen("),
                 ],
             ),
             (
@@ -19105,7 +19227,7 @@ mod kontextproben {
 
     /// Die zwei Verbindungswege stellen auf dem Hauptfaden keinen
     /// Systemaufruf ausser dem einen `stat(2)` aus `tresorweg::groesse` und
-    /// den zwei benannten Ausnahmen (Akzeptanz (7) von Schritt 6,
+    /// den drei benannten Ausnahmen (Akzeptanz (7) von Schritt 6,
     /// Entscheidung 14).
     ///
     /// Gelesen werden die Codezeilen der Ruempfe auf dem Hauptfaden; sie
@@ -19119,12 +19241,12 @@ mod kontextproben {
     /// auch keinen Prozessstart und keinen Schritt des Aufbaus**: kein
     /// `Command::`, keine Anmeldehilfe, keine Vorpruefung des
     /// Rechnerschluessels, kein Aufbau eines Zugangs und keine Frage an das
-    /// Register. Dass ein Aufbau den Hauptfaden nicht erreicht, haelt ohnehin
+    /// Register der Zugaenge. Dass ein Aufbau den Hauptfaden nicht erreicht, haelt ohnehin
     /// das Pfand `Fernfaden` beim Uebersetzen; die Nadeln halten den Rest, der
     /// ohne Pfand auskommt, etwa den Start von `ssh -G`.
     ///
-    /// **Zwei Ausnahmen sind benannt, und jede steht in genau einem Rumpf
-    /// genau einmal:**
+    /// **Drei Ausnahmen sind benannt**, und die ersten zwei stehen in genau einem
+    /// Rumpf genau einmal:
     ///
     /// - `notizordner_bereitstellen` in `verbindungsschluessel_holen`: fehlt
     ///   `secrets.txt`, legt der Helfer sie auf dem Hauptfaden an, mit derselben
@@ -19141,6 +19263,10 @@ mod kontextproben {
     ///   Handlung des Nutzers
     ///   (`issues/261016-0532_*_der-anhaengeweg-schreibt-bookmarks-toml-auf-dem-hauptfaden-und-die-zusage-nennt-nur-den-einen-stat.md`).
     ///
+    /// - `im_register`, also `protected.toml` unter der Schreibsperre, je einmal
+    ///   in `geheimnislauf_beginnen`, in `verbindungsschluessel_holen` vor dem
+    ///   Anlegen der Datei und in `verbindung_anhaengen` vor dem Schreiben.
+    ///
     /// **Seit dem Blatt fuer einen unbekannten Rechnerschluessel (Schritt 8)
     /// liest sie dessen Ruempfe mit**: die zwei beim Anwendungsdelegierten und
     /// die zwei Funktionen des Blattes, `texte` und `zeigen` in
@@ -19150,7 +19276,7 @@ mod kontextproben {
     /// das Kernmodul gleichen Namens.
     ///
     /// **Was sie nicht sieht:** einen Systemaufruf in einer anderen tiefer
-    /// gerufenen Funktion; die zwei Ausnahmen sind genau die, die sie mit
+    /// gerufenen Funktion; die drei Ausnahmen sind genau die, die sie mit
     /// Namen kennt.
     #[test]
     fn der_verbindungsweg_stellt_auf_dem_hauptfaden_nur_den_einen_stat() {
@@ -19177,7 +19303,10 @@ mod kontextproben {
             "verbindung_anhaengen",
             "anhaengen_einziehen",
             "verbindungsmarke_anlegen",
-            "tresor_pin_erfragen",
+            "verbindung_beginnen",
+            "verbindung_aufnehmen",
+            "verbindung_abweisen",
+            "geheimnislauf_beginnen",
         ]
         .map(|name| (name.to_owned(), rumpf(&datei, name)))
         .into_iter()
@@ -19228,6 +19357,12 @@ mod kontextproben {
                 lesezeichen, erwartet,
                 "{name} ruft lesezeichen_aendern {lesezeichen}-mal"
             );
+            let register = rumpf.matches(concat!("self.im_", "register(")).count();
+            let erwartet = usize::from(matches!(
+                name,
+                "geheimnislauf_beginnen" | "verbindungsschluessel_holen" | "verbindung_anhaengen"
+            ));
+            assert_eq!(register, erwartet, "{name} fragt das Register");
         }
     }
 
@@ -19976,13 +20111,11 @@ mod merkerproben {
     }
 
     /// Akzeptanz (6): `Schluesselmerker::merken` hat in dieser Kiste genau
-    /// einen Rufer, `schluessel_merken`, und den rufen genau drei Stellen: der
-    /// Schluesselmelder des Editorbereichs in `oberflaeche_aufbauen`, der Gang
-    /// einer `secrets.txt` in `geheimnisschritt` und `gemerkt_falls`, das allein die Ausgaenge der zwei Verbindungswege
-    /// rufen (`verbindung_einziehen` einmal, `anhaengen_einziehen` zweimal).
-    /// Geleert wird der Merker allein in `schluessel_verwerfen`, und das rufen
-    /// allein das Beenden und der abgewiesene Schluessel, im Gang und auf
-    /// den zwei Verbindungswegen. **Was die Probe nicht sieht:** einen Aufruf von
+    /// einen Rufer, `schluessel_merken`, und den rufen genau zwei Stellen: der
+    /// Schluesselmelder des Editorbereichs in `oberflaeche_aufbauen` und der Gang
+    /// einer `secrets.txt` in `geheimnisschritt`, der auch vor jeder Verbindung
+    /// faehrt. Geleert wird der Merker allein in `schluessel_verwerfen`, und das
+    /// rufen allein das Beenden und der abgewiesene Schluessel im Gang. **Was die Probe nicht sieht:** einen Aufruf von
     /// `merken` ueber einen anderen Namen, etwa ein `use … as`, und einen
     /// Rufer in einem Pruefmodul; gezaehlt wird `.merken(` im Betriebscode
     /// jeder Datei der Kiste.
@@ -20011,8 +20144,8 @@ mod merkerproben {
                 + code
                     .matches(concat!("selbst.schluessel_", "merken("))
                     .count(),
-            3,
-            "schluessel_merken hat drei Rufer"
+            2,
+            "schluessel_merken hat zwei Rufer"
         );
         assert!(
             rumpf(&quelle, "geheimnisschritt")
@@ -20025,32 +20158,6 @@ mod merkerproben {
             "der erste Rufer ist der Schluesselmelder des Editorbereichs"
         );
         assert!(rumpf(&quelle, "oberflaeche_aufbauen").contains("editor.schluesselmelder_setzen("));
-        // Der dritte ist der Helfer der Verbindungswege (261016), und ihn
-        // rufen allein die zwei Ausgaenge der Gaenge an `secrets.txt`.
-        assert!(
-            rumpf(&quelle, "gemerkt_falls")
-                .contains(concat!("self.schluessel_", "merken(schluessel)")),
-            "der dritte Rufer ist gemerkt_falls"
-        );
-        let gemerkt = concat!(".gemerkt_", "falls(");
-        assert_eq!(
-            code.matches(gemerkt).count(),
-            3,
-            "gemerkt_falls hat drei Rufstellen"
-        );
-        assert_eq!(
-            rumpf(&quelle, "verbindung_einziehen")
-                .matches(gemerkt)
-                .count(),
-            1
-        );
-        assert_eq!(
-            rumpf(&quelle, "anhaengen_einziehen")
-                .matches(gemerkt)
-                .count(),
-            2,
-            "angehaengt und Name vergeben: in beiden war die PIN richtig"
-        );
 
         let verwerfen = concat!("merker.borrow_mut().", "verwerfen()");
         assert_eq!(code.matches(verwerfen).count(), 1);
@@ -20061,16 +20168,12 @@ mod merkerproben {
                 + code
                     .matches(concat!("selbst.schluessel_", "verwerfen()"))
                     .count(),
-            4,
-            "geleert wird beim Beenden, beim abgewiesenen Schluessel im Gang \
-             einer secrets.txt und auf den zwei Verbindungswegen"
+            2,
+            "geleert wird beim Beenden und beim abgewiesenen Schluessel im Gang"
         );
-        for weg in ["verbindung_einziehen", "anhaengen_einziehen"] {
-            assert!(
-                rumpf(&quelle, weg).contains(concat!("selbst.schluessel_", "verwerfen()")),
-                "{weg} verwirft einen abgewiesenen Schluessel nicht"
-            );
-        }
+        assert!(
+            rumpf(&quelle, "geheimnisschritt").contains(concat!("self.schluessel_", "verwerfen()"))
+        );
 
         // Der Editorbereich haelt den Merker nicht, und der Gang nennt allein
         // Schritte.
@@ -20170,7 +20273,16 @@ mod merkerproben {
         }
         for name in [
             "geheimnis_oeffnen",
+            "geheimnislauf_beginnen",
+            "geheimnislauf_neu_beginnen",
             "geheimnislauf_gilt",
+            "geheimnislauf_ueberholt",
+            "gang_begonnen",
+            "gang_geendet",
+            "geheimnis_abweisen",
+            "verbindung_beginnen",
+            "verbindung_aufnehmen",
+            "verbindung_abweisen",
             "geheimnisarbeit",
             "geheimnisergebnis",
             "geheimnisschritt",
@@ -20195,6 +20307,39 @@ mod merkerproben {
                 assert!(!rumpf.contains(nadel), "{name} enthaelt {nadel}");
             }
         }
+    }
+
+    /// Vor dem Schreiben von „Verbinden…“ steht die Frage an das Register, und
+    /// eine leere Datei ist allein erlaubt, wenn es den Schluessel kennt; sonst
+    /// beginnt der Weg mit dem Entwurf neu. Und `secrets.txt` entsteht nicht,
+    /// solange das Register nicht zugaenglich ist.
+    #[test]
+    fn verbinden_schreibt_allein_nach_der_frage_an_das_register() {
+        let quelle = diese_datei();
+        let frage = concat!("self.im_", "register(");
+        let anhaengen = rumpf(&quelle, "verbindung_anhaengen");
+        let stellen = [
+            "unter_der_gemeinsamen",
+            frage,
+            concat!(".oeffnet_", "mit(&schluessel) => true"),
+            concat!("self.verbindung_", "beginnen("),
+            "Err(_) => false",
+            concat!("verbinden::", "anhaengen("),
+        ]
+        .map(|nadel| {
+            anhaengen
+                .find(nadel)
+                .unwrap_or_else(|| panic!("{nadel} fehlt"))
+        });
+        assert!(stellen.is_sorted(), "{stellen:?}");
+
+        let holen = rumpf(&quelle, "verbindungsschluessel_holen");
+        let erst = holen.find(frage).expect("die Frage");
+        let dann = holen
+            .find(concat!("self.notizordner_", "bereitstellen("))
+            .expect("das Anlegen");
+        assert!(erst < dann);
+        assert!(holen[erst..dann].contains("return;"));
     }
 
     /// Entscheidung 4: der Wecker ist einmalig, auf die Restdauer gestellt,

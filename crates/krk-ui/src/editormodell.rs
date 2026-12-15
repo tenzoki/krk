@@ -1076,9 +1076,8 @@ pub enum Ladeausgang {
 ///
 /// **Beim Oeffnen entscheidet [`crate::geheimnisgang`]**, welche Form gilt: ob
 /// es schon eine gemeinsame PIN gibt, und an welcher die Datei haengt. „PIN
-/// ändern“ nimmt immer [`Self::Aendern`]. Der Verbindungsweg fragt allein nach
-/// [`Self::Festlegen`] und [`Self::Eingeben`], nach der Groesse der Datei
-/// ([`Self::nach_groesse`]).
+/// ändern“ nimmt immer [`Self::Aendern`]. Vor einer Verbindung faehrt derselbe
+/// Gang und fragt allein nach [`Self::Festlegen`] und [`Self::Eingeben`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pinform {
     /// Es gibt noch keine gemeinsame PIN: eine festlegen, zweimal eingegeben.
@@ -1094,51 +1093,6 @@ pub enum Pinform {
     /// Die offene Datei traegt einen Kopf, und ihre PIN wird geaendert: die
     /// alte einmal, die neue zweimal (Schritt 5.5).
     Aendern,
-}
-
-impl Pinform {
-    /// Die Form zur Groesse der Datei; `None` heisst, die Groesse liess sich
-    /// nicht erheben.
-    ///
-    /// **Ohne Groesse wird eingegeben und nicht festgelegt.** Eine Datei, die
-    /// sich nicht befragen laesst, wird auch das Lesen danach abweisen, und
-    /// dann mit seinem eigenen Grund; ein Festlegen dagegen verspraeche eine
-    /// neue Datei, die es womoeglich nicht ist.
-    #[must_use]
-    pub fn nach_groesse(groesse: Option<u64>) -> Self {
-        match groesse {
-            Some(0) => Pinform::Festlegen,
-            Some(_) | None => Pinform::Eingeben,
-        }
-    }
-}
-
-/// Womit der Verbindungsweg an `secrets.txt` des Notizordners herangeht
-/// (Schritt 5d des Plans der sechs Felder); entschieden von [`geheimnisweg`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Geheimnisweg {
-    /// Mit dem gemerkten Schluessel, ohne Blatt und ohne Ableitung.
-    Mittel(Oeffnungsmittel),
-    /// Erst das PIN-Blatt in der genannten Form.
-    PinErfragen(Pinform),
-}
-
-/// Der Weg zu `secrets.txt`, aus ihrer Groesse und dem gemerkten Schluessel,
-/// falls einer gilt.
-///
-/// **Rein und ohne Fenster pruefbar.** Eine leere Datei geht immer ueber
-/// das Festlegen, auch mit gueltigem Merker, weil eine neue Datei ein frisches
-/// Salz bekommt (Entscheidung 6). Sonst oeffnet ein gemerkter Schluessel ohne
-/// Blatt; ohne einen fragt das Blatt in der Form nach der Groesse. Eine Datei
-/// ohne erhebbare Groesse geht mit dem Schluessel, wenn einer gilt: das Lesen
-/// danach weist sie dann mit seinem eigenen Grund ab.
-#[must_use]
-pub fn geheimnisweg(groesse: Option<u64>, gemerkt: Option<Schluessel>) -> Geheimnisweg {
-    match (groesse, gemerkt) {
-        (Some(0), _) => Geheimnisweg::PinErfragen(Pinform::Festlegen),
-        (_, Some(schluessel)) => Geheimnisweg::Mittel(Oeffnungsmittel::Schluessel(schluessel)),
-        (groesse, None) => Geheimnisweg::PinErfragen(Pinform::nach_groesse(groesse)),
-    }
 }
 
 /// Eine gelesene Datei, die auf die Antwort der Nachfrage aus C4 wartet.
@@ -4795,48 +4749,6 @@ mod tests {
             .expect("Ableitung")
     }
 
-    /// Fuer den Verbindungsweg: nach Ablauf gilt der gemerkte Schluessel nicht
-    /// mehr, und der Weg fuehrt auf das PIN-Blatt; eine leere Datei geht auch mit
-    /// gueltigem Merker ueber das Festlegen (Entscheidung 6).
-    #[test]
-    fn nach_ablauf_und_an_einer_leeren_datei_geht_das_pin_blatt_auf() {
-        use krk_core::heimordner::schluesselmerker::Schluesselmerker;
-        use std::time::Duration;
-        let mut merker = Schluesselmerker::neu();
-        let beginn = Duration::from_secs(50);
-        merker.merken(abgelegter_schluessel("0417"), beginn);
-
-        let gemerkt = merker.gueltiger(beginn).cloned();
-        assert_eq!(
-            geheimnisweg_im_modell(Some(0), gemerkt),
-            Err(Pinform::Festlegen),
-            "eine leere Datei bekommt ein frisches Salz"
-        );
-        let abgelaufen = merker.gueltiger(beginn + Duration::from_secs(600)).cloned();
-        assert_eq!(abgelaufen, None);
-        assert_eq!(
-            geheimnisweg_im_modell(Some(4096), abgelaufen),
-            Err(Pinform::Eingeben)
-        );
-        assert_eq!(
-            merker.restdauer(beginn),
-            None,
-            "der abgelaufene ist getilgt"
-        );
-    }
-
-    /// [`geheimnisweg`] in der Form, die die Proben vergleichen: `Ok` ist
-    /// das Mittel, `Err` die Form des Blattes.
-    fn geheimnisweg_im_modell(
-        groesse: Option<u64>,
-        gemerkt: Option<Schluessel>,
-    ) -> Result<Oeffnungsmittel, Pinform> {
-        match geheimnisweg(groesse, gemerkt) {
-            Geheimnisweg::Mittel(mittel) => Ok(mittel),
-            Geheimnisweg::PinErfragen(form) => Err(form),
-        }
-    }
-
     /// Akzeptanz (5), die gelungene Haelfte: „PIN ändern" mit der richtigen
     /// alten PIN schreibt, und der neue Schluessel wartet aufs Merken; er ist
     /// der, mit dem die Datei danach aufgeht.
@@ -5292,17 +5204,6 @@ mod tests {
             zeilen.push(zeile);
         }
         zeilen.join("\n")
-    }
-
-    /// Die Form des PIN-Blattes folgt der Groesse (Schritt 5.4b): null Bytes
-    /// heisst festlegen, jede andere Groesse eingeben, und eine Datei ohne
-    /// erhebbare Groesse wird eingegeben.
-    #[test]
-    fn die_form_des_pin_blattes_folgt_der_groesse() {
-        assert_eq!(Pinform::nach_groesse(Some(0)), Pinform::Festlegen);
-        assert_eq!(Pinform::nach_groesse(Some(1)), Pinform::Eingeben);
-        assert_eq!(Pinform::nach_groesse(Some(4096)), Pinform::Eingeben);
-        assert_eq!(Pinform::nach_groesse(None), Pinform::Eingeben);
     }
 
     // ---------------------------------------------------------------------

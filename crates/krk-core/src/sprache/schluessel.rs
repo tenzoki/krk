@@ -1577,6 +1577,9 @@ pub enum Text {
     TrenntextZuVieleSpalten,
     /// Die Vorschau statt des Inhalts von `secrets.txt`.
     VorschauGeheimnishinweis,
+    /// Die Vorschau statt des Inhalts einer `secrets.txt` in einem Archiv, wo F4
+    /// nicht wirkt.
+    VorschauGeheimnishinweisArchiv,
     /// Der Titel eines leeren Vorschautabs in der Tableiste.
     VorschautabLeer,
     /// Der Titel des Vorschautabs, der die Zwischenablage zeigt.
@@ -1813,6 +1816,12 @@ pub enum Text {
     KontextVerbinden,
     /// Der Klick auf eine Verbindung findet keinen Eintrag; `{name}`.
     VerbindungKeinEintrag,
+    /// Die secrets.txt des Notizordners liegt im Klartext; der Weg geht ueber
+    /// F4. Statuszeile und Blatt „Verbinden“.
+    VerbindungGeheimnisseImKlartext,
+    /// Die secrets.txt des Notizordners liegt nicht unter der gemeinsamen PIN;
+    /// der Weg geht ueber F4. Statuszeile und Blatt „Verbinden“.
+    VerbindungGeheimnisseUnterAndererPin,
     /// Der Klick findet mehrere Eintraege gleichen Namens; `{name}`, `{zahl}`.
     VerbindungMehrdeutig,
     /// Ein zweiter Klick, waehrend eine Verbindung hergestellt wird.
@@ -1976,7 +1985,7 @@ pub enum Text {
 
 impl Text {
     /// Alle Schluessel, in der Reihenfolge der Aufzaehlung.
-    pub const ALLE: [Text; 801] = [
+    pub const ALLE: [Text; 804] = [
         Text::WirkungsbereichDateifenster,
         Text::WirkungsbereichLeiste,
         Text::WirkungsbereichDateibereiche,
@@ -2630,6 +2639,7 @@ impl Text {
         Text::TrenntextUnterminiert,
         Text::TrenntextZuVieleSpalten,
         Text::VorschauGeheimnishinweis,
+        Text::VorschauGeheimnishinweisArchiv,
         Text::VorschautabLeer,
         Text::VorschautabZwischenablage,
         Text::VorschauZwischenablageLeer,
@@ -2715,6 +2725,8 @@ impl Text {
         Text::LeisteSinnbildVerbindung,
         Text::KontextVerbinden,
         Text::VerbindungKeinEintrag,
+        Text::VerbindungGeheimnisseImKlartext,
+        Text::VerbindungGeheimnisseUnterAndererPin,
         Text::VerbindungMehrdeutig,
         Text::VerbindungLaeuftSchon,
         Text::EditorWartetAufTresorgang,
