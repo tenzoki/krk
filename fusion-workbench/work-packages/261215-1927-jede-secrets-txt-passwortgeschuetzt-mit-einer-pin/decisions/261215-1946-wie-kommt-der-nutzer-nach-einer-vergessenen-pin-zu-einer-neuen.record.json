@@ -17,9 +17,9 @@
   },
   "extensions": {},
   "control": {
-    "state": "answered",
+    "state": "implemented",
     "answer_ref": "261215-1945-plan-jede-secrets-txt-hinter-einer-gemeinsamen-pin.md",
-    "implementation_ref": null,
+    "implementation_ref": "91d2fe02",
     "superseded_by": null,
     "deferral": null
   }

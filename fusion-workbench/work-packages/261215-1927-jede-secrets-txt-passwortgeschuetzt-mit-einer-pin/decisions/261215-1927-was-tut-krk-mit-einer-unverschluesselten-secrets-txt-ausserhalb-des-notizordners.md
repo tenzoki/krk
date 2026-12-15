@@ -18,3 +18,5 @@ Ab diesem Paket ist jede `secrets.txt` geschützt. Wer schon eine im Klartext li
 
 ---
 Answered: 261215-1927-jede-secrets-txt-passwortgeschuetzt-mit-einer-pin.md `## Antworten des Nutzers vor der Planung` — Möglichkeit 1, Rückfrage vor dem Verschlüsseln; ruled by user, Kai Stalmann <ks@qantr.com>
+
+Implemented: `crates/krk-ui/src/geheimnisgang.rs`, `Schritt::Zustimmung`, Commit `5b07a28a`

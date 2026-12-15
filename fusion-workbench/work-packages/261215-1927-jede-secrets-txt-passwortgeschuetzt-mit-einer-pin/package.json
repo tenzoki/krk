@@ -3,7 +3,7 @@
   "id": "1ff3e456-51a3-4b6c-9a43-b518ae12033a",
   "workbench_id": "c7696ae5-2068-4e85-968d-64a4d8f23845",
   "domain": "code",
-  "status": "claimed",
+  "status": "done",
   "claim": {
     "checkout_id": "9be83618",
     "person": "Kai Stalmann <ks@qantr.com>",
@@ -44,7 +44,20 @@
   ],
   "references": [],
   "evidence": [],
-  "outcome": null,
+  "outcome": {
+    "class": "completed",
+    "reason": "Jede secrets.txt oeffnet an jedem lokalen Ort allein hinter der gemeinsamen PIN, und PIN aendern stellt alle bekannten um",
+    "evidence": [
+      {
+        "ref": {
+          "workbench_id": "c7696ae5-2068-4e85-968d-64a4d8f23845",
+          "record_id": "edfefece-55e0-45ae-a4b9-c5d75ef0122e",
+          "revision": "sha256:ee44503b0911cb026dbc7bb1f72fb6b8fd674c7b861e6abf91bf768eadb08ee7"
+        },
+        "policy": "claude-guided"
+      }
+    ]
+  },
   "provenance": {
     "source": "created",
     "legacy_fields": {}

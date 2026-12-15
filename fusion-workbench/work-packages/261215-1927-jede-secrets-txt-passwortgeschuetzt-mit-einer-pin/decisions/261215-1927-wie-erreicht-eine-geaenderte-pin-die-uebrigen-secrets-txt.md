@@ -18,3 +18,5 @@ Alle `secrets.txt` tragen dieselbe PIN, aber jede Datei ist für sich verschlüs
 
 ---
 Answered: 261215-1927-jede-secrets-txt-passwortgeschuetzt-mit-einer-pin.md `## Antworten des Nutzers vor der Planung` — Möglichkeit 2, Orte merken und sofort neu verschlüsseln; ruled by user, Kai Stalmann <ks@qantr.com>
+
+Implemented: `crates/krk-ui/src/pinumstellung.rs` und `crates/krk-core/src/ablage/geschuetzt.rs`, Commit `2c977e12`

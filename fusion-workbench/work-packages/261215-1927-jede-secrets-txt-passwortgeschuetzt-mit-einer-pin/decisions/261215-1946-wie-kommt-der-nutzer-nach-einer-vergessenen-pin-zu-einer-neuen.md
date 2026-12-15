@@ -30,3 +30,5 @@ Möglichkeit 1. Möglichkeit 2 lässt sich später ergänzen, ohne dass sich an 
 
 ---
 Answered: 261215-1945-plan-jede-secrets-txt-hinter-einer-gemeinsamen-pin.md `## Open Questions` — Möglichkeit 1, von Hand, beschrieben in HowTo.md; ruled by user, Kai Stalmann <ks@qantr.com>, mit dem „ja“ zur Frage, ob der Plan so umgesetzt wird; die Möglichkeiten standen in derselben Frage, einzeln benannt hat er sie nicht
+
+Implemented: `HowTo.md`, Abschnitt zur vergessenen PIN, Commit `91d2fe02`

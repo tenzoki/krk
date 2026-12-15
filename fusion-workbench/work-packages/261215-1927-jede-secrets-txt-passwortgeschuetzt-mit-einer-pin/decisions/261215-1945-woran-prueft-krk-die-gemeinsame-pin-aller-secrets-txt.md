@@ -32,3 +32,5 @@ Möglichkeit 1. Sie ist die einzige, unter der die Frage immer eine Antwort hat,
 
 ---
 Answered: 261215-1945-plan-jede-secrets-txt-hinter-einer-gemeinsamen-pin.md `## Open Questions` — Möglichkeit 1, ein Prüfstück in KRKs eigener Ablage; ruled by user, Kai Stalmann <ks@qantr.com>, mit dem „ja“ zur Frage, ob der Plan so umgesetzt wird; die Möglichkeiten standen in derselben Frage, einzeln benannt hat er sie nicht
+
+Implemented: `crates/krk-core/src/ablage/geschuetzt.rs` und `crates/krk-core/src/heimordner/gemeinsam.rs`, Commit `70460bbf`
