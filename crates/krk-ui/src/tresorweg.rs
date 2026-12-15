@@ -475,8 +475,9 @@ fn notizdatei(heim: &Heimordner) -> PathBuf {
 /// **Im Zweifel nein, anders als [`Heimordner::sonderdatei_genau`]**, die ja
 /// sagt, wenn sie eine Seite nicht erheben kann: dort haengt der
 /// Klartextschutz an der Antwort, hier das Ersetzen der gemeinsamen PIN. Den
-/// Schutz traegt auf diesem Weg schon der Name der Datei.
-fn ist_notizdatei(heim: &Heimordner, pfad: &Path) -> bool {
+/// Schutz traegt auf diesem Weg schon der Name der Datei. Fragt die Platte,
+/// wenn der Pfadtext nicht genuegt, und laeuft deshalb auf einem Arbeitsfaden.
+pub fn ist_notizdatei(heim: &Heimordner, pfad: &Path) -> bool {
     heim.sonderdatei_genau(pfad) == Some(Sonderdatei::Geheimnisse)
         && (heim.sonderdatei(pfad).is_some() || std::fs::metadata(notizdatei(heim)).is_ok())
 }

@@ -2746,53 +2746,34 @@ fn gehaltene_notizdatei_erkennt_die_eintragsdateien_am_gefragten_ort() {
     for sorte in Sonderdatei::ALLE {
         let pfad = geltend.geschrieben().join(sorte.dateiname());
         assert_eq!(
-            gehaltene_notizdatei(Some(&pfad), false, Some(&geltend)),
+            gehaltene_notizdatei(Some(&pfad), Some(&geltend)),
             Some(sorte.dateiname().to_owned()),
             "{} am geltenden Ort",
             sorte.dateiname()
         );
         // Dieselbe Datei gegen den gewaehlten Ort: dort liegt sie nicht.
-        assert_eq!(
-            gehaltene_notizdatei(Some(&pfad), false, Some(&gewaehlt)),
-            None
-        );
+        assert_eq!(gehaltene_notizdatei(Some(&pfad), Some(&gewaehlt)), None);
     }
     // Eine Datei des gewaehlten statt des geltenden Orts (S1 der Zweitlesung).
     let dort = gewaehlt.geschrieben().join("secrets.txt");
+    assert_eq!(gehaltene_notizdatei(Some(&dort), Some(&geltend)), None);
     assert_eq!(
-        gehaltene_notizdatei(Some(&dort), false, Some(&geltend)),
-        None
-    );
-    assert_eq!(
-        gehaltene_notizdatei(Some(&dort), false, Some(&gewaehlt)),
+        gehaltene_notizdatei(Some(&dort), Some(&gewaehlt)),
         Some("secrets.txt".to_owned())
     );
-    // `secrets.txt` unter einer dritten Schreibweise: der Pfadtext erkennt sie
-    // nicht, der Schluessel im Editor schon.
+    // `secrets.txt` unter einer dritten Schreibweise oder in einem anderen
+    // Ordner: der Pfadtext erkennt sie nicht.
     let dritte = Path::new("/private/elsewhere/secrets.txt");
-    assert_eq!(
-        gehaltene_notizdatei(Some(dritte), false, Some(&geltend)),
-        None
-    );
-    assert_eq!(
-        gehaltene_notizdatei(Some(dritte), true, Some(&geltend)),
-        Some("secrets.txt".to_owned())
-    );
+    assert_eq!(gehaltene_notizdatei(Some(dritte), Some(&geltend)), None);
     // Eine andere Datei, kein Pfad, kein Ort.
     let andere = geltend.geschrieben().join("liste.txt");
+    assert_eq!(gehaltene_notizdatei(Some(&andere), Some(&geltend)), None);
+    assert_eq!(gehaltene_notizdatei(None, Some(&geltend)), None);
     assert_eq!(
-        gehaltene_notizdatei(Some(&andere), false, Some(&geltend)),
+        gehaltene_notizdatei(Some(&geltend.geschrieben().join("tasks.txt")), None),
         None
     );
-    assert_eq!(gehaltene_notizdatei(None, false, Some(&geltend)), None);
-    assert_eq!(
-        gehaltene_notizdatei(Some(&geltend.geschrieben().join("tasks.txt")), false, None),
-        None
-    );
-    assert_eq!(
-        gehaltene_notizdatei(None, true, None),
-        Some("secrets.txt".to_owned())
-    );
+    assert_eq!(gehaltene_notizdatei(None, None), None);
 }
 
 /// Die kanonische Form eines gewaehlten Orts wird mit derselben Regel gegen

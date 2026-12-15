@@ -677,7 +677,22 @@ enum Schutz {
         /// gelungenen Aendern steht er wieder, denn der neue Kopf ist
         /// geschrieben.
         kopf_auf_platte: bool,
+        /// Ob es die Datei des Notizordners ist, aus der allein Verbindungen
+        /// entstehen und an die allein „Verbinden…“ schreibt; siehe
+        /// [`Editormodell::haelt_notizgeheimnisse`]. Entschieden einmal auf
+        /// dem Ladefaden (`tresorweg::ist_notizdatei`, im Zweifel nein).
+        notizdatei: bool,
     },
+}
+
+impl Schutz {
+    /// Ob dieser Schutz die `secrets.txt` des Notizordners traegt.
+    fn ist_notizdatei(&self) -> bool {
+        match self {
+            Self::Klartext => false,
+            Self::Verschluesselt { notizdatei, .. } => *notizdatei,
+        }
+    }
 }
 
 /// Warum ein Schreibgang neben dem Editor nicht an `secrets.txt` schreiben
@@ -719,8 +734,9 @@ enum Leseauftrag {
     Text,
     /// `secrets.txt` mit einer eingegebenen PIN oder einem gehaltenen
     /// Schluessel, ueber `tresorweg::geheimnisse_lesen`; `datei::oeffnen`
-    /// wird dafuer nie erreicht.
-    Geheimnisse(Oeffnungsmittel),
+    /// wird dafuer nie erreicht. Dazu der Notizordner, an dem der Faden
+    /// entscheidet, ob es dessen Datei ist.
+    Geheimnisse(Oeffnungsmittel, Option<Heimordner>),
 }
 
 /// Ein laufender Wechsel der PIN: die Ableitung des neuen Schluessels auf
@@ -869,6 +885,7 @@ fn text_lesen(pfad: &Path) -> Result<Gelesen, Abweisung> {
 fn geheimnisse_laden(
     pfad: &Path,
     mittel: &Oeffnungsmittel,
+    heim: Option<&Heimordner>,
 ) -> (Result<Gelesen, Abweisung>, Option<Pinform>) {
     match tresorweg::geheimnisse_lesen(pfad, mittel) {
         Ok(mut entsperrt) => (
@@ -882,6 +899,7 @@ fn geheimnisse_laden(
                 schutz: Schutz::Verschluesselt {
                     schluessel: entsperrt.schluessel,
                     kopf_auf_platte: entsperrt.kopf_auf_platte,
+                    notizdatei: heim.is_some_and(|heim| tresorweg::ist_notizdatei(heim, pfad)),
                 },
                 eingegeben: entsperrt.eingegeben,
             }),
@@ -965,14 +983,16 @@ impl Ladevorgang {
         // Tiefe 1 genuegt: der Faden schickt genau eine Meldung.
         let (sender, empfaenger) = sync_channel(1);
         let fuer_faden = pfad.clone();
-        let geheimnisse = matches!(auftrag, Leseauftrag::Geheimnisse(_));
+        let geheimnisse = matches!(auftrag, Leseauftrag::Geheimnisse(..));
         let ergebnis = thread::Builder::new()
             .name("krk-editor".to_owned())
             .spawn(move || {
                 let stempel = Stempel::von_pfad(&fuer_faden);
                 let (ergebnis, schluessel_abgewiesen) = match &auftrag {
                     Leseauftrag::Text => (text_lesen(&fuer_faden), None),
-                    Leseauftrag::Geheimnisse(mittel) => geheimnisse_laden(&fuer_faden, mittel),
+                    Leseauftrag::Geheimnisse(mittel, heim) => {
+                        geheimnisse_laden(&fuer_faden, mittel, heim.as_ref())
+                    }
                 };
                 let _ = SyncSender::send(
                     &sender,
@@ -1418,7 +1438,9 @@ impl Editormodell {
     /// der sechs Felder, „Verbinden…“).
     ///
     /// **Zwei Lagen sperren, und beide haengen an einem Editor, der
-    /// `secrets.txt` haelt.** Haelt er einen ungesicherten Stand, schriebe
+    /// `secrets.txt` des Notizordners haelt
+    /// ([`Self::haelt_notizgeheimnisse`]); an jede andere schreibt der Gang
+    /// nicht.** Haelt er einen ungesicherten Stand, schriebe
     /// der Gang die Datei unter ihm weg, und sein naechstes Sichern stuende
     /// vor einer Aenderung von aussen. Steht der Kopf seines Schluessels noch
     /// auf keiner Platte (eine leere Datei, eben mit „PIN festlegen“
@@ -1435,6 +1457,9 @@ impl Editormodell {
     /// Datei, und eine leere `secrets.txt` mit eben festgelegter PIN kaeme
     /// erst nach dem Gang als `OhneKopf` an
     /// (`issues/261016-0614_*_verbinden-prueft-die-schreibgangsperre-nur-vor-dem-blatt-und-sieht-einen-laufenden-ladevorgang-des-editors-nicht.md`).
+    /// **Solange der Faden liest, sperrt jede `secrets.txt`**: ob es die des
+    /// Notizordners ist, sagt erst er. Eine zurueckgehaltene sperrt allein,
+    /// wenn sie es ist.
     /// Gefragt wird sie vor dem Blatt und noch einmal unmittelbar vor dem
     /// Schreibgang (`Anwendungsdelegierter::verbindung_anhaengen`).
     #[must_use]
@@ -1443,19 +1468,17 @@ impl Editormodell {
             .ladevorgang
             .as_ref()
             .is_some_and(|vorgang| vorgang.geheimnisse);
-        let haelt_geheimnisse_zurueck = self.zurueckgehalten.as_ref().is_some_and(|wartend| {
-            matches!(
-                wartend.geladen.ergebnis,
-                Ok(Gelesen {
-                    schutz: Schutz::Verschluesselt { .. },
-                    ..
-                })
-            )
+        let haelt_notizgeheimnisse_zurueck = self.zurueckgehalten.as_ref().is_some_and(|wartend| {
+            wartend
+                .geladen
+                .ergebnis
+                .as_ref()
+                .is_ok_and(|gelesen| gelesen.schutz.ist_notizdatei())
         });
-        if liest_geheimnisse || haelt_geheimnisse_zurueck {
+        if liest_geheimnisse || haelt_notizgeheimnisse_zurueck {
             return Some(Schreibgangsperre::Laedt);
         }
-        if !self.haelt_geheimnisse() {
+        if !self.haelt_notizgeheimnisse() {
             return None;
         }
         if self.abweichung {
@@ -1512,6 +1535,26 @@ impl Editormodell {
                 .pfad
                 .as_deref()
                 .is_some_and(|pfad| self.nennt_geheimnisdatei(pfad))
+    }
+
+    /// Ob der Editor die `secrets.txt` **des Notizordners** haelt.
+    ///
+    /// **Die engere Frage neben [`Self::haelt_geheimnisse`], und allein fuer
+    /// den Verbindungsweg**: Verbindungen entstehen aus dieser einen Datei,
+    /// und „Verbinden…“ schreibt an sie. Wer verhindert, dass Geheimes aus KRK
+    /// hinauskommt, fragt die weite; an der engen kaeme der Inhalt jeder
+    /// anderen `secrets.txt` durch.
+    ///
+    /// Der [`Schutz`] antwortet auch fuer eine dritte Schreibweise des
+    /// Ordners, der Pfadtext auch, wenn ein F2 sie erst nach dem Oeffnen
+    /// erkennbar macht. **Kein Systemaufruf.**
+    #[must_use]
+    pub fn haelt_notizgeheimnisse(&self) -> bool {
+        self.schutz.ist_notizdatei()
+            || self
+                .pfad
+                .as_deref()
+                .is_some_and(|pfad| self.nennt_notizgeheimnisse(pfad))
     }
 
     /// Welche Ansicht gewaehlt ist (C3).
@@ -1704,7 +1747,7 @@ impl Editormodell {
     ) -> Option<Ladeausgang> {
         let auftrag = match (self.ist_geheimnisdatei(pfad), mittel) {
             (false, None) => Leseauftrag::Text,
-            (true, Some(mittel)) => Leseauftrag::Geheimnisse(mittel),
+            (true, Some(mittel)) => Leseauftrag::Geheimnisse(mittel, heimgriff::lesen(&self.heim)),
             (true, None) => {
                 // Auch hier gehoert ein laufendes Lesen niemandem mehr: der
                 // letzte Befehl des Nutzers galt dieser Datei.
@@ -1770,6 +1813,12 @@ impl Editormodell {
     /// Schluessel, weil [`Self::ist_geheimnisdatei`] sie beim Oeffnen erkannt
     /// hat, und dann antwortet schon der [`Schutz`].
     fn nennt_geheimnisdatei(&self, pfad: &Path) -> bool {
+        self.nennt_notizgeheimnisse(pfad)
+    }
+
+    /// Ob der Pfadtext `secrets.txt` im erkannten Heimordner nennt; die Frage
+    /// hinter [`Self::haelt_notizgeheimnisse`], **ohne Systemaufruf**.
+    fn nennt_notizgeheimnisse(&self, pfad: &Path) -> bool {
         heimgriff::lesen(&self.heim)
             .and_then(|heim| heim.sonderdatei(pfad))
             .is_some_and(|sonderdatei| sonderdatei == Sonderdatei::Geheimnisse)
@@ -2362,6 +2411,8 @@ impl Editormodell {
                     self.schutz = Schutz::Verschluesselt {
                         schluessel: neuer,
                         kopf_auf_platte: true,
+                        // Eine andere PIN macht keine andere Datei.
+                        notizdatei: self.schutz.ist_notizdatei(),
                     };
                     Pinwechselausgang::Geaendert(pfad)
                 }
@@ -5245,8 +5296,8 @@ mod tests {
             concat!("fn starten(pfad: PathBuf, auftrag", ": Leseauftrag"),
         );
         assert!(starten.contains(concat!(
-            "Leseauftrag::Geheimnisse(mittel) => geheimnisse_",
-            "laden(&fuer_faden, mittel)"
+            "geheimnisse_",
+            "laden(&fuer_faden, mittel, heim.as_ref())"
         )));
         assert_eq!(
             code.matches(concat!("tresorweg::geheimnisse_", "lesen("))
@@ -5712,6 +5763,96 @@ mod tests {
             modell.schreibgang_gesperrt(),
             Some(Schreibgangsperre::OhneKopf)
         );
+    }
+
+    /// „Haelt Geheimnisse“ und „haelt die Datei des Notizordners“ sind zwei
+    /// Fragen: eine `secrets.txt` in einem anderen Ordner verweigert die
+    /// Textmarke, sperrt den Schreibgang der Verbindungen aber nicht, auch
+    /// ungesichert und zurueckgehalten nicht. Die des Notizordners beantwortet
+    /// beide mit ja, auch unter einer dritten Schreibweise, die allein der
+    /// Ladefaden erkennt. Ein Wechsel der PIN aendert an beiden nichts.
+    ///
+    /// Der Ladeauftrag entsteht hier von Hand, weil [`Editormodell::oeffnen`]
+    /// eine `secrets.txt` ausserhalb noch nicht als Geheimnisse erkennt.
+    #[test]
+    fn geheimnisse_und_die_datei_des_notizordners_sind_zwei_fragen() {
+        let ordner = Pruefordner::neu("geheim-zwei-fragen");
+        let (heim, _, ziel) = pruef_krkhome(&ordner);
+        let zweiter = ordner.pfad().join("zweiter-verweis");
+        std::os::unix::fs::symlink(&ziel, &zweiter).expect("zweiter Verweis");
+        let dritte = zweiter.join("secrets.txt");
+        let anderswo = ordner.ordner("anderswo").join("secrets.txt");
+        let gewoehnlich = ordner.pfad().join("frei.txt");
+        std::fs::write(&gewoehnlich, "x\n").expect("schreiben");
+
+        for (pfad, im_notizordner) in [(&dritte, true), (&anderswo, false)] {
+            let fall = pfad.display();
+            verschlossen_ablegen(pfad, "## A\nx\n", "0417");
+            let griff = crate::heimgriff::ungelesen();
+            heimgriff::ersetzen(&griff, crate::heimgriff::Notizlage::gilt(heim.clone()));
+            let mut modell = Editormodell::neu(griff);
+            let laden = |modell: &mut Editormodell| {
+                modell.ladevorgang = Some(Ladevorgang::starten(
+                    pfad.clone(),
+                    Leseauftrag::Geheimnisse(
+                        mit_pin("0417").expect("eine PIN"),
+                        Some(heim.clone()),
+                    ),
+                    Uebernahme::MitNachfrage,
+                ));
+                assert_eq!(
+                    modell.schreibgang_gesperrt(),
+                    Some(Schreibgangsperre::Laedt),
+                    "{fall}: waehrend des Lesens steht nicht fest, welche es ist"
+                );
+                abwarten_mit_ableitung(modell)
+            };
+            let wenn_notizordner = |sperre| im_notizordner.then_some(sperre);
+
+            // Zurueckgehalten neben einem ungesicherten Text.
+            assert_eq!(modell.oeffnen(&gewoehnlich, None), None);
+            assert_eq!(abwarten(&mut modell), Ladeausgang::Geoeffnet);
+            let _ = modell.bearbeiten("y\n".to_owned());
+            assert_eq!(laden(&mut modell), Ladeausgang::Zurueckgehalten);
+            assert!(!modell.haelt_geheimnisse(), "{fall}");
+            assert!(!modell.haelt_notizgeheimnisse(), "{fall}");
+            assert_eq!(
+                modell.schreibgang_gesperrt(),
+                wenn_notizordner(Schreibgangsperre::Laedt),
+                "{fall}"
+            );
+            assert_eq!(
+                modell.zurueckgehaltenes_uebernehmen(),
+                Some(Ladeausgang::Geoeffnet)
+            );
+
+            let beide_fragen = |modell: &Editormodell| {
+                assert!(modell.haelt_geheimnisse(), "{fall}");
+                assert!(modell.textmarke_verweigert().is_some(), "{fall}");
+                assert_eq!(modell.haelt_notizgeheimnisse(), im_notizordner, "{fall}");
+            };
+            beide_fragen(&modell);
+            assert_eq!(modell.schreibgang_gesperrt(), None, "{fall}");
+
+            assert_eq!(modell.pin_aendern(pin("0417"), pin("1357")), Ok(()));
+            assert_eq!(
+                pinwechsel_abwarten(&mut modell, alltagsweg),
+                Pinwechselausgang::Geaendert(pfad.clone())
+            );
+            beide_fragen(&modell);
+
+            let _ = modell.bearbeiten("## A\ny\n".to_owned());
+            beide_fragen(&modell);
+            assert_eq!(
+                modell.schreibgang_gesperrt(),
+                wenn_notizordner(Schreibgangsperre::Ungesichert),
+                "{fall}"
+            );
+
+            modell.schliessen();
+            assert!(!modell.haelt_geheimnisse(), "{fall}");
+            assert!(!modell.haelt_notizgeheimnisse(), "{fall}");
+        }
     }
 
     /// Wird die Datei waehrend der Ableitung geschlossen, meldet der Wechsel

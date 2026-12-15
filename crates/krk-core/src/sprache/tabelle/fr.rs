@@ -1333,6 +1333,9 @@ pub(in super::super) const fn text(schluessel: Text) -> &'static str {
         Text::VerbindungsmarkeEditorLaedt => {
             "secrets.txt est encore en cours d’ouverture dans l’éditeur\u{202f}; attendez qu’il soit ouvert avant de créer le signet."
         }
+        Text::VerbindungsmarkeNurNotizordner => {
+            "Les connexions se créent uniquement à partir du secrets.txt du dossier de notes\u{202f}; le fichier ouvert dans l’éditeur se trouve dans un autre dossier."
+        }
         Text::VerbindungsmarkeAngelegt => "Signet «\u{a0}{name}\u{a0}» créé parmi les connexions.",
         Text::VerbindenNameVergeben => "secrets.txt contient déjà une entrée «\u{a0}{name}\u{a0}».",
         Text::VerbindenNichtEingetragen => {

@@ -1888,6 +1888,8 @@ pub enum Text {
     VerbindungsmarkeErstSichern,
     /// `cmd+d`, waehrend der Editor `secrets.txt` noch liest.
     VerbindungsmarkeEditorLaedt,
+    /// `cmd+d` in der Tabelle einer `secrets.txt` ausserhalb des Notizordners.
+    VerbindungsmarkeNurNotizordner,
     /// `cmd+d` hat das Lesezeichen der Gruppe „Verbindungen“ angelegt;
     /// `{name}`.
     VerbindungsmarkeAngelegt,
@@ -1920,7 +1922,7 @@ pub enum Text {
 
 impl Text {
     /// Alle Schluessel, in der Reihenfolge der Aufzaehlung.
-    pub const ALLE: [Text; 773] = [
+    pub const ALLE: [Text; 774] = [
         Text::WirkungsbereichDateifenster,
         Text::WirkungsbereichLeiste,
         Text::WirkungsbereichDateibereiche,
@@ -2681,6 +2683,7 @@ impl Text {
         Text::VerbindungsmarkeSchonDa,
         Text::VerbindungsmarkeErstSichern,
         Text::VerbindungsmarkeEditorLaedt,
+        Text::VerbindungsmarkeNurNotizordner,
         Text::VerbindungsmarkeAngelegt,
         Text::VerbindenNameVergeben,
         Text::VerbindenNichtEingetragen,

@@ -5370,7 +5370,11 @@ impl Editorbereich {
     ///
     /// **Nur die Tabelle**: in der Rohansicht derselben Datei ist die Form
     /// [`Editorform::Text`], und dort bleibt es bei der Sperre
-    /// [`Self::textmarke_verweigert`]; in der Quicknote ebenso. **Zuerst die
+    /// [`Self::textmarke_verweigert`]; in der Quicknote ebenso. **Nur die
+    /// Datei des Notizordners** ([`Self::haelt_notizgeheimnisse`]): der Klick
+    /// auf ein Lesezeichen liest sie und keine andere; in der Tabelle jeder
+    /// anderen `secrets.txt` kommt ein Satz, und die laufende Zelle bleibt, wie
+    /// sie ist. **Dann die
     /// laufende Zelle** ([`Self::zelle_uebernehmen`]): ihr getippter Text steht
     /// bis dahin allein im Feldeditor, und eine abgewiesene haelt den Befehl
     /// mit ihrem Grund an. **Dann der gesicherte Stand**: ein Klick auf das
@@ -5386,6 +5390,9 @@ impl Editorbereich {
     pub fn verbindungsname(&self) -> Option<Result<String, String>> {
         if self.form() != Editorform::Geheimnisse {
             return None;
+        }
+        if !self.haelt_notizgeheimnisse() {
+            return Some(Err(text(Text::VerbindungsmarkeNurNotizordner).to_owned()));
         }
         if let Zellenausgang::Abgewiesen(meldung) = self.zelle_uebernehmen() {
             return Some(Err(meldung.text()));
@@ -5425,6 +5432,17 @@ impl Editorbereich {
             .modell
             .try_borrow()
             .map_or(true, |modell| modell.haelt_geheimnisse())
+    }
+
+    /// Ob der Editor die `secrets.txt` des Notizordners haelt; die Regel steht
+    /// bei [`Editormodell::haelt_notizgeheimnisse`].
+    ///
+    /// Allein fuer den Verbindungsweg und den Wechsel des Notizordners. Beide
+    /// sind Befehle und fragen nie waehrend einer Leihe des Modells, anders
+    /// als der Tastenabgriff hinter [`Self::haelt_geheimnisse`].
+    #[must_use]
+    pub fn haelt_notizgeheimnisse(&self) -> bool {
+        self.ivars().modell.borrow().haelt_notizgeheimnisse()
     }
 
     /// Schreibt den gehaltenen Stand in die Datei (C4).
@@ -11677,7 +11695,8 @@ mod tests {
 
     /// `cmd+d` antwortet allein vor der Tabelle von `secrets.txt` mit einem
     /// Namen oder Grund (261017): `verbindungsname` fragt zuerst die Form
-    /// und sonst nichts, dann in dieser Reihenfolge die laufende Zelle, den
+    /// und sonst nichts, dann in dieser Reihenfolge, ob es die Datei des
+    /// Notizordners ist, die laufende Zelle, den
     /// gesicherten Stand, die gewaehlte Stelle und die Regel im Kern.
     ///
     /// **Am Rumpf gelesen**, weil sich ein ganzer Editorbereich in keiner
@@ -11702,6 +11721,8 @@ mod tests {
             "verbindungsname fragt zuerst etwas anderes als die Form"
         );
         let stellen: Vec<usize> = [
+            concat!("if !self.haelt_", "notizgeheimnisse() {"),
+            concat!("Text::VerbindungsmarkeNur", "Notizordner"),
             concat!(".zelle_", "uebernehmen()"),
             concat!(".schreibgang_", "gesperrt()"),
             concat!(".gewaehlte_", "stelle()"),

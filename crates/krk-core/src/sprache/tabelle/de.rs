@@ -1230,6 +1230,9 @@ pub(in super::super) const fn text(schluessel: Text) -> &'static str {
         Text::VerbindungsmarkeEditorLaedt => {
             "secrets.txt wird im Editor noch geöffnet; erst warten, bis sie offen ist, dann das Lesezeichen anlegen."
         }
+        Text::VerbindungsmarkeNurNotizordner => {
+            "Verbindungen entstehen allein aus der secrets.txt im Notizordner; die Datei im Editor liegt in einem anderen Ordner."
+        }
         Text::VerbindungsmarkeAngelegt => "Lesezeichen „{name}“ unter den Verbindungen angelegt.",
         Text::VerbindenNameVergeben => "In secrets.txt steht schon ein Eintrag „{name}“.",
         Text::VerbindenNichtEingetragen => {

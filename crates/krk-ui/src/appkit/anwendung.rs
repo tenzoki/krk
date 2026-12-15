@@ -7264,10 +7264,20 @@ impl Anwendungsdelegierter {
     /// Die Datei des Notizordners `heim`, die der Editor gerade haelt, oder
     /// `None`; die Regel steht bei [`ort::gehaltene_notizdatei`].
     ///
+    /// Daneben zaehlt `secrets.txt` des Notizordners unter einer dritten
+    /// Schreibweise, die der Pfadtext nicht erkennt. Was der Editor darueber
+    /// weiss, ist beim Oeffnen gegen den damals geltenden Ort entschieden; ein
+    /// Wechsel, waehrend er sie haelt, liesse den Verbindungsweg eine Datei
+    /// des alten Orts fuer die des neuen halten.
+    ///
     /// Ohne gebauten Editor haelt er keine.
     fn gehaltene_notizdatei(&self, heim: Option<&Heimordner>) -> Option<String> {
         let editor = self.ivars().editor.get()?;
-        ort::gehaltene_notizdatei(editor.pfad().as_deref(), editor.haelt_geheimnisse(), heim)
+        ort::gehaltene_notizdatei(editor.pfad().as_deref(), heim).or_else(|| {
+            editor
+                .haelt_notizgeheimnisse()
+                .then(|| Sonderdatei::Geheimnisse.dateiname().to_owned())
+        })
     }
 
     /// Uebernimmt den im Dialog gewaehlten Ordner als Notizordner, oder meldet,
@@ -11643,7 +11653,8 @@ impl Anwendungsdelegierter {
     /// Lesezeichen entsteht ueber [`Self::verbindungsmarke_anlegen`] und damit
     /// ueber den einen Durchgang [`Self::lesezeichen_aendern`] mit
     /// [`Ziel::Verbindung`], das allein den Namen traegt, und ein Editor,
-    /// der `secrets.txt` ohne ungesicherten Stand haelt, laedt sie neu.
+    /// der `secrets.txt` des Notizordners ohne ungesicherten Stand haelt, laedt
+    /// sie neu; eine andere `secrets.txt` hat der Gang nicht beruehrt.
     /// **Das Lesezeichen schreibt `bookmarks.toml` auf dem Hauptfaden**, unter
     /// der Schreibsperre der Ablage, wie jedes andere Lesezeichen (`cmd+d`);
     /// die Probe `der_verbindungsweg_stellt_auf_dem_hauptfaden_nur_den_einen_stat`
@@ -11677,7 +11688,7 @@ impl Anwendungsdelegierter {
                 };
                 selbst.antwort_zeigen(seite, &satz(schluessel, &[("name", &name)]));
                 if let Some(editor) = selbst.ivars().editor.get()
-                    && editor.haelt_geheimnisse()
+                    && editor.haelt_notizgeheimnisse()
                     && !editor.hat_ungesicherten_stand()
                 {
                     editor.neu_laden();
@@ -16431,6 +16442,12 @@ mod notizordnerproben {
     #[test]
     fn die_ortswahl_fragt_vor_dem_schreiben_und_setzt_den_griff_vor_dem_nachzug() {
         let quelle = diese_datei();
+        // Die Frage selbst kennt auch die dritte Schreibweise, die allein der
+        // Editor erkennt, und keine `secrets.txt` ausserhalb.
+        let gehalten = rumpf(&quelle, concat!("gehaltene_", "notizdatei"));
+        assert!(gehalten.contains(concat!(".haelt_", "notizgeheimnisse()")));
+        assert!(!gehalten.contains(concat!(".haelt_", "geheimnisse()")));
+
         let frage = concat!("self.gehaltene_", "notizdatei(");
 
         let waehlen = rumpf(&quelle, concat!("ort_", "waehlen"));
@@ -18774,6 +18791,11 @@ mod kontextproben {
         assert!(
             koerper.contains(concat!(".verbindungsmarke_", "anlegen(seite, &name)")),
             "anhaengen_einziehen legt das Lesezeichen nicht ueber den einen Weg an"
+        );
+        assert!(
+            koerper.contains(concat!("editor.haelt_", "notizgeheimnisse()"))
+                && !koerper.contains(concat!("haelt_", "geheimnisse()")),
+            "neu geladen wird allein die Datei, an die der Gang geschrieben hat"
         );
         assert!(
             !koerper.contains(concat!("Aenderung::", "Anlegen")),

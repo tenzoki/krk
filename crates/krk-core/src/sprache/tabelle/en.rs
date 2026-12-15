@@ -1172,6 +1172,9 @@ pub(in super::super) const fn text(schluessel: Text) -> &'static str {
         Text::VerbindungsmarkeEditorLaedt => {
             "secrets.txt is still opening in the editor; wait until it is open, then create the bookmark."
         }
+        Text::VerbindungsmarkeNurNotizordner => {
+            "Connections are created only from the secrets.txt in the notes folder; the file in the editor is in another folder."
+        }
         Text::VerbindungsmarkeAngelegt => "Bookmark “{name}” created among the connections.",
         Text::VerbindenNameVergeben => "secrets.txt already has an entry “{name}”.",
         Text::VerbindenNichtEingetragen => "Could not add “{name}” to secrets.txt: {grund}",

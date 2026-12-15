@@ -388,27 +388,16 @@ pub fn im_ablageordner(ort: &Path, ablageordner: &Path) -> bool {
 /// und eine als Text geoeffnete Datei des neuen Orts liesse sich nicht mehr
 /// sichern.
 ///
-/// Zwei Antworten genuegen je fuer sich: `heim` erkennt `pfad` als eine der
-/// drei Eintragsdateien, oder der Editor haelt die Geheimnisse
-/// (`haelt_geheimnisse`, der Schutz mit Schluessel oder die Erkennung des
-/// Pfadtexts). Das zweite faengt `secrets.txt` unter einer dritten
-/// Schreibweise, die der Pfadtext nicht erkennt. **Kein Systemaufruf.**
+/// Gefragt wird allein der Pfadtext. `secrets.txt` unter einer dritten
+/// Schreibweise des Ordners erkennt er nicht; sie kennt der Editor, und die
+/// Frage danach stellt der Rufer in `krk-ui`. **Dass der Editor irgendeine
+/// `secrets.txt` haelt, ist kein Grund**: ausserhalb des Notizordners haengt
+/// sie nicht an seinem Ort. **Kein Systemaufruf.**
 #[must_use = "eine Antwort heisst: der Wechsel unterbleibt, und die Statuszeile nennt die Datei"]
-pub fn gehaltene_notizdatei(
-    pfad: Option<&Path>,
-    haelt_geheimnisse: bool,
-    heim: Option<&Heimordner>,
-) -> Option<String> {
-    let erkannt = pfad
-        .zip(heim)
-        .is_some_and(|(pfad, heim)| heim.sonderdatei(pfad).is_some());
-    if !erkannt && !haelt_geheimnisse {
-        return None;
-    }
-    Some(pfad.and_then(Path::file_name).map_or_else(
-        || super::Sonderdatei::Geheimnisse.dateiname().to_owned(),
-        |name| name.to_string_lossy().into_owned(),
-    ))
+pub fn gehaltene_notizdatei(pfad: Option<&Path>, heim: Option<&Heimordner>) -> Option<String> {
+    heim?
+        .sonderdatei(pfad?)
+        .map(|sorte| sorte.dateiname().to_owned())
 }
 
 /// Der Satz, mit dem „Ort waehlen…“ sich verweigert, solange der Editor eine
