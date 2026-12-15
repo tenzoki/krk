@@ -34,10 +34,11 @@
 //! waehlen…“, die den Grund nennen muessen, wenn kein Ort gilt. [`lesen`]
 //! liefert den Ordner, an dem die Regeln des Notizordners gelten, und ihn
 //! fragen alle uebrigen. **Gilt kein Ort, sind das zwei verschiedene
-//! Antworten**: F2 legt nichts an, die Regeln fuer `secrets.txt` gelten aber
+//! Antworten**: F2 legt nichts an, die Regeln des Notizordners gelten aber
 //! am Schutzort weiter ([`krk_core::heimordner::ort::schutzort`] sagt, welcher
-//! das ist und warum). Ohne diese Trennung schaltete eine beschaedigte
-//! `settings.toml` still den Schutz der Geheimnisdatei ab.
+//! das ist und warum). Ohne diese Trennung faende KRK bei einer beschaedigten
+//! `settings.toml` die Datei nicht, an der es eine schon bestehende PIN
+//! erkennt. Dass eine `secrets.txt` geschuetzt ist, haengt daran nicht.
 
 use std::cell::RefCell;
 use std::rc::Rc;

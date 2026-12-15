@@ -193,8 +193,9 @@ pub enum Sonderdatei {
     /// dem Format aus [`tresor`].
     ///
     /// Sie entsteht bei F2 wie `tasks.txt` ueber [`bereitstellen`] und
-    /// dort **mit null Bytes**: eine leere Datei traegt noch keinen Kopf, und
-    /// die PIN legt erst das erste Oeffnen im Editor fest
+    /// dort **mit null Bytes**: eine leere Datei traegt noch keinen Kopf. Unter
+    /// der gemeinsamen PIN ([`gemeinsam`]) liegt sie ab dem ersten Sichern, und
+    /// festgelegt wird diese allein, wenn es noch keine gibt
     /// (`260926-0007_*_wann-entsteht-secrets-txt-und-was-geschieht-mit-fehlenden-dateien.md`).
     /// Ihr Name traegt keinen Punkt vorn, sie steht also in jeder Liste wie
     /// jede andere Datei
@@ -521,9 +522,11 @@ impl Heimordner {
     /// **Im Zweifel ist es die Geheimnisdatei.** Fehlt `secrets.txt` im
     /// Heimordner oder der gefragte Pfad, kann er sie nicht sein; laesst sich
     /// eine der beiden Seiten aus einem anderen Grund nicht erheben (Rechte,
-    /// Ein-/Ausgabefehler), antwortet die Funktion ja. Die falsche Seite des
-    /// Irrtums waere ein Klartext in der Datei der Geheimnisse; die richtige
-    /// ist ein PIN-Blatt, das eine gewoehnliche Datei nicht oeffnet.
+    /// Ein-/Ausgabefehler), antwortet die Funktion ja. Bis zum 261215 hing der
+    /// Klartextschutz an dieser Antwort; seitdem traegt ihn der Name allein
+    /// ([`ist_geheimnisname`]). **Der eine Rufer im Betrieb**,
+    /// `tresorweg::ist_notizdatei` in `krk-ui`, macht aus dem Zweifel ein Nein,
+    /// weil an seiner Antwort das Ersetzen der gemeinsamen PIN haengt.
     pub fn sonderdatei_genau(&self, pfad: &Path) -> Option<Sonderdatei> {
         if let Some(sorte) = self.sonderdatei(pfad) {
             return Some(sorte);

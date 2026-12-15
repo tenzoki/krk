@@ -411,7 +411,7 @@ pub enum Dateityp {
     /// Aufgabenkaestchen (`crate::markdown::Lesart::Eintragsdatei`); die
     /// Formatansicht des Editors zeigt sie als Tabelle. `secrets.txt` ist
     /// seit Schritt 5.2 ebenfalls ein Wert dieser Art, und Vorschau und Editor
-    /// zweigen fuer sie ab, bevor sie etwas lesen (5.3, 5.4a).
+    /// zweigen am Namen ab, bevor sie etwas lesen.
     Eintraege(Sonderdatei),
 }
 
@@ -1386,19 +1386,19 @@ impl Editormodell {
     /// nicht.** Haelt er einen ungesicherten Stand, schriebe
     /// der Gang die Datei unter ihm weg, und sein naechstes Sichern stuende
     /// vor einer Aenderung von aussen. Steht der Kopf seines Schluessels noch
-    /// auf keiner Platte (eine leere Datei, eben mit „PIN festlegen“
-    /// geoeffnet und nie gesichert), saehe der Gang eine leere Datei,
-    /// verlangte ein zweites Festlegen und schriebe mit frischem Salz; Editor
-    /// und Merker hielten danach zwei Schluessel fuer dieselbe Datei, und das
-    /// Neuladen des Editors scheiterte
+    /// auf keiner Platte (eine leere Datei, geoeffnet und nie gesichert),
+    /// schriebe der Gang in eine Datei, die der Editor noch fuer leer haelt.
+    /// Bis zur gemeinsamen PIN legte er dabei eine zweite mit frischem Salz
+    /// fest; heute nimmt er denselben Schluessel, es sei denn, eine andere
+    /// Instanz hat die PIN inzwischen geaendert
     /// (`issues/261016-0532_*_verbinden-an-einer-leeren-im-editor-offenen-secrets-txt-legt-eine-zweite-pin-fest.md`).
     /// Gefragt wird die Buchfuehrung im [`Schutz`] und nicht die Platte.
     ///
     /// **Eine dritte Lage sperrt, bevor der Editor `secrets.txt` haelt**:
     /// liest er sie gerade oder haelt er sie gelesen fuer die Nachfrage aus C4
     /// zurueck, antworten `abweichung` und `schutz` noch ueber die vorige
-    /// Datei, und eine leere `secrets.txt` mit eben festgelegter PIN kaeme
-    /// erst nach dem Gang als `OhneKopf` an
+    /// Datei, und eine leere `secrets.txt` kaeme erst nach dem Gang als
+    /// `OhneKopf` an
     /// (`issues/261016-0614_*_verbinden-prueft-die-schreibgangsperre-nur-vor-dem-blatt-und-sieht-einen-laufenden-ladevorgang-des-editors-nicht.md`).
     /// **Solange der Faden liest, sperrt jede `secrets.txt`**: ob es die des
     /// Notizordners ist, sagt erst er. Eine zurueckgehaltene sperrt allein,
@@ -4122,11 +4122,11 @@ mod tests {
         (heim, geschrieben, ziel)
     }
 
-    /// C4.1 fuer den Dateityp: `tasks.txt` und `secrets.txt` im erkannten
-    /// Ordner sind Eintragsdateien, ueber die geschriebene und ueber die
+    /// C4.1 fuer den Dateityp: `tasks.txt` und `secrets.txt` sind
+    /// Eintragsdateien, im Notizordner ueber die geschriebene und ueber die
     /// aufgeloeste Form. **Seit dem 261202 ist eine `tasks.txt` auch anderswo
-    /// und ohne Heimordner eine Aufgabenliste**, eine `secrets.txt` anderswo
-    /// bleibt, was ihre Endung sagt. **`notes.txt` ist seit dem 261111 auch im erkannten Ordner,
+    /// und ohne Heimordner eine Aufgabenliste**, seit dem 261215 haelt eine
+    /// `secrets.txt` an jedem Ort Geheimnisse. **`notes.txt` ist seit dem 261111 auch im erkannten Ordner,
     /// was ihre Endung sagt** (C3.1 des Spec
     /// `261111-0809-spec-menue-navigation-und-notizordner-mit-minutes.md`):
     /// daraus folgt, dass der Editor ihr keine Tabelle anbietet und die
@@ -5136,9 +5136,11 @@ mod tests {
     /// - das atomare Schreiben steht genau einmal da, in `Chiffrat::schreiben`,
     ///   und das nimmt allein ein `Chiffrat`;
     /// - ein `Chiffrat` entsteht genau an einer Stelle, aus
-    ///   `tresor::verschliessen`, nach der Sicherungsform;
+    ///   `tresor::verschliessen`, hinter zwei Eingaengen: mit der
+    ///   Sicherungsform oder mit den gelesenen Bytes, so wie sie sind;
     /// - `Chiffrat::schreiben` hat genau die benannten Rufer: das Sichern,
-    ///   das Ueberschreiben und den Wechsel der PIN, alle hier;
+    ///   das Ueberschreiben und den Wechsel der PIN hier, das Anhaengen und
+    ///   die zwei Wege des Umstellens in `tresorweg.rs`;
     /// - der Klartextweg `datei::sichern` steht genau einmal da, im Sichern,
     ///   und hinter der Frage nach `secrets.txt`;
     /// - in der ganzen Kiste rufen allein dieses Modul und die Sicherung der
@@ -5181,8 +5183,8 @@ mod tests {
         assert_eq!(beide(concat!("tresor::", "verschliessen(")), 1);
         assert_eq!(weg.matches(concat!("Self::", "bauen(")).count(), 2);
 
-        // Die Rufer von `Chiffrat::schreiben`, mit Namen: in der Kiste allein
-        // die drei Wege dieses Modells.
+        // Die Rufer von `Chiffrat::schreiben`, mit Namen: die drei Wege
+        // dieses Modells und drei in `tresorweg.rs`.
         let schreibruf = concat!("chiffrat.", "schreiben(");
         let rufer: Vec<(String, usize)> = crate::quellbaum::quelldateien()
             .into_iter()
@@ -5632,9 +5634,9 @@ mod tests {
         assert_eq!(std::fs::metadata(&pfad).expect("stat").len(), 0);
     }
 
-    /// „Verbinden…“ darf an einer leeren `secrets.txt`, deren PIN der Editor
-    /// eben festgelegt und nie gesichert hat, nicht schreiben: der Gang legte
-    /// eine zweite PIN mit frischem Salz fest
+    /// „Verbinden…“ darf an einer leeren `secrets.txt`, die der Editor offen
+    /// und nie gesichert haelt, nicht schreiben: der Gang schriebe in eine
+    /// Datei, die der Editor noch fuer leer haelt
     /// (`issues/261016-0532_*_verbinden-an-einer-leeren-im-editor-offenen-secrets-txt-legt-eine-zweite-pin-fest.md`).
     /// Nach dem ersten Sichern steht der Kopf, und die Sperre faellt; ein
     /// ungesicherter Stand sperrt mit seinem eigenen Grund, eine gewoehnliche

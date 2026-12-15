@@ -2511,7 +2511,7 @@ fn esc_regel(form: Editorform, spalte: Option<usize>) -> Editorform {
 /// **Drei Flaechen, eine Ansicht.** Alle liegen deckungsgleich unter dem
 /// Kopf; die Textflaeche zeigt jede Datei in der Rohansicht und fast jede in
 /// der Formatansicht, die [`Eintragsansicht`] zeigt `tasks.txt` und
-/// `secrets.txt` im erkannten `~/krkhome/` in der Formatansicht, und die
+/// `secrets.txt`, an jedem Ort, in der Formatansicht, und die
 /// [`Quicknote`] zeigt ihren Puffer, solange sie offen ist. Welche es ist,
 /// folgt aus der [`Editorform`] ueber [`flaeche_der_form`], und gewechselt wird
 /// allein in [`Editorbereich::flaeche_waehlen`].
@@ -4406,9 +4406,9 @@ impl Editorbereich {
         }
     }
 
-    /// Ob der Editor eine Eintragsdatei haelt (`tasks.txt` an jedem Ort,
-    /// `secrets.txt` im Notizordner), gleich in welcher Ansicht; der Wert von
-    /// `Lage::eintragsdatei`.
+    /// Ob der Editor eine Eintragsdatei haelt (`tasks.txt` oder `secrets.txt`,
+    /// an jedem Ort, oder eine CSV- oder TSV-Datei), gleich in welcher Ansicht;
+    /// der Wert von `Lage::eintragsdatei`.
     ///
     /// Gelesen am Dateityp des Modells, der seit dem Laden feststeht; die
     /// Frage stellt keinen Systemaufruf.

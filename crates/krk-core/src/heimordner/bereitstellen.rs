@@ -42,8 +42,9 @@
 //! Angelegt wird genau, was [`Sonderdatei::ALLE`] fuehrt, und seit Schritt 5.2
 //! gehoert `secrets.txt` dazu, ohne dass dieser Weg eine Zeile dafuer traegt:
 //! sie entsteht ueber dasselbe exklusive Oeffnen **mit null Bytes**, und eine
-//! PIN fragt F2 dabei nie. Eine leere Datei traegt noch keinen Kopf; die PIN
-//! legt das erste Oeffnen im Editor fest
+//! PIN fragt F2 dabei nie. Eine leere Datei traegt noch keinen Kopf; das erste
+//! Oeffnen im Editor und „Verbinden…“ geben ihr die gemeinsame PIN, und allein
+//! wenn es noch keine gibt, wird sie dort festgelegt
 //! (`260926-0007_*_wann-entsteht-secrets-txt-und-was-geschieht-mit-fehlenden-dateien.md`).
 //! Bis Stufe 1 entstand sie hier nicht, weil eine leere Datei ohne die Regeln
 //! aus C7 sich im Editor oeffnen und mit Klartext sichern liesse; diese Regeln

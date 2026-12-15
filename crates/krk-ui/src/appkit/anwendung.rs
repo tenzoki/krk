@@ -1808,7 +1808,7 @@ pub struct AnwendungsIvars {
     zeichenende: OnceCell<Zeichenende>,
     /// Der Zeitgeber, der den naechsten Messschritt anstoesst.
     ausloesetakt: OnceCell<Retained<NSTimer>>,
-    /// Der gemerkte Schluessel von `secrets.txt`, zehn Minuten ab der Eingabe
+    /// Der gemerkte gemeinsame Schluessel jeder `secrets.txt`, zehn Minuten ab der Eingabe
     /// (Entscheidungen 3 und 4 des Plans
     /// `261016-0306_*_plan-secrets-mit-sechs-feldern-schluesselmerker-und-verbindungen.md`).
     ///
@@ -11650,8 +11650,8 @@ impl Anwendungsdelegierter {
     /// **Haelt der Editor `secrets.txt` mit ungesichertem Stand oder mit
     /// einer eben festgelegten, nie gesicherten PIN, geht kein Blatt auf**
     /// (Entscheidung 15): im ersten Fall schriebe der Schreibgang die Datei
-    /// unter dem Editor weg, im zweiten legte er eine zweite PIN mit frischem
-    /// Salz fest; liest er `secrets.txt` gerade, steht noch nicht fest, was er
+    /// unter dem Editor weg, im zweiten in eine Datei, die der Editor noch fuer
+    /// leer haelt; liest er `secrets.txt` gerade, steht noch nicht fest, was er
     /// danach haelt. Die Antwort steht bei
     /// [`crate::editormodell::Editormodell::schreibgang_gesperrt`], und
     /// [`Self::verbindung_anhaengen`] fragt sie nach dem Blatt noch einmal. Laeuft
@@ -13758,8 +13758,9 @@ impl Anwendungsdelegierter {
     /// Laesst den gemerkten Schluessel fallen, tilgt ihn und setzt den
     /// Wecker ausser Kraft.
     ///
-    /// **Der zweite Schreiber des Merkers.** Gerufen, wenn der gemerkte
-    /// Schluessel eine Datei nicht oeffnet (Entscheidung 6), und in
+    /// **Der zweite Schreiber des Merkers.** Gerufen auf
+    /// `Schritt::MerkerVerwerfen`, also wenn der gemerkte Schluessel nicht mehr
+    /// der gemeinsame ist oder die Datei des Notizordners nicht oeffnet, und in
     /// `applicationWillTerminate:`.
     fn schluessel_verwerfen(&self) {
         self.ivars().merker.borrow_mut().verwerfen();

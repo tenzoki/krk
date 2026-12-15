@@ -83,7 +83,7 @@
 //! **Das Salz entsteht allein beim Festlegen und beim Aendern der PIN**, jede
 //! Sicherung zieht dagegen eine neue Nonce
 //! (`260926-0050_*_zieht-jede-sicherung-von-secrets-txt-ein-neues-salz-wenn-das-eine-halbe-sekunde-je-cmd-s-kostet.md`,
-//! Moeglichkeit 3). Abgeleitet wird deshalb an genau zwei Stellen, in
+//! Moeglichkeit 3). Dieses Modul leitet deshalb an genau zwei Stellen ab, in
 //! [`oeffnen`] und in [`neuer_schluessel`]; [`verschliessen`] und
 //! [`oeffnen_mit`] nehmen den gehaltenen [`Schluessel`] und leiten nicht ab.
 //! [`oeffnen_mittels`] ist die eine Stelle ueber beiden Wegen des Oeffnens und
@@ -99,6 +99,8 @@
 //! uebernimmt sie aus dem gehaltenen Schluessel. **Angehobene Parameter des
 //! Codes ([`Parameter::DES_CODES`]) erreichen eine bestehende Datei deshalb erst
 //! mit dem naechsten Aendern der PIN** und nicht mit dem naechsten Sichern.
+//! Eine Datei, die unter die gemeinsame PIN kommt, uebernimmt Salz und
+//! Parameter des Pruefstuecks ([`super::gemeinsam`]).
 //!
 //! # Die Parameter, gemessen auf dem Referenzgeraet
 //!

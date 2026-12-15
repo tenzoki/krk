@@ -166,7 +166,8 @@ liest den neuen Stand sofort ein, ohne Neustart. Seine Folgen:
 - **Der Notizordner und sein Inhalt bleiben, wie sie sind.** Der Wert von
   `notizordner` in `settings.toml` bleibt in seiner alten Schreibweise stehen,
   `f2` öffnet danach denselben Ordner, und der Befehl schreibt, verschiebt und
-  löscht darin keine Datei.
+  löscht darin keine Datei. Auch `protected.toml` im Ablageordner bleibt, wie sie
+  ist, und mit ihr die gemeinsame PIN für jede `secrets.txt`.
 - **Eine beschädigte `settings.toml` ist vorher zu berichtigen.** Aus ihr lässt
   sich der Wert von `notizordner` nicht übernehmen, also setzt der Befehl dann
   keine der drei Dateien zurück, und die Rückfrage geht gar nicht erst auf; die
@@ -234,11 +235,13 @@ Datei", welche Einträge das sind.
 
 ## Das Dateiformat von `secrets.txt`
 
-`secrets.txt` im Notizordner hält dessen Geheimnisse verschlüsselt. Wo der
-Notizordner liegt, steht in `settings.toml` unter `notizordner`, ab Werk
-`~/krkhome`, gesetzt von Hand oder über „Ort wählen…“ im Menü „Home“; wie man die Geheimnisse in KRK bedient und wovor die PIN schützt,
-steht in `HowTo.md`.
-Neben ihr liegen im selben Ordner `tasks.txt`, `quicknote.txt` und der
+Jede Datei namens `secrets.txt` hält Geheimnisse verschlüsselt, an jedem Ort auf
+dem Mac und in jeder Groß- und Kleinschreibung des Namens, und alle öffnen mit
+einer gemeinsamen PIN. Die eine im Notizordner trägt daneben die Verbindungen. Wo
+der Notizordner liegt, steht in `settings.toml` unter `notizordner`, ab Werk
+`~/krkhome`, gesetzt von Hand oder über „Ort wählen…“ im Menü „Home“; wie man die
+Geheimnisse in KRK bedient und wovor die PIN schützt, steht in `HowTo.md`.
+Neben dieser liegen im Notizordner `tasks.txt`, `quicknote.txt` und der
 Unterordner `minutes/` mit den Protokollen; sie sind unverschlüsselter Text, und
 keine davon braucht eine PIN.
 **Dieser Abschnitt beschreibt die Datei so, dass sich ihr Inhalt mit der PIN
@@ -248,9 +251,12 @@ von `crates/krk-core/src/heimordner/tresor.rs`; die Probe
 `crates/krk-core/tests/heimordner.rs` baut eine Datei allein nach dieser
 Beschreibung und öffnet sie.
 
-**Eine Datei mit null Bytes hat keinen Inhalt und keine PIN.** KRK legt sie so
-an, und das erste Öffnen legt die PIN fest. Jede nicht leere Datei ist eine
-Binärdatei aus 60 Byte Kopf und dem Chiffrat dahinter. Zahlen stehen als
+**Eine Datei mit null Bytes hat keinen Inhalt und keinen Kopf.** KRK legt sie so
+an. Öffnet man sie, gilt für sie die gemeinsame PIN, und allein wenn es noch
+keine gibt, legt das Öffnen eine fest; ihren Kopf bekommt die Datei mit dem ersten
+Sichern. Eine `secrets.txt`, die nicht leer ist und nicht mit der Kennung unten
+beginnt, ist für KRK Klartext: es verschlüsselt sie nach einer Rückfrage und
+öffnet sie erst dann. Jede verschlüsselte Datei ist eine Binärdatei aus 60 Byte Kopf und dem Chiffrat dahinter. Zahlen stehen als
 vorzeichenlose Ganzzahlen in der Bytefolge *little-endian*.
 
 | Versatz | Länge | Inhalt |
@@ -317,15 +323,32 @@ Parametern, mit denen sie geschrieben wurde. Welche Parameter KRK für einen
 neuen Schlüssel nimmt, sagt `Parameter::DES_CODES` in `tresor.rs`. Bei der
 Aufnahme am 260926 waren es 128 MiB Speicher, sieben Durchläufe und eine Spur,
 auf dem Referenzgerät gemessen mit rund 0,54 s je Ableitung; die ganze
-Messreihe steht im Modulkopf derselben Datei. Jede Sicherung zieht eine neue Nonce und behält Salz und
-Parameter; ein neues Salz entsteht allein beim Festlegen und beim Ändern der
-PIN.
+Messreihe steht im Modulkopf derselben Datei.
 
-**Angehobene Parameter erreichen eine bestehende Datei erst mit dem nächsten
+**Alle Dateien unter der gemeinsamen PIN tragen dasselbe Salz und dieselben
+Parameter**, denn sie liegen unter demselben Schlüssel; nur so öffnet ein einmal
+abgeleiteter jede von ihnen. Jede Sicherung zieht dagegen eine eigene Nonce, 24
+zufällige Bytes. Ein neues Salz entsteht allein beim Festlegen und beim Ändern der
+PIN. Liegt in einer Datei ein anderes, steht sie noch unter einer früheren oder
+einer eigenen PIN, und KRK stellt sie beim Öffnen um.
+
+**Angehobene Parameter erreichen die bestehenden Dateien erst mit dem nächsten
 Ändern der PIN**, nicht mit dem nächsten Sichern. Eine gewöhnliche Sicherung
 übernimmt Salz und Parameter aus dem Schlüssel, der beim Öffnen abgeleitet
 wurde. Erst „PIN ändern“ (`shift+cmd+p`) leitet mit den Parametern der
-laufenden Fassung neu ab.
+laufenden Fassung neu ab, und dann für jede Datei, die KRK kennt und erreicht.
+
+**Woran KRK die gemeinsame PIN erkennt, steht in `protected.toml`** im
+Ablageordner, und zum Entschlüsseln einer Datei braucht man es nicht. Das Feld
+`pruefstueck` hält, hexadezimal geschrieben, 76 Byte: einen leeren Text, nach
+genau dem Format oben verschlossen, also 60 Byte Kopf mit Salz und Parametern der
+gemeinsamen PIN und 16 Byte Prüfwert. Öffnet ein Schlüssel ihn, ist er der
+gemeinsame. Das Feld `orte` führt die Pfade der Dateien, die unter der
+gemeinsamen PIN stehen; „PIN ändern“ stellt sie um. Weder eine PIN noch ein
+Inhalt steht darin, aber am Prüfstück lassen sich die zehntausend PINs
+durchprobieren wie an jeder `secrets.txt`. Die verbindliche Quelle sind die
+Modulköpfe von `crates/krk-core/src/heimordner/gemeinsam.rs` und
+`crates/krk-core/src/ablage/geschuetzt.rs`.
 
 **Ein Kopf über festen Obergrenzen gilt als beschädigt**: mehr als 4 GiB
 Speicher, mehr als 64 Durchläufe oder mehr als 16 Spuren. KRK meldet dann „Der
@@ -344,17 +367,20 @@ Die Bedienung steht in `HowTo.md` unter „Geheimnisse in `secrets.txt`“ und
 Konto, Passwort und Notizen, eine je Feld aus dem Format oben. Die
 Passwortspalte zeigt den Klartext, wie die Rohansicht derselben Datei.
 
-**Ein eingegebener Schlüssel gilt zehn Minuten ab der Eingabe.** KRK merkt sich
-nach dem Öffnen mit PIN, dem Festlegen, „PIN ändern“ und der PIN, die ein Klick
+**Ein eingegebener Schlüssel gilt zehn Minuten ab der Eingabe, für jede
+`secrets.txt` unter der gemeinsamen PIN.** KRK merkt sich nach dem Öffnen mit der
+gemeinsamen PIN, dem Festlegen, „PIN ändern“ und der PIN, die ein Klick
 auf eine Verbindung oder „Verbinden…“ abfragt, den abgeleiteten Schlüssel, nie
 die PIN, im Arbeitsspeicher und nie auf der Platte. Die Frist
 verlängert sich nicht durch Benutzen und läuft im Ruhezustand des Macs weiter.
-Ein Schlüssel, der die Datei nicht öffnet, fällt sofort, und KRK fragt nach
-der PIN. Getilgt, also vor dem Freigeben mit Nullen überschrieben, werden die
+Ein Schlüssel, der nicht mehr zur gemeinsamen PIN gehört, fällt beim nächsten
+Öffnen, und KRK fragt nach der PIN. Der Schlüssel einer früheren PIN wird nicht
+gemerkt. Getilgt, also vor dem Freigeben mit Nullen überschrieben, werden die
 Schlüsselbytes beim Ablauf, beim Ersetzen und beim Beenden, das Passwort einer
 Verbindung, sobald es gebraucht ist, und der entschlüsselte Text, den ein Klick
 auf eine Verbindung und „Verbinden…“ lesen, sobald ihr Gang endet. Nicht
-getilgt werden die PIN, der entschlüsselte Text in Editor und Tabelle, was
+getilgt werden die eingegebenen PINs, außer der Abschrift der alten, die „PIN
+ändern“ zum Umstellen hält, der entschlüsselte Text in Editor und Tabelle, was
 macOS für die Felder des Blattes „Verbinden“ hält, die übrigen Felder einer
 Verbindung neben dem Text, die Kopie des Passworts beim System und bei `ssh`
 samt der Abschrift in der Anmeldehilfe, die inneren
@@ -363,12 +389,14 @@ Werts im Speicher hinterlässt. Im Einzelnen steht das in `HowTo.md` unter „Wa
 getilgt wird und was nicht“.
 
 **„Verbinden…“ im Kontextmenü der Dateiliste legt eine Verbindung an**: einen
-Eintrag am Ende von `secrets.txt` und ein Lesezeichen in der Gruppe
+Eintrag am Ende der `secrets.txt` im Notizordner und ein Lesezeichen in der Gruppe
 „Verbindungen“ der Leiste, die zwischen den Lesezeichen und den Geräten steht,
 sobald es eine Verbindung gibt. **Ein Mausklick auf ein solches Lesezeichen
 oder `opt+return` mit dem Fokus in der Leiste stellt sie her**; die Pfeiltasten
 wählen nur. Welcher Eintrag gemeint ist, sagt allein sein Name, und stehen zwei
-Einträge unter demselben Namen, verbindet KRK nicht.
+Einträge unter demselben Namen, verbindet KRK nicht. Liegt die Datei im Klartext
+da oder unter einer anderen als der gemeinsamen PIN, stellen beide Wege sie nicht
+um, sondern verweisen auf `f4`.
 
 | Protokoll | Weg |
 |---|---|

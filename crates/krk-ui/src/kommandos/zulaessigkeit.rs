@@ -246,12 +246,12 @@ pub struct Lage {
     /// `Editorbereich::pin_aenderbar`; gelesen seit Schritt 5.5 von
     /// [`datei_passt`] fuer den Wirkungsbereich des Befehls „PIN ändern",
     /// `Wirkungsbereich::Geheimnisse`. Eine leere `secrets.txt`
-    /// meldet `false`: ihre PIN steht noch in keinem Kopf, und das naechste
-    /// Oeffnen fragt ohnehin nach einer neuen.
+    /// meldet `false`: ihre PIN steht noch in keinem Kopf, und geaendert wird
+    /// eine, mit der eine Datei auf der Platte liegt.
     pub pin_aenderbar: bool,
-    /// Ob der Editor eine Eintragsdatei haelt (`tasks.txt` an jedem Ort,
-    /// `secrets.txt` im Notizordner und entsperrt), gleich in welcher
-    /// Ansicht.
+    /// Ob der Editor eine Eintragsdatei haelt (`tasks.txt` oder eine
+    /// entsperrte `secrets.txt`, an jedem Ort, oder eine CSV- oder TSV-Datei),
+    /// gleich in welcher Ansicht.
     ///
     /// Erhoben von `Anwendungsdelegierter::lage` ueber
     /// `Editorbereich::haelt_eintragsdatei`, das den Dateityp des Modells
@@ -331,13 +331,13 @@ pub struct Lage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Editorform {
     /// Die Textflaeche: jede Datei in der Rohansicht und jede Datei ausser
-    /// `tasks.txt` (an jedem Ort), `secrets.txt` im erkannten Heimordner und
-    /// einer CSV- oder TSV-Datei in der Formatansicht.
+    /// `tasks.txt`, `secrets.txt` (beide an jedem Ort) und einer CSV- oder
+    /// TSV-Datei in der Formatansicht.
     Text,
     /// Die Aufgabentabelle: jede Datei namens `tasks.txt`, an jedem Ort, in
     /// der Formatansicht.
     Aufgaben,
-    /// Die Tabelle der Geheimnisse: `secrets.txt` im erkannten Heimordner in
+    /// Die Tabelle der Geheimnisse: jede `secrets.txt`, an jedem Ort, in
     /// der Formatansicht, entsperrt mit der PIN (Schritt 5.4b). Eine
     /// Eintragstabelle ohne Kaestchen; „PIN ändern" aus Schritt 5.5 wirkt
     /// allein vor dieser Datei.

@@ -16,6 +16,13 @@ Die neue Fassung über die alte kopieren und die alte **nicht vorher löschen**.
 Werkzeuge, die eine App samt ihrer Stützdateien entfernen, nehmen KRKs
 Ablageordner mit, und darin liegt alles, was sich das Programm merkt.
 
+**Vor dem ersten Start einer neuen Fassung `secrets.txt` kopieren.** Gemeint ist
+die Datei im Notizordner, ab Werk `~/krkhome/secrets.txt`, samt jeder anderen
+`secrets.txt`, auf deren Inhalt es ankommt. KRK beenden, die Datei im Finder
+duplizieren und die Kopie an einen Ort legen, an dem sie bleibt. Geht an der
+Datei etwas schief, gibt es keinen anderen Weg zurück: auch die Kopie öffnet
+allein die PIN, die beim Kopieren galt.
+
 ---
 
 ## Die Sprache
@@ -61,6 +68,7 @@ Alles liegt in `~/Library/Application Support/KRK/`, außerhalb des Bündels:
 | `settings.toml` | Einstellungen ohne Oberfläche, heute die Terminal-Anwendung und der Ort des Notizordners | der Nutzer; KRK beim ersten Start, beim Zurücksetzen auf Werkseinstellungen und dazwischen allein den Ort des Notizordners, über „Ort wählen…“ |
 | `readers.toml` | die Leseprofile der Vorschau | der Nutzer; KRK beim ersten Start und beim Zurücksetzen auf Werkseinstellungen |
 | `reported.toml` | für welche Fassung die Neuerungen an den eigenen Dateien gemeldet sind; ein Vermerk früherer Fassungen über die alten Zettel bleibt darin stehen | KRK |
+| `protected.toml` | ein Prüfwert, an dem KRK die gemeinsame PIN erkennt, und die Orte der Dateien `secrets.txt`, die unter ihr stehen | KRK, beim Öffnen, Anlegen und Umstellen einer `secrets.txt` |
 
 Wer die Liste am Baum nachlesen will, liest sie an ihrer Quelle und nicht hier:
 
@@ -76,6 +84,18 @@ einstellen. Wer KRK aus der Zeit des Notizblatts kennt, findet im Ablageordner
 vielleicht noch `note-1.txt` und `note-2.txt`. KRK liest und schreibt sie nicht
 und übernimmt sie auch nicht mehr in den Notizordner. Sie liegen ohne Leser da
 und dürfen bleiben oder gehen.
+
+**In `protected.toml` steht keine PIN und kein Inhalt einer `secrets.txt`.**
+Die Datei entsteht, wenn KRK zum ersten Mal eine `secrets.txt` öffnet. Der
+Prüfwert ist verschlüsselter leerer Text: KRK probiert an ihm aus, ob eine
+eingegebene PIN die gemeinsame ist. Wer ihn hat, kann daran alle zehntausend
+PINs durchprobieren, genau wie an einer `secrets.txt` selbst. Die Orte stehen im
+Klartext da; wer die Datei liest, erfährt also, wo Geheimnisdateien liegen, aber
+nicht, was darin steht. Von Hand trägt man hier nichts ein: ein Feld, das KRK
+nicht kennt, geht beim nächsten Schreiben verloren. Ist die Datei beschädigt,
+legt KRK sie als `protected.toml.beschaedigt` daneben, meldet es und erkennt die
+gemeinsame PIN danach an der `secrets.txt` im Notizordner. Wer `protected.toml`
+wegwirft, wird die PIN damit nicht los; davon handelt „Eine vergessene PIN“.
 
 **`readers.toml` legt KRK beim ersten Start an und schreibt sie danach allein
 auf ausdrücklichen Befehl**, beim Zurücksetzen auf Werkseinstellungen (siehe
@@ -135,7 +155,8 @@ einem Zug zurück, nach einer Rückfrage, in der „Abbrechen“ vorbelegt ist:
 - `settings.toml` steht als Auslieferungsfassung da, mit einer Ausnahme: der
   Wert von `notizordner` bleibt der bisherige. **Der Notizordner und alle
   Dateien darin bleiben unberührt**; Aufgaben, Protokolle, der Text der
-  Quicknote und `secrets.txt` liegen danach am selben Ort wie vorher.
+  Quicknote und `secrets.txt` liegen danach am selben Ort wie vorher. Auch
+  `protected.toml` bleibt, wie sie ist: die gemeinsame PIN gilt weiter.
 - `keymap.toml` fehlt, und es gilt die mitgelieferte Tastenbelegung. **Alle
   eigenen Tastenzuweisungen gehen damit aus dem Betrieb**; sie liegen danach
   allein in der Sicherung.
@@ -220,8 +241,8 @@ Was geschieht, wenn du inzwischen etwas anderes getan hast, hängt vom Befehl ab
   Zeile fragt neu.
 - **F4 auf `secrets.txt`:** Hast du im Editor inzwischen etwas anderes geöffnet oder
   neu geladen oder die Quicknote aufgemacht, geschieht mit der alten Antwort nichts
-  mehr. Ein Wechsel im Dateifenster stört nicht: die Frage nach der PIN geht dann
-  trotzdem noch auf.
+  mehr. Ein Wechsel im Dateifenster stört nicht: die Frage nach der PIN, oder ob
+  KRK die Datei verschlüsseln darf, geht dann trotzdem noch auf.
 - **Löschen:** Die Frage, ob du löschen willst, kann auch dann noch aufgehen,
   wenn die Platte erst viel später antwortet und du längst woanders bist. Sie nennt,
   was gelöscht würde, und ohne deine Zustimmung geschieht nichts. Allein ein neuer
@@ -571,8 +592,10 @@ ersetzt das alte erst ganz am Ende in einem Schritt. Daraus folgt:
   die Platte; bei einem `.tar.gz` heißt das, bis zu diesem Eintrag durch das
   Archiv. Für einen verschlüsselten Eintrag, ein PDF, einen Text über 1 MB und
   alles, was kein Text ist, zeigt sie Name, Größe, Änderungszeit und Typ aus
-  der Liste, ebenso für einen Ordner. Bearbeiten lässt sich eine Datei im
-  Archiv nicht; dafür kopiert man sie heraus. Der Git-Bereich fragt einen
+  der Liste, ebenso für einen Ordner. Den Inhalt einer `secrets.txt` zeigt sie
+  auch hier nicht, sondern den Satz „KRK zeigt den Inhalt von secrets.txt hier
+  nicht. Kopiere die Datei aus dem Archiv heraus und öffne sie dann mit F4.“
+  Bearbeiten lässt sich eine Datei im Archiv nicht; dafür kopiert man sie heraus. Der Git-Bereich fragt einen
   Ordner in einem Archiv nicht.
 - **Ein Archiv in einem Archiv** lässt sich nicht betreten; die Statuszeile
   sagt „erst herauskopieren“, und herauskopiert lässt es sich betreten.
@@ -1596,7 +1619,8 @@ Löschen und Umbenennen tragen eigene Kombinationen, weil `delete` und
 merkt es den angezeigten Ordner. Im Editor merkt es die Zeile der Schreibmarke
 als Textmarke. Beide Sorten stehen in derselben Liste, und das Sinnbild vor der
 Beschriftung sagt, welche es ist. Die dritte Sorte, die Verbindung, legt
-`cmd+d` allein in der Tabelle von `secrets.txt` an, für den gewählten Eintrag
+`cmd+d` allein in der Tabelle der `secrets.txt` des Notizordners an, für den
+gewählten Eintrag
 (unter „Verbindungen“, „Eine Verbindung anlegen“); sonst entsteht sie über
 „Verbinden…“ im Kontextmenü der Dateiliste.
 
@@ -1839,8 +1863,9 @@ Steht dagegen allein an der Stelle von `minutes` eine gewöhnliche Datei, öffne
 
 **Bearbeitet wird im Editor**, mit `f4` auf der ausgewählten Datei. `tasks.txt`
 und die Protokolle in `minutes/` sind reiner Text und lassen sich genauso in
-jedem anderen Textprogramm pflegen. `secrets.txt` ist verschlüsselt und öffnet sich allein in
-KRK mit einer PIN; davon handelt der letzte Teil dieses Abschnitts.
+jedem anderen Textprogramm pflegen. `secrets.txt` ist verschlüsselt und öffnet
+sich allein in KRK mit einer PIN; davon handelt „Geheimnisse in `secrets.txt`“
+weiter unten.
 
 **Eine Aufgabe in `tasks.txt`** ist eine Zeile `- [ ] <Text>`, erledigt
 `- [x] <Text>`. Die Reihenfolge der Zeilen ist die Reihenfolge der Aufgaben:
@@ -1904,9 +1929,15 @@ sie dort nicht, so wenig wie in einem Ordner auf einem Server. Hat eine fremde
 `tasks.txt` keine Zeilen in Aufgabenform, ist ihre Tabelle leer, und die
 Rohansicht zeigt den Text unverändert; geschrieben wird allein, was man ändert.
 
-Was am Notizordner hängt, bleibt dort: `f2` legt `tasks.txt` allein im
-Notizordner an, und `secrets.txt` ist allein dort verschlüsselt und durch die
-PIN geschützt. Eine `secrets.txt` an einem anderen Ort ist gewöhnlicher Text.
+**Jede Datei namens `secrets.txt` ist ebenso überall dieselbe Sorte Datei**: an
+jedem Ort auf dem Mac öffnet sie sich allein verschlüsselt, mit der einen
+gemeinsamen PIN, und die Formatansicht zeigt sie als Tabelle mit sechs Spalten.
+Groß- und Kleinschreibung zählt bei ihr nicht, anders als bei `tasks.txt`: auch
+`Secrets.txt` und `SECRETS.TXT` sind gemeint. Was beim Öffnen einer
+unverschlüsselten geschieht, steht unter „Geheimnisse in `secrets.txt`“. Im
+Notizordner hängt daran mehr als anderswo: `f2` legt `tasks.txt` und
+`secrets.txt` allein dort an, und Verbindungen entstehen allein aus der
+`secrets.txt` dort.
 
 **Die Zettel des früheren Notizblatts übernimmt KRK nicht mehr.** `note-1.txt`
 und `note-2.txt` bleiben unverändert im Ablageordner liegen (siehe „Wo KRK
@@ -1928,10 +1959,10 @@ schon angelegter Ordner zieht vorher mit seinem Inhalt an das Ziel um. KRK
 behandelt dann das Ziel des Verweises als `~/krkhome/` und legt fehlende
 Dateien dort an. Erkannt wird der Ordner über den Verweis `~/krkhome` und über
 sein Ziel. Ein weiterer Verweis, den man selbst anderswo auf denselben Ordner
-setzt, wird nicht erkannt: `tasks.txt` erscheint dort trotzdem als
-Aufgabenliste, weil das für jede `tasks.txt` gilt, aber `secrets.txt` erscheint
-dort wie eine gewöhnliche Textdatei, eine in `minutes/` angelegte Datei bekommt
-dort weder Datum noch `.md`, und verloren geht nichts.
+setzt, wird nicht als Notizordner erkannt: `tasks.txt` erscheint dort trotzdem
+als Aufgabenliste und `secrets.txt` bleibt hinter der PIN, weil beides am Namen
+der Datei hängt und nicht am Ordner; eine in `minutes/` angelegte Datei bekommt
+dort aber weder Datum noch `.md`, und verloren geht nichts.
 
 **Auch mit einer eigenen `keymap.toml` heißt der Menüeintrag „Notizordner
 öffnen“.** Der Name eines Befehls kommt aus KRK selbst, in der Sprache, die
@@ -2086,7 +2117,7 @@ Notizordner bleibt, wo er ist“.
 
 **Solange der Editor eine Datei des Notizordners hält, wählt KRK keinen anderen
 Ort.** Gemeint sind `tasks.txt` und `secrets.txt`, am geltenden Ort wie am
-gewählten; das zweite trifft etwa eine `tasks.txt`, die am gewählten Ort offen
+gewählten, und nicht die Dateien dieser Namen in anderen Ordnern; das zweite trifft etwa eine `tasks.txt`, die am gewählten Ort offen
 ist. Die Statuszeile nennt die Datei:
 
 > Zuerst tasks.txt im Editor schließen; solange der Editor eine Datei des
@@ -2121,12 +2152,13 @@ Ort.
 am alten Ort bleiben liegen, und was am neuen Ort fehlt, legt erst der nächste
 `f2` dort leer an; beim Start legt KRK nie etwas an. Ein Wechsel von Hand in
 `settings.toml` gilt ab dem nächsten Start, und die Statuszeile nennt dann einmal
-den neuen und den alten Ort. Die Regeln des Notizordners (die gerenderte
-Vorschau, die Tabellen im Editor, die PIN für `secrets.txt`, der Inhaltsfilter,
-der Dateiname in `minutes/`)
-gelten danach am neuen Ort und am alten nicht mehr. Eine `secrets.txt` am alten
-Ort ist dann eine gewöhnliche Datei; ihr Chiffrat öffnet der Editor nicht als
-Text.
+den neuen und den alten Ort. Was am Notizordner hängt, gilt danach am neuen Ort
+und am alten nicht mehr: der Dateiname in `minutes/`, das Anlegen mit `f2` und
+die `secrets.txt`, aus der Verbindungen entstehen. Eine `secrets.txt` am alten
+Ort bleibt verschlüsselt und öffnet sich weiter mit `f4` und der PIN. Ein
+Lesezeichen unter „Verbindungen“ sucht seinen Eintrag dagegen ab jetzt in der
+Datei am neuen Ort. Liegt dort schon eine `secrets.txt` mit einer anderen PIN,
+gilt die Regel unter „Die Datei im Notizordner geht vor“.
 
 **Zwei Grenzen hat der sofortige Wechsel.** Eine zweite laufende KRK-Instanz,
 etwa aus „Weitere Instanz starten“, kennt den neuen Ort erst nach ihrem
@@ -2150,10 +2182,10 @@ Konnte KRK die Datei beim Start gar nicht lesen, weil sich der Ablageordner
 nicht öffnen oder seine Sperre nicht nehmen ließ, gilt ebenfalls kein
 Notizordner, und die Meldung nennt den Neustart als Weg. Fehlte die Datei nur
 und ließ sich nicht anlegen, gilt `~/krkhome`, denn dann hat niemand einen
-anderen Ort eingestellt. **`secrets.txt` am zuletzt geltenden Ort bleibt in
-dieser Lage geschützt**: Vorschau, Editor und Inhaltsfilter behandeln den
-Ordner, der beim letzten Start galt (ohne einen solchen `~/krkhome`), weiter als
-Notizordner, nur `f2` legt dort nichts an.
+anderen Ort eingestellt. **`secrets.txt` bleibt in dieser Lage geschützt**,
+denn die PIN hängt am Namen der Datei und nicht am Notizordner. Für alles andere
+behandelt KRK den Ordner, der beim letzten Start galt (ohne einen solchen
+`~/krkhome`), weiter als Notizordner; nur `f2` legt dort nichts an.
 
 **Das Zurücksetzen auf Werkseinstellungen und das Beiseitelegen von Hand
 wirken am Notizordner verschieden.** „Auf Werkseinstellungen zurücksetzen…“ im
@@ -2303,7 +2335,9 @@ die ganze eigene Belegung zurück, also auch jede eigene Tastenzuweisung.
 **`secrets.txt` hält Einträge, die kein Programm nebenbei mitlesen soll.** Jeder
 Eintrag trägt sechs Felder: Name, Protokoll, Adresse, Konto, Passwort und
 Notizen. Auf der Platte steht die Datei nur verschlüsselt, und geöffnet wird
-sie mit einer vierstelligen PIN. Die Felder Protokoll, Adresse, Konto und
+sie mit einer vierstelligen PIN. **Diese eine PIN gilt für jede Datei namens
+`secrets.txt`**, gleich in welchem Ordner auf dem Mac sie liegt und wie ihr Name
+groß- oder kleingeschrieben ist. Die Felder Protokoll, Adresse, Konto und
 Passwort braucht man nur für eine Verbindung (unter „Verbindungen“); ein
 Eintrag, der allein einen Namen und Notizen trägt, ist ebenso gültig.
 
@@ -2336,9 +2370,8 @@ Zeile danach in der Spalte, die ihr Wortlaut nennt; verloren geht nichts.
 **Die Datei steht in der Liste wie jede andere.** Ihr Name beginnt nicht mit
 einem Punkt, der Umschalter für versteckte Einträge (`shift+cmd+h`) betrifft sie
 also nicht. Ein Filtertext wirkt auf ihren Namen wie auf jeden anderen. Den
-Inhalt liest der Filter im Notizordner nie; mehr dazu unter „Was die PIN
-schützt und was nicht“. In jedem anderen Ordner ist eine `secrets.txt` eine
-gewöhnliche Datei.
+Inhalt liest der Filter nie, in keinem Ordner; mehr dazu unter „Was die PIN
+schützt und was nicht“.
 
 **Eine `.secrets.txt` aus einer früheren Fassung benennt `f2` um.** Früher hieß
 die Datei `.secrets.txt`, mit Punkt, und war ein versteckter Eintrag. Steht eine
@@ -2349,8 +2382,8 @@ secrets.txt“. Der Inhalt bleibt Byte für Byte, wie er war, und dieselbe PIN
 
 - **Stehen beide Dateien schon da**, benennt KRK keine um und überschreibt
   keine. Es gilt `secrets.txt`, und die Statuszeile sagt es. `.secrets.txt` ist
-  für KRK dann eine gewöhnliche versteckte Datei und öffnet sich nicht mehr mit
-  der PIN. Wer ihren Inhalt statt des neuen haben will, legt `secrets.txt`
+  für KRK dann eine versteckte Datei wie jede andere und öffnet sich nicht mehr
+  mit der PIN. Wer ihren Inhalt statt des neuen haben will, legt `secrets.txt`
   beiseite; der nächste `f2` benennt dann `.secrets.txt` um.
 - **Scheitert das Umbenennen**, bleibt `.secrets.txt` unverändert, und KRK legt
   daneben **keine** leere `secrets.txt` an. Die Statuszeile nennt den Grund, und
@@ -2359,21 +2392,32 @@ secrets.txt“. Der Inhalt bleibt Byte für Byte, wie er war, und dieselbe PIN
   Datei, und die Statuszeile nennt den Grund. Es gilt `secrets.txt`; den alten
   Namen legt man selbst weg, der Inhalt bleibt dabei unter dem neuen.
 
-**Die Vorschau zeigt ihren Inhalt nie.** Sie liest die Datei nicht und zeigt
-stattdessen den Satz „Diese Datei ist verschlüsselt und öffnet sich mit F4 und
-der PIN im Editor.“ Die Sitzung merkt sich `secrets.txt` ebenfalls nie: wer
-KRK mit der geöffneten Datei beendet, findet den Editor nach dem Neustart ohne
-sie, und kein Blatt fragt nach einer PIN.
+Solange die Datei im Notizordner noch `.secrets.txt` heißt und keine
+`secrets.txt` danebensteht, gilt ihre PIN als die gemeinsame, solange KRK noch
+keine andere kennt. „PIN ändern“ stellt sie nicht mit um. Wer noch eine hat,
+drückt deshalb einmal `f2`, bevor er mit der PIN etwas anderes tut.
+
+**Die Vorschau zeigt ihren Inhalt nie**, an keinem Ort und auch dann nicht, wenn
+die Datei noch unverschlüsselt ist. Sie liest die Datei nicht und zeigt
+stattdessen den Satz „KRK zeigt den Inhalt von secrets.txt hier nicht. F4 öffnet
+die Datei im Editor mit der PIN.“ Die Sitzung merkt sich eine `secrets.txt`
+ebenfalls nie: wer KRK mit der geöffneten Datei beendet, findet den Editor nach
+dem Neustart ohne sie, und kein Blatt fragt nach einer PIN.
 
 #### Die PIN festlegen und eingeben
 
-`f4` oder `cmd+e` auf `secrets.txt` öffnet zuerst ein Blatt. Es fragt nach der
-PIN, und zwar auf zwei Arten:
+`f4` oder `cmd+e` auf eine `secrets.txt` öffnet zuerst ein Blatt. Welches, hängt
+davon ab, was in der Datei steht und ob es schon eine gemeinsame PIN gibt:
 
-| Die Datei … | Das Blatt verlangt |
+| Lage | Was KRK fragt |
 |---|---|
-| hat null Bytes, ist also neu | eine neue PIN, zweimal einzugeben; beide Eingaben müssen gleich sein |
-| hat einen Inhalt | die PIN, einmal |
+| Die Datei ist verschlüsselt | „PIN für die Geheimnisse eingeben“, einmal |
+| Die Datei hat null Bytes, und es gibt schon eine gemeinsame PIN | dieselbe Frage; die leere Datei bekommt diese PIN |
+| Die Datei hat null Bytes, und es gibt noch keine gemeinsame PIN | „Neue PIN für die Geheimnisse festlegen“, zweimal einzugeben; beide Eingaben müssen gleich sein |
+| Die Datei liegt unverschlüsselt da | zuerst, ob KRK sie verschlüsseln darf, dann die PIN |
+
+Hat KRK den Schlüssel noch gemerkt, fällt die Frage nach der PIN weg (unter
+„Zehn Minuten ohne erneute PIN“).
 
 Eine PIN besteht aus genau vier Ziffern. Solange die Eingabe keine vier Ziffern
 sind oder die Wiederholung abweicht, bleibt die bestätigende Schaltfläche
@@ -2383,15 +2427,21 @@ das Blatt, und die Datei bleibt zu.
 Danach steht der Inhalt im Editor, in der Formatansicht als Tabelle mit sechs
 Spalten (unter „Die Tabelle der Geheimnisse“). `ctrl+cmd+e` zeigt den Rohtext.
 `cmd+s` sichert verschlüsselt und dauert so lange wie bei jeder anderen Datei;
-die Wartezeit von rund einer halben Sekunde fällt allein beim Öffnen, beim
-Festlegen und beim Ändern der PIN an.
+die Wartezeit von rund einer halben Sekunde je geprüfter PIN fällt allein beim
+Öffnen, beim Festlegen und beim Ändern der PIN an.
+
+**Wer KRK schon mit `secrets.txt` benutzt hat, behält seine PIN.** Beim ersten
+Öffnen der Datei im Notizordner wird ihre PIN die gemeinsame. An der Datei
+ändert sich dadurch nichts.
 
 **Eine falsche PIN öffnet nichts**, und das Blatt geht nicht von selbst wieder
 auf. Die Statuszeile meldet „PIN falsch oder Datei verändert“. Dieselbe Meldung
 kommt, wenn jemand die Datei außerhalb von KRK verändert hat, denn beides lässt
-sich nicht unterscheiden. Für einen neuen Versuch wieder `f4`. Ist schon der
-Anfang der Datei unlesbar, sagt die Statuszeile „Der Kopf der Datei ist
-beschädigt“ und nennt den Grund. KRK sperrt nach Fehlversuchen nicht.
+sich meist nicht unterscheiden. Steht fest, dass die PIN stimmt, sagt die
+Statuszeile stattdessen „die PIN stimmt, aber der Inhalt der Datei ist verändert
+oder beschädigt“. Für einen neuen Versuch wieder `f4`. Ist schon der Anfang der
+Datei unlesbar, sagt die Statuszeile „Der Kopf der Datei ist beschädigt“ und
+nennt den Grund. KRK sperrt nach Fehlversuchen nicht.
 
 **Die PIN gilt, solange die Datei im Editor offen ist, und darüber hinaus
 zehn Minuten.** Wer den Editor schließt, darin eine andere Datei öffnet oder
@@ -2400,19 +2450,100 @@ Minuten nach der letzten PIN-Eingabe fragt aber nicht erneut; die Einzelheiten
 stehen unter „Zehn Minuten ohne erneute PIN“. Den Editor nur auszublenden
 (`opt+cmd+b`) verschließt nichts.
 
-**Eine neue PIN steht erst mit dem ersten `cmd+s` in der Datei.** Wer nach dem
-Festlegen schließt, ohne zu sichern, behält eine Datei mit null Bytes, und das
-nächste Öffnen fragt wieder nach einer neuen PIN.
+**Eine neu festgelegte PIN gilt sofort, auch ohne `cmd+s`.** Wer eine leere
+`secrets.txt` öffnet, dabei die PIN festlegt und ohne zu sichern schließt, behält
+eine Datei mit null Bytes. Die PIN bleibt trotzdem die gemeinsame, und das
+nächste Öffnen fragt nach ihr und nicht nach einer neuen.
 
-**Eine auf null Bytes abgeschnittene `secrets.txt` gilt beim nächsten Öffnen
-als neue Datei.** Das Blatt fragt dann nach einer neuen PIN und nicht nach der
-alten. Der frühere Inhalt ist in diesem Fall schon mit dem Abschneiden fort,
-nicht erst mit der neuen PIN.
+**Eine auf null Bytes abgeschnittene `secrets.txt` öffnet sich wie eine neue,
+leere Datei**, mit der gemeinsamen PIN. Der frühere Inhalt ist mit dem
+Abschneiden fort, und KRK merkt davon nichts.
+
+#### Eine `secrets.txt`, die noch nicht verschlüsselt ist
+
+**KRK öffnet eine unverschlüsselte `secrets.txt` nicht, ohne sie zu
+verschlüsseln, und fragt vorher.** Das betrifft jede Datei dieses Namens, also
+auch die eines fremden Projekts, das sie für ein anderes Programm braucht. Das
+Blatt heißt „„secrets.txt“ verschlüsseln und öffnen?“ und hat zwei
+Schaltflächen:
+
+- **„Abbrechen“** ist vorbelegt; `return` und `esc` wählen es. Die Datei bleibt zu
+  und unverändert, kein Byte ist geschrieben. Zum Ansehen und Ändern bleibt dann
+  jedes andere Textprogramm.
+- **„Verschlüsseln“** fragt nach der gemeinsamen PIN, oder lässt sie festlegen,
+  wenn es noch keine gibt, verschlüsselt die Datei an ihrem Platz und öffnet sie. Die Statuszeile meldet, dass die Datei jetzt
+  verschlüsselt ist. Der Inhalt selbst bleibt Zeichen für Zeichen, wie er war.
+
+**Danach kann kein anderes Programm die Datei mehr lesen.** Braucht ein Dienst,
+ein Skript oder ein Kollege sie im Klartext, ist „Abbrechen“ die richtige
+Antwort. Einen Befehl, der eine `secrets.txt` wieder entschlüsselt auf die Platte
+legt, hat KRK nicht; den Text holt man über die Rohansicht mit `cmd+c` heraus und
+legt ihn unter einem anderen Namen ab.
+
+**Frühere Kopien bleiben lesbar.** Was Time Machine schon gesichert hat, was im
+Verlauf eines Git-Repositorys steht oder in einem synchronisierten Speicher als
+ältere Fassung liegt, bleibt dort im Klartext. War die Datei auf einem solchen
+Weg schon unterwegs, hilft gegen das Mitlesen allein, die Passwörter darin zu
+ändern. Steht derselbe Inhalt auf diesem Mac unter einem weiteren Namen (ein
+harter Verweis), sagt das Blatt das dazu: unter dem anderen Namen bleibt er
+ebenfalls lesbar. Ist die `secrets.txt` ein symbolischer Verweis, verschlüsselt
+KRK die Datei, auf die er zeigt.
+
+Ist die Datei zu groß für den Editor oder kein Text in UTF-8, weist KRK sie ab,
+ohne zu fragen. Ändert ein anderes Programm sie genau während des
+Verschlüsselns, überschreibt KRK sie nicht und bittet, sie noch einmal zu
+öffnen.
+
+#### Eine `secrets.txt` mit einer anderen PIN
+
+Eine `secrets.txt` kann noch an einer anderen als der gemeinsamen PIN hängen:
+weil sie von einem anderen Mac kommt, aus einer Sicherung, oder weil „PIN ändern“
+sie nicht erreicht hat. KRK braucht dann beide PINs, fragt einzeln nach ihnen und
+stellt die Datei um:
+
+| Zuerst eingegeben | Danach fragt KRK |
+|---|---|
+| die gemeinsame PIN | „Frühere PIN dieser Datei eingeben“: die, mit der diese Datei zuletzt geöffnet wurde |
+| die PIN dieser Datei | „Gemeinsame PIN eingeben“: die, die für jede `secrets.txt` gilt |
+
+Stimmen beide, öffnet sich die Datei, und die Statuszeile meldet, dass sie jetzt
+mit der gemeinsamen PIN öffnet. Ihre frühere PIN braucht man danach nicht mehr.
+Sind beide PINs dieselben vier Ziffern, stellt KRK die Datei gleich um und fragt
+nicht noch einmal.
+Wer abbricht oder sich vertippt, hat nichts verändert, und `f4` beginnt von vorn.
+
+**Die Datei im Notizordner geht vor.** Öffnet man die `secrets.txt` des
+Notizordners mit ihrer eigenen PIN, und ist das nicht die gemeinsame, stellt KRK
+nicht diese Datei um, sondern macht ihre PIN zur gemeinsamen. Alle anderen
+Dateien fragen danach beim nächsten Öffnen nach ihrer früheren PIN. Das ist
+richtig, wenn der Notizordner in einem synchronisierten Speicher liegt und man die
+PIN auf einem anderen Mac geändert hat: hier gibt man dann die neue ein. Es ist
+falsch, wenn man an dieser Stelle aus Versehen eine alte PIN eintippt; wie man
+das nach „PIN ändern“ vermeidet, steht unter „Die PIN ändern“.
+
+#### Wenn KRK die gemeinsame PIN nicht prüfen kann
+
+KRK erkennt die gemeinsame PIN an `protected.toml` in seinem Ablageordner und,
+solange dort noch nichts steht, an der `secrets.txt` im Notizordner. Kommt es an
+beides nicht heran, öffnet es lieber nichts, als eine zweite PIN anzulegen. Die
+Statuszeile nennt den Grund:
+
+- **`protected.toml` lässt sich nicht lesen oder nicht schreiben**, oder eine
+  andere laufende KRK-Instanz hält die Dateien gerade besetzt. Dann öffnet sich
+  allein die schon verschlüsselte `secrets.txt` des Notizordners, mit ihrer
+  eigenen PIN, und die Statuszeile sagt es dazu: „secrets.txt ist mit ihrer
+  eigenen PIN geöffnet; andere Geheimnisdateien bleiben zu“. Jede andere, auch
+  eine leere oder unverschlüsselte, bleibt zu und unverändert.
+- **Die `secrets.txt` im Notizordner ist nicht erreichbar oder nicht lesbar**,
+  etwa weil der Notizordner auf einem Laufwerk liegt, das gerade fehlt, und KRK
+  kennt noch keine gemeinsame PIN. Dann bleibt jede andere zu. Ist das Laufwerk
+  wieder da, genügt `f4`.
 
 #### Die Tabelle der Geheimnisse
 
 **Die Formatansicht zeigt sechs Spalten**: Name, Protokoll, Adresse, Konto,
-Passwort und Notizen, die Einträge in der Reihenfolge der Datei. Die Griffe
+Passwort und Notizen, die Einträge in der Reihenfolge der Datei. Das gilt für
+jede `secrets.txt`, nicht nur die des Notizordners. Die Griffe
 sind die der Aufgabentabelle (unter „Aufgaben in der Tabelle bearbeiten“), nur
 ohne Kästchen: Doppelklick öffnet eine Zelle, `cmd+return` öffnet den Namen des
 gewählten Eintrags, `cmd+n` und `shift+cmd+return` legen einen leeren Eintrag
@@ -2443,12 +2574,15 @@ mitlesen lässt, öffnet die Datei nicht.
 #### Zehn Minuten ohne erneute PIN
 
 **Nach einer PIN-Eingabe merkt sich KRK den daraus abgeleiteten Schlüssel zehn
-Minuten lang im Arbeitsspeicher.** Gemerkt wird nach dem Öffnen mit der PIN,
-nach dem Festlegen einer neuen PIN, nach „PIN ändern“ und nach der PIN, die ein
-Klick auf eine Verbindung oder „Verbinden…“ abfragt. In diesen zehn
-Minuten öffnet `f4` die Datei ohne Blatt, und ein Klick auf eine Verbindung
-und „Verbinden…“ fragen ebenso nicht. Gespeichert wird der Schlüssel nirgends
-auf der Platte, und die PIN selbst merkt sich KRK nicht.
+Minuten lang im Arbeitsspeicher, und dieser eine Schlüssel öffnet jede
+`secrets.txt`.** Gemerkt wird nach dem Öffnen mit der gemeinsamen PIN, nach dem
+Festlegen, nach „PIN ändern“ und nach der PIN, die ein Klick auf eine Verbindung
+oder „Verbinden…“ abfragt. In diesen zehn Minuten öffnet `f4` jede Datei, die
+unter der gemeinsamen PIN steht, ohne Blatt, und ein Klick auf eine Verbindung
+und „Verbinden…“ fragen ebenso nicht. Eine noch unverschlüsselte Datei fragt
+weiter, ob KRK sie verschlüsseln darf, und eine mit einer früheren PIN nach
+dieser. Gespeichert wird der Schlüssel nirgends auf der Platte, und die PIN
+selbst merkt sich KRK nicht.
 
 - **Die Frist zählt ab der Eingabe und verlängert sich nicht.** Ein Öffnen mit
   dem gemerkten Schlüssel setzt sie nicht neu; zehn Minuten nach der letzten
@@ -2457,16 +2591,12 @@ auf der Platte, und die PIN selbst merkt sich KRK nicht.
 - **Der Ruhezustand zählt mit.** Wer den Mac zuklappt und nach einer Stunde
   wieder öffnet, wird nach der PIN gefragt. Eine verstellte Uhrzeit berührt
   die Frist nicht.
-- **Eine offene Datei bleibt offen.** Läuft die Frist ab, während
+- **Eine offene Datei bleibt offen.** Läuft die Frist ab, während eine
   `secrets.txt` im Editor steht, bleibt sie entsperrt, bis der Editor sie
   schließt; die Frist betrifft allein das nächste Öffnen.
-- **Ein Schlüssel, der nicht passt, fällt.** Hat jemand die PIN in einer
-  zweiten KRK-Instanz geändert, den Notizordner gewechselt oder die Datei
-  verändert, öffnet der gemerkte Schlüssel nicht. KRK vergisst ihn dann und
-  zeigt das PIN-Blatt.
-- **Eine Datei mit null Bytes fragt immer nach einer neuen PIN**, auch
-  innerhalb der Frist, denn eine neue Datei bekommt ein neues Salz und damit
-  einen neuen Schlüssel.
+- **Ein Schlüssel, der nicht mehr gilt, fällt.** Hat jemand die gemeinsame PIN in
+  einer zweiten KRK-Instanz geändert, vergisst KRK den gemerkten Schlüssel beim
+  nächsten Öffnen und zeigt das PIN-Blatt.
 - **Vorzeitig vergessen lässt er sich allein durch Beenden.** Einen eigenen
   Befehl dafür gibt es nicht, und auch das Sperren des Bildschirms lässt den
   Schlüssel stehen.
@@ -2485,8 +2615,10 @@ mit Nullen, bevor es den Speicher freigibt.
 - Getilgt wird der entschlüsselte Text von `secrets.txt`, den ein Klick auf
   eine Verbindung und „Verbinden…“ lesen, sobald ihr Gang endet, mit allen
   Passwörtern darin; ebenso der neue Text, den „Verbinden…“ verschlüsselt und
-  schreibt.
-- **Nicht** getilgt werden die PIN; der entschlüsselte Text, solange er im
+  schreibt. Ebenso getilgt wird der Text, den KRK beim Verschlüsseln und beim
+  Umstellen einer Datei im Speicher hält.
+- **Nicht** getilgt werden die eingegebenen PINs, außer der Abschrift der alten,
+  die KRK nach „PIN ändern“ zum Umstellen hält; der entschlüsselte Text, solange er im
   Editor oder in der Tabelle steht; was macOS für die Felder des Blattes
   „Verbinden“ hält, das Passwortfeld eingeschlossen; Name, Protokoll, Adresse,
   Konto und Notizen, die KRK beim Verbinden und Anlegen neben dem Text hält;
@@ -2503,9 +2635,56 @@ Datei offen ist, schützt sie nicht.
 
 #### Eine vergessene PIN
 
-**Eine vergessene PIN verschließt den Inhalt endgültig.** KRK hält keine
-Hintertür und keine zweite Kopie. Die PIN steht nirgends außer im Gedächtnis
-dessen, der sie festgelegt hat. Das Blatt sagt das bei jeder Abfrage.
+**Eine vergessene PIN verschließt den Inhalt jeder `secrets.txt` endgültig.** KRK
+hat keine Hintertür und keinen Befehl, der eine PIN zurücksetzt. Die PIN steht
+nirgends außer im Gedächtnis dessen, der sie festgelegt hat; in `protected.toml`
+steht allein der Prüfwert, aus dem sie sich nicht ablesen lässt. Die Blätter zum
+Festlegen, Eingeben und Ändern der PIN sagen dazu, dass eine vergessene PIN
+endgültig ist.
+
+**Erst nachsehen, ob noch etwas offen ist, und KRK so lange nicht beenden.**
+Steht eine `secrets.txt` noch im Editor, ist ihr Text noch lesbar. Liegt die
+letzte PIN-Eingabe weniger als zehn Minuten zurück, öffnet `f4` außerdem jede
+andere Datei noch ohne PIN. Den Text in der Rohansicht mit `cmd+c` herausholen und
+an einem sicheren Ort ablegen, für jede Datei, auf die es ankommt.
+
+**Neu anfangen geht nur von Hand, und es holt nichts zurück.** Wer die folgenden
+Schritte geht, bekommt eine neue gemeinsame PIN für neue Einträge. Vorher wissen:
+
+- Der alte Inhalt bleibt unter der vergessenen PIN verschlossen. Keine Datei
+  öffnet sich dadurch wieder.
+- Jede andere `secrets.txt` auf dem Mac, die unter der vergessenen PIN steht,
+  fragt danach „Frühere PIN dieser Datei eingeben“ und bleibt ohne diese PIN zu.
+- Die Verbindungen in der Leiste finden ihre Einträge nicht mehr; sie stehen in
+  der alten Datei.
+
+Dann, und nur dann:
+
+1. KRK beenden, und zwar jede laufende Instanz.
+2. Im Ablageordner `~/Library/Application Support/KRK/` die Datei
+   `protected.toml` umbenennen, etwa in `protected.toml.alt`.
+3. Im Notizordner, ab Werk `~/krkhome/`, die Datei `secrets.txt` umbenennen, etwa
+   in `secrets-alt.txt`, und ebenso eine `.secrets.txt`, falls dort noch eine
+   liegt. **Umbenennen und nicht löschen**: fällt die PIN später wieder ein, ist
+   die Datei noch da.
+4. KRK starten, `f2` drücken und die neue, leere `secrets.txt` mit `f4` öffnen.
+   KRK fragt nach einer neuen PIN, zweimal.
+
+Beide Dateien müssen weg. Benennt man nur `protected.toml` um, erkennt KRK die
+alte PIN an der `secrets.txt` im Notizordner wieder und fragt nach ihr; benennt
+man nur `secrets.txt` um, erkennt es sie an `protected.toml`.
+
+**Fällt die alte PIN wieder ein**, kommt man an den alten Inhalt so: die alte
+Datei in einen Ordner außerhalb des Notizordners legen, sie dort wieder
+`secrets.txt` nennen und mit `f4` öffnen. KRK fragt nach beiden PINs und stellt
+sie auf die neue um. Legt man sie stattdessen in den Notizordner zurück und
+öffnet sie dort mit der alten PIN, wird diese wieder die gemeinsame.
+
+Neben `protected.toml` kann eine `protected.toml.beschaedigt` liegen, eine
+Abschrift aus einer Zeit, in der die Datei einmal beschädigt war. KRK liest sie
+nicht, für einen Neuanfang ist an ihr nichts zu tun. Sie kann aber noch den
+Prüfwert einer früheren PIN tragen, und an dem lassen sich die zehntausend PINs
+durchprobieren; wer sie nicht braucht, löscht sie.
 
 #### Was die PIN schützt und was nicht
 
@@ -2518,10 +2697,13 @@ sie nicht.
   oder `grep`; sie sehen nur Binärdaten.
 - Indexern wie Spotlight und Sicherungen wie Time Machine, die die Datei als
   Ganzes mitnehmen; auch sie bekommen nur das Chiffrat.
-- dem Inhaltsfilter von KRK: im Notizordner liest „Content“ die Datei
-  nie. Die tiefe Suche
-  mit „Content“ aus einem übergeordneten Ordner liest sie wie jede andere Datei
-  darunter, findet dort aber nur Chiffrat und keinen Eintrag.
+- KRK selbst, an jeder Stelle außer dem Editor und den Verbindungen. Der
+  Inhaltsfilter „Content“ liest eine `secrets.txt` nie, auch nicht zusammen mit
+  „Deep“ aus einem Ordner darüber, und zeigt sie deshalb nie als Treffer. Die
+  Vorschau zeigt statt des Inhalts einen Satz, auch für eine `secrets.txt` in
+  einem Archiv; die Leseprofile lesen aus ihr keine Überschrift und keine
+  Zeile; die Sitzung merkt sie sich nicht. Das gilt am Namen, also auch für
+  eine, die noch unverschlüsselt daliegt.
 - dem beiläufigen Weitergeben, wenn der Ordner mitkopiert oder geteilt wird.
 
 **Sie schützt nicht vor:**
@@ -2531,6 +2713,8 @@ sie nicht.
   Sekunde, alle zusammen also rund anderthalb Stunden, auf einem schnelleren
   Rechner oder mit mehreren Kernen zugleich weniger. Wer den Notizordner in
   einen synchronisierten Speicher legt, legt dort auch eine solche Kopie ab.
+  Eine Kopie von `protected.toml` genügt dafür ebenso, und **eine gefundene PIN
+  öffnet jede `secrets.txt`**, nicht nur die eine.
 - einem Programm, das mitliest, solange die Datei im Editor offen ist; dann
   steht der Inhalt im Klartext im Speicher. Ebenso während der zehn Minuten,
   in denen KRK den Schlüssel gemerkt hält: wer dann den Speicher liest, findet
@@ -2539,6 +2723,31 @@ sie nicht.
 
 Was KRK im Speicher tilgt und was nicht, steht unter „Zehn Minuten ohne
 erneute PIN“.
+
+**Der Schutz hängt am Namen `secrets.txt`, und das hat Grenzen:**
+
+- **Eine Datei mit einem anderen Namen ist keine Geheimnisdatei.** `secrets.txt.bak`,
+  `geheim.txt` oder `secrets.yaml` öffnet und zeigt KRK wie jeden anderen Text,
+  auch wenn Passwörter darin stehen.
+- **Ein Verweis oder ein weiterer Name**, der anders heißt und auf eine
+  `secrets.txt` zeigt, wird ebenfalls nicht erkannt. Ist die Datei schon
+  verschlüsselt, ist darunter nur Chiffrat zu sehen; ist sie es nicht, zeigt KRK
+  dort den Klartext.
+- **Kopieren, Verschieben, Teilen und Zippen geben die Datei weiter, wie sie
+  daliegt.** Eine verschlüsselte bleibt verschlüsselt und öffnet sich anderswo nur
+  in KRK und mit dieser PIN. Eine unverschlüsselte geht im Klartext hinaus, ohne
+  Nachfrage.
+- **In einem Archiv** erkennt KRK die Datei am letzten Teil ihres Namens. Manche
+  Zip-Dateien aus Windows-Programmen trennen Ordner mit einem umgekehrten
+  Schrägstrich; ein Eintrag `ordner\secrets.txt` heißt dann für KRK anders, und
+  die Vorschau zeigt seinen Inhalt.
+- **Auf einem Server** schützt KRK nichts: es zeigt dort von keiner Datei den
+  Inhalt, verschlüsselt aber auch keine. Öffnen lässt sich eine `secrets.txt` erst,
+  nachdem man sie auf den Mac kopiert hat.
+- **Was früher im Klartext dalag, bleibt es in jeder Kopie**, etwa in Time Machine
+  oder im Verlauf eines Git-Repositorys.
+- **Eine ältere KRK-Fassung** kennt die gemeinsame PIN nicht (siehe „Zurück auf
+  eine ältere Fassung“).
 
 **Das Passwort einer Verbindung geht an den Rechner, an dem man sich
 anmeldet.** Ein Klick auf eine Verbindung, die einhängt, reicht Konto und
@@ -2561,32 +2770,72 @@ dem Klartext. Spotlight findet sie, und sie bleibt liegen, bis man sie löscht.
 Wer ein Geheimnis gezogen hat, legt den Ausschnitt danach in den Papierkorb und
 leert ihn.
 
-**Eine Textmarke gibt es in `secrets.txt` nicht.** `cmd+d` legt in der
-Rohansicht keine an, und die Statuszeile sagt, warum: die Textmarke schriebe
-eine Zeile der Geheimnisse im Klartext in die Lesezeichen. In der Tabelle legt
-`cmd+d` stattdessen ein Lesezeichen unter „Verbindungen“ auf den gewählten
+**Eine Textmarke gibt es in einer `secrets.txt` nicht**, in keinem Ordner.
+`cmd+d` legt in der Rohansicht keine an, und die Statuszeile sagt, warum: die
+Textmarke schriebe eine Zeile der Geheimnisse im Klartext in die Lesezeichen.
+Textmarken, die eine frühere Fassung in einer unverschlüsselten `secrets.txt`
+außerhalb des Notizordners angelegt hat, bleiben dort aber stehen, samt ihrer
+Zeile in `bookmarks.toml`; wer das nicht will, löscht sie in der Leiste. In der
+Tabelle der `secrets.txt` des Notizordners legt `cmd+d` stattdessen ein Lesezeichen unter „Verbindungen“ auf den gewählten
 Eintrag an, und das trägt allein dessen Namen (unter „Verbindungen“, „Eine
 Verbindung anlegen“).
 
 #### Die PIN ändern
 
 **„PIN ändern“ liegt auf `shift+cmd+p`** und steht im Hauptmenü „Home“. Der
-Befehl wirkt nur, wenn der Editor `secrets.txt` entsperrt hält, der Fokus im
-Editor steht und die Datei **schon einmal gesichert** ist. Eine Datei, deren PIN
-eben erst festgelegt und nie gesichert wurde, trägt noch keine PIN, die sich
-ändern ließe; sonst ist der Eintrag ausgegraut.
+Befehl ändert die gemeinsame PIN, also die für jede `secrets.txt`. Er wirkt nur,
+wenn der Editor eine `secrets.txt` offen hält, gleich welche, der Fokus im Editor
+steht und die Datei **schon einmal gesichert** ist; sonst ist der Eintrag
+ausgegraut. An einer leeren Datei, die noch nie gesichert wurde, geht es nicht.
 
 Das Blatt fragt die alte PIN einmal und die neue zweimal. Ob die alte stimmt,
 prüft KRK erst nach dem Blatt; stimmt sie nicht, meldet die Statuszeile „die
 alte PIN stimmt nicht; die PIN bleibt, wie sie war“. Hat sich die Datei außerhalb
-von KRK geändert, weist der Befehl ab wie das Sichern.
+von KRK geändert, weist der Befehl ab wie das Sichern. Ebenso weist er ab, wenn
+KRK sich die neue PIN nicht in `protected.toml` merken kann, und wenn eine zweite
+KRK-Instanz die gemeinsame PIN inzwischen geändert hat: dann die Datei schließen,
+neu öffnen und den Befehl wiederholen.
 
 **Ungesicherte Änderungen bleiben dabei ungesichert.** Der Befehl verschlüsselt
 den Stand, der auf der Platte steht, neu mit der neuen PIN. Was im Editor seit
 dem letzten `cmd+s` dazugekommen ist, bleibt im Editor und geht erst mit dem
-nächsten `cmd+s` auf die Platte, dann unter der neuen PIN. Ab dem Ende des
-Befehls öffnet allein die neue PIN die Datei, und für die nächsten zehn
-Minuten merkt sich KRK den Schlüssel der neuen PIN statt des alten.
+nächsten `cmd+s` auf die Platte, dann unter der neuen PIN.
+
+**KRK stellt danach alle Dateien um, die es kennt.** Das sind die offene Datei,
+die im Notizordner und jede `secrets.txt`, die auf diesem Mac schon einmal unter
+der gemeinsamen PIN offen war. Eine, die KRK nie geöffnet hat, kennt es nicht. Wer
+sie verschoben oder umbenannt hat, seit KRK sie zuletzt offen hatte, hat sie für
+KRK ebenfalls unbekannt gemacht. Ab jetzt gilt die neue PIN, und für die nächsten
+zehn Minuten merkt sich KRK deren Schlüssel statt des alten. Die Statuszeile nennt
+die Zahl, etwa „die neue PIN gilt, und 3 Geheimnisdateien liegen darunter“.
+
+**Was sich nicht umstellen ließ, nennt ein Hinweisblatt**, jede Datei mit ihrem
+Pfad und dem Grund: das Laufwerk fehlt gerade, ein anderes Programm hat die Datei
+geändert, sie liegt unter einer anderen PIN. An diesen Dateien hat KRK nichts
+geändert, und verloren ist nichts. Steht an einem der Orte inzwischen eine
+unverschlüsselte Datei, nennt das Blatt einen beschädigten Kopf als Grund; `f4`
+auf sie fragt dann, ob KRK sie verschlüsseln darf. Bei jeder anderen fragt KRK beim
+nächsten Öffnen nach der gemeinsamen PIN und dann nach der früheren und stellt sie um (unter „Eine
+`secrets.txt` mit einer anderen PIN“). **Die alte PIN also nicht vergessen, solange
+noch eine Datei aussteht**; das gilt auch für eine `secrets.txt` auf einem
+USB-Stick, den man gerade nicht angesteckt hat. Eine Datei, die es nicht mehr
+gibt, während ihr Ordner noch steht, vergisst KRK ohne Hinweis.
+
+**Nennt das Blatt die Datei des Notizordners, zählt, welche PIN man dort
+eingibt.** Fragt KRK beim nächsten Öffnen dieser einen Datei nach der PIN, gib
+zuerst die **neue** ein und erst bei der Frage nach der früheren die alte. Gibt man
+gleich die alte ein, wird sie wieder die gemeinsame für jede `secrets.txt`, denn
+die Datei im Notizordner geht vor.
+
+**Antwortet ein Laufwerk nicht, wartet KRK darauf im Hintergrund.** Die Dateien
+auf den anderen Laufwerken stellt es inzwischen um. Nach etwa fünf Sekunden sagt
+die Statuszeile, was schon umgestellt ist und worauf KRK noch wartet; antwortet
+das Laufwerk, folgt die Meldung dazu. Bis dahin lässt sich die PIN nicht noch
+einmal ändern, und `f4` auf eine Datei, die gerade umgestellt wird, sagt, dass man
+es gleich noch einmal versuchen soll. Antwortet das Laufwerk nie mehr, hilft ein
+Neustart von KRK. Beenden schadet auch mittendrin nicht: jede Datei liegt danach
+ganz unter der alten oder ganz unter der neuen PIN, und wer sie öffnet, wird nach
+der passenden gefragt.
 
 **Mit einer eigenen `keymap.toml` trägt „PIN ändern“ keine Taste.** KRK hängt
 den Befehl beim Start unbelegt an, und über das Hauptmenü „Home“ ist er
@@ -2601,7 +2850,9 @@ Wie die Datei aufgebaut ist und wie man sie ohne KRK entschlüsselt, steht in
 ### Verbindungen
 
 **Eine Verbindung ist ein Eintrag in `secrets.txt` und ein Lesezeichen in der
-Leiste, das ihn beim Namen nennt.** Ein Klick auf das Lesezeichen liest den
+Leiste, das ihn beim Namen nennt.** Gemeint ist immer die `secrets.txt` im
+Notizordner; aus einer in einem anderen Ordner entsteht keine Verbindung. Ein
+Klick auf das Lesezeichen liest den
 Eintrag und stellt die Verbindung her, etwa zu einer Freigabe auf einem
 Netzlaufwerk oder, über `sftp`, zu einem Ordner auf einem Server, der dann im
 Dateifenster steht wie ein lokaler.
@@ -2622,19 +2873,27 @@ Zeilenumbruch und für eine ungültige Adresse schon beim Tippen, denn
 Weitertippen heilt beide nicht; für einen leeren Namen, eine leere Adresse und
 ein unbekanntes Protokoll erst, wenn man die Eingabetaste drückt.
 
-Nach „Anlegen“ fragt KRK nach der PIN, außer der Schlüssel ist noch gemerkt.
-Dann hängt es den Eintrag in der vollen Form ans Ende von `secrets.txt` und legt
+Nach „Anlegen“ fragt KRK nach der gemeinsamen PIN, außer der Schlüssel ist noch
+gemerkt. Dann hängt es den Eintrag in der vollen Form ans Ende von `secrets.txt` und legt
 das Lesezeichen in der Gruppe „Verbindungen“ an. Was dabei schiefgehen kann:
 
 | Lage | Was geschieht |
 |---|---|
 | Der Name steht in `secrets.txt` schon | Das Blatt geht mit allen Feldern wieder auf und nennt den Grund; geschrieben ist nichts. |
 | Die PIN ist falsch | Das PIN-Blatt geht wieder auf; die Felder bleiben erhalten. |
-| `secrets.txt` fehlt | KRK legt sie an wie `f2`, ohne sie zu öffnen, und fragt nach einer neuen PIN, zweimal. |
+| `secrets.txt` fehlt | KRK legt sie an wie `f2`, ohne sie zu öffnen. Sie bekommt die gemeinsame PIN. Nur wenn es noch keine gibt, fragt KRK nach einer neuen, zweimal. |
+| `secrets.txt` ist leer | Wie eben: die gemeinsame PIN, und eine neue allein, wenn es noch keine gibt. |
+| `secrets.txt` liegt unverschlüsselt da | „secrets.txt im Notizordner ist nicht verschlüsselt. Öffne sie einmal mit F4, damit KRK sie verschlüsselt, und verbinde danach noch einmal.“ Das Blatt geht mit allen Feldern wieder auf. |
+| `secrets.txt` hat noch eine andere PIN als die gemeinsame, und eingegeben ist die gemeinsame | „secrets.txt im Notizordner liegt noch nicht unter der gemeinsamen PIN. Öffne sie einmal mit F4 und verbinde danach noch einmal.“ Das Blatt geht mit allen Feldern wieder auf. |
+| KRK kommt an `protected.toml` nicht heran | In eine schon verschlüsselte `secrets.txt` trägt KRK den Eintrag mit deren eigener PIN ein. Fehlt sie oder ist sie leer, lehnt es ab und legt auch keine an, weil es ihr keine PIN geben kann; das Blatt geht mit allen Feldern und dem Grund wieder auf. |
 | `secrets.txt` hat im Editor ungesicherte Änderungen | „Verbinden…“ weist ab, bevor das Blatt aufgeht: erst sichern. |
-| `secrets.txt` ist im Editor mit einer eben festgelegten PIN offen und noch nie gesichert | „Verbinden…“ weist ab, bevor das Blatt aufgeht: erst sichern. Sonst legte es eine zweite PIN fest, und der Editor öffnete die Datei danach nicht mehr. |
+| `secrets.txt` war leer, steht im Editor offen und ist noch nie gesichert | „Verbinden…“ weist ab, bevor das Blatt aufgeht: erst sichern. |
 | `secrets.txt` wird im Editor gerade geöffnet | „Verbinden…“ weist ab: erst warten, bis sie offen ist. |
 | Der Eintrag steht, das Lesezeichen ließ sich nicht anlegen | Die Statuszeile sagt genau das. |
+
+Wer auf das Blatt mit dem Grund hin erst `secrets.txt` mit `f4` in Ordnung bringen
+will, bricht es ab und verliert dabei die Felder; die Zugangsdaten also vorher
+herauskopieren oder bereithalten.
 
 Die drei Lagen des Editors aus der Tabelle prüft KRK zweimal: bevor das Blatt
 aufgeht und noch einmal nach „Anlegen“ und der PIN, unmittelbar vor dem
@@ -2658,8 +2917,9 @@ und die Statuszeile nennt den Grund, in diesen Lagen:
 
 | Lage | Was geschieht |
 |---|---|
+| Die offene `secrets.txt` liegt nicht im Notizordner | „Verbindungen entstehen allein aus der secrets.txt im Notizordner; die Datei im Editor liegt in einem anderen Ordner.“ |
 | Keine Zeile gewählt | Die Statuszeile bittet um eine Auswahl. |
-| `secrets.txt` hat im Editor ungesicherte Änderungen oder eine noch nie gesicherte PIN | Erst sichern: ein Klick auf das Lesezeichen liest die Datei von der Platte und fände den Eintrag dort noch nicht. |
+| `secrets.txt` hat im Editor ungesicherte Änderungen oder war leer und ist noch nie gesichert | Erst sichern: ein Klick auf das Lesezeichen liest die Datei von der Platte und fände den Eintrag dort noch nicht. |
 | `secrets.txt` wird im Editor gerade geöffnet | Erst warten, bis sie offen ist. |
 | Der Eintrag hat keinen Namen | Ein Lesezeichen findet seinen Eintrag allein über den Namen. |
 | Der Eintrag nennt kein Protokoll oder eines, das KRK nicht kennt | Ein Klick verbände nicht; die Statuszeile nennt die bekannten Protokolle. |
@@ -2709,6 +2969,9 @@ anderen Ausgänge meldet die Statuszeile:
 
 - kein Eintrag mit diesem Namen, auch wenn `secrets.txt` fehlt oder leer ist
   (dann fragt KRK gar nicht erst nach der PIN);
+- **`secrets.txt` liegt unverschlüsselt da oder noch nicht unter der gemeinsamen
+  PIN**: KRK verbindet nicht und verweist auf `f4`. Dort fragt es nach der
+  Zustimmung oder der früheren PIN, und danach wirkt der Klick;
 - **mehrere Einträge mit diesem Namen**: KRK verbindet dann nicht, denn es
   wüsste nicht, mit welchem; Abhilfe ist ein eindeutiger Name in
   `secrets.txt`;
@@ -2896,6 +3159,16 @@ wieder an dem lokalen Ordner, den er vor dem Verbinden zeigte.** KRK verbindet
 beim Start nicht und fragt dort nicht nach der PIN.
 
 #### Zurück auf eine ältere Fassung
+
+**Eine Fassung von KRK von vor der gemeinsamen PIN kennt diese nicht.** Die
+`secrets.txt` im Notizordner öffnet sie weiter, mit der PIN, unter der die Datei
+zuletzt stand, denn am Aufbau der Datei hat sich nichts geändert. Eine
+`secrets.txt` in einem anderen Ordner behandelt sie dagegen ohne PIN, und weil
+dort jetzt verschlüsselte Daten und kein Text stehen, öffnet sie sie gar nicht. Wer deren Inhalt in
+der alten Fassung braucht, holt ihn vorher mit der neuen heraus. „PIN ändern“
+ändert in der alten Fassung allein die Datei des Notizordners; zurück in der
+neuen, gibt man beim Öffnen dieser Datei die zuletzt gesetzte PIN ein, und sie
+wird die gemeinsame.
 
 **Eine Fassung von KRK von vor den Verbindungen versteht eine `bookmarks.toml`
 mit einer Verbindung nicht.** Sie hält die Datei für beschädigt, legt ihren

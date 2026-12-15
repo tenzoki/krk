@@ -1,8 +1,8 @@
-//! Der gemerkte Schluessel von `secrets.txt`: zehn Minuten ab der Eingabe,
+//! Der gemerkte Schluessel jeder `secrets.txt`: zehn Minuten ab der Eingabe,
 //! danach getilgt.
 //!
-//! Wer `secrets.txt` mit seiner PIN geoeffnet hat, soll in den naechsten zehn
-//! Minuten nicht erneut gefragt werden, wenn er sie wieder oeffnet oder eine
+//! Wer eine `secrets.txt` mit der gemeinsamen PIN geoeffnet hat, soll in den naechsten zehn
+//! Minuten nicht erneut gefragt werden, wenn er sie oder eine andere oeffnet oder eine
 //! Verbindung herstellt
 //! (`261016-0306_*_wie-lange-gilt-ein-eingegebener-schluessel-fuer-secrets-txt-und-was-wird-gemerkt.md`,
 //! Moeglichkeit 1). **Gemerkt wird der abgeleitete [`Schluessel`] und nicht die
@@ -52,12 +52,11 @@
 //!
 //! # Was der Merker nicht weiss
 //!
-//! Er kennt den Pfad der Datei nicht. Passt der gemerkte Schluessel nicht zur
-//! Datei, die geoeffnet werden soll (anderer Notizordner, PIN von einer
-//! zweiten Instanz geaendert, ein veraendertes Byte), antwortet
-//! [`super::tresor::oeffnen_mittels`] wie bei einer falschen PIN, und der Rufer
-//! verwirft den Schluessel und fragt nach der PIN. Eine Regel deckt damit
-//! jeden Wechsel hinter dem Ruecken des Merkers.
+//! Er kennt weder einen Pfad noch das Pruefstueck. Ob sein Schluessel noch der
+//! gemeinsame ist, prueft der Rufer an diesem ([`super::gemeinsam`]); ist er es
+//! nicht (PIN von einer zweiten Instanz geaendert, PIN mit dem Notizordner
+//! gewechselt), verwirft der Rufer ihn und fragt nach der PIN. Eine Regel deckt
+//! damit jeden Wechsel hinter dem Ruecken des Merkers.
 
 use std::time::Duration;
 

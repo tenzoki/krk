@@ -35,9 +35,10 @@
 //! stehen die Plattenzugriffe dazu. **Alle vier laufen auf einem Arbeitsfaden**
 //! und fassen weder das Register noch den Merker an.
 //!
-//! [`geheimnisse_lesen`] bleibt daneben der Weg **ohne** Bezug: er gilt fuer
-//! die Datei im Notizordner, wenn das Register nicht zugaenglich ist
-//! (`## Approach`, Frage 4 des Plans).
+//! [`geheimnisse_lesen`] bleibt daneben der Weg **ohne** Bezug: fuer die Datei
+//! im Notizordner, wenn das Register nicht zugaenglich ist (`## Approach`,
+//! Frage 4 des Plans), und fuer jeden, der den Schluessel der Datei schon hat,
+//! also das Neuladen im Editor und die zwei Wege der Verbindungen.
 //!
 //! **Eine Datei wird nur ersetzt, wenn alles davon stimmt** ([`Umschluss`]):
 //! ihr Inhalt ist ganz gelesen und, wenn sie verschlossen war, vom Verfahren
@@ -68,7 +69,7 @@
 //! (`schluessel_merken`, `schluessel_verwerfen`); gelesen wird er ueber
 //! [`gemerkter_schluessel`].
 //!
-//! # Die zwei Wege der Verbindungen (Schritte 6 und 7 des Plans)
+//! # Die zwei Wege der Verbindungen (Schritte 6 und 7 des Plans der sechs Felder)
 //!
 //! ```text
 //!  Geheimnisgang (Zweck Klick, Eintragen) ──> geprueftes Pruefstueck, Schluessel
@@ -89,9 +90,9 @@
 //! [`crate::geheimnisgang`], also entsteht hier kein Salz und wird hier nichts
 //! gemerkt. Oeffnet der Schluessel die Datei nicht mehr, hat sie sich seit der
 //! Pruefung geaendert, und der Rufer beginnt den Gang neu.
-//! [`anhaengen`] ist der **zweite Rufer** von [`Chiffrat::schreiben`] neben
-//! dem Sichern des Editors, und die Probe
-//! `kein_weg_schreibt_klartext_nach_secrets_txt` fuehrt ihn mit Namen.
+//! [`anhaengen`] ruft [`Chiffrat::schreiben`] neben den Wegen des Editors, wie
+//! [`umstellen`] und [`umstellung_fahren`] auch, und die Probe
+//! `kein_weg_schreibt_klartext_nach_secrets_txt` fuehrt jeden mit Namen.
 //!
 //! **Das Passwort reist hier als `Passwort` und nie als Text**: aus
 //! [`verbindung_vorbereiten`] im [`Verbindungsplan::Einhaengen`] und im
@@ -486,9 +487,9 @@ fn notizdatei(heim: &Heimordner) -> PathBuf {
 /// Ob `pfad` die `secrets.txt` des Notizordners ist, unter jeder Schreibweise.
 ///
 /// **Im Zweifel nein, anders als [`Heimordner::sonderdatei_genau`]**, die ja
-/// sagt, wenn sie eine Seite nicht erheben kann: dort haengt der
-/// Klartextschutz an der Antwort, hier das Ersetzen der gemeinsamen PIN. Den
-/// Schutz traegt auf diesem Weg schon der Name der Datei. Fragt die Platte,
+/// sagt, wenn sie eine Seite nicht erheben kann: hier haengt das Ersetzen der
+/// gemeinsamen PIN an der Antwort, und den Klartextschutz traegt schon der Name
+/// der Datei. Fragt die Platte,
 /// wenn der Pfadtext nicht genuegt, und laeuft deshalb auf einem Arbeitsfaden.
 pub fn ist_notizdatei(heim: &Heimordner, pfad: &Path) -> bool {
     heim.sonderdatei_genau(pfad) == Some(Sonderdatei::Geheimnisse)

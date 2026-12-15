@@ -340,14 +340,14 @@ pub fn zu_merken(geltend: &Notizort, gemerkt: Option<&Path>) -> Option<PathBuf> 
 ///
 /// **Eine Entscheidung zur sicheren Seite**, getroffen beim Bau von Schritt
 /// 2.4 des Plans `260926-1506_*_plan-home-menue-und-einstellbarer-ort.md`.
-/// Ohne Ort fragten Vorschau, Editor, Inhaltsfilter, Sitzung und
-/// Tastenprotokoll keinen Heimordner mehr, und eine `secrets.txt` am Ort, der
-/// bis gestern galt, verloere still jede Regel: eine leere ginge im Editor
-/// ueber den Klartextweg, und der Inhaltsfilter laese sie. **F2 und „Ort
-/// waehlen…“ sehen diesen Ordner nicht**; sie lesen den Fehler und legen
-/// nichts an. Der Preis: die Regeln fuer `tasks.txt` gelten
-/// an diesem Ordner ebenfalls weiter, denn die Erkennung trennt sie nicht von
-/// denen fuer `secrets.txt`.
+/// Der Klartextschutz einer `secrets.txt` haengt seit dem 261215 nicht mehr
+/// daran, sondern an ihrem Namen ([`super::ist_geheimnisname`]). Was hier
+/// haengt, ist **die gemeinsame PIN**: solange kein Pruefstueck steht, ist die
+/// Datei des Notizordners ihr Bezug ([`super::gemeinsam::Bezug`]). Ohne diesen
+/// Ordner faende KRK sie nicht und liesse neben ihrer PIN eine zweite
+/// festlegen. Daneben bleiben die Protokolldateien und die Abweisung von „Ort
+/// waehlen…“ an ihm haengen. **F2 und die Verbindungen sehen diesen Ordner
+/// nicht**; sie lesen den Fehler und legen nichts an.
 #[must_use]
 pub fn schutzort(gemerkt: Option<&Path>, benutzerverzeichnis: Option<&Path>) -> Option<Heimordner> {
     match gemerkt {

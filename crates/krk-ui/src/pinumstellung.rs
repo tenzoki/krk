@@ -33,7 +33,8 @@
 //! Faeden schrieben sonst dieselbe Nachbardatei. Die Orte des Registers sind
 //! aufgeloest, die Datei des Notizordners ist es womoeglich nicht, und deshalb
 //! loest [`gruppe_fahren`] sie auf dem Faden auf und ueberlaesst sie der Gruppe,
-//! die sie unter ihrem aufgeloesten Pfad fuehrt.
+//! die sie unter ihrem aufgeloesten Pfad fuehrt. Verglichen werden Pfade:
+//! dieselbe Datei ueber zwei Einhaengepunkte sieht die Einteilung nicht.
 //!
 //! # Was dieses Modul nicht tut
 //!
