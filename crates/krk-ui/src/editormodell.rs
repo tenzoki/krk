@@ -5293,15 +5293,22 @@ mod tests {
         assert_eq!(beide(concat!("Chiffrat", "(")), 2);
         assert!(weg.contains(concat!("pub struct Chiffrat", "(Vec<u8>);")));
         let verschliessen = rumpf_von(&weg, concat!("pub fn verschliessen(stand", ": &str"));
-        assert!(verschliessen.contains(concat!("Ok(Chiffrat", "(bytes))")));
         let form = verschliessen
             .find(concat!("datei::sicherungs", "form(stand)"))
             .expect("die Sicherungsform zuerst");
-        let tresor = verschliessen
-            .find(concat!("tresor::", "verschliessen("))
-            .expect("verschlossen wird im Tresor");
-        assert!(form < tresor);
+        let bau = verschliessen
+            .find(concat!("Self::", "bauen("))
+            .expect("gebaut wird an der einen Stelle");
+        assert!(form < bau);
+        // Der eine Bau, privat, mit zwei Eingaengen: der Stand des Editors
+        // darueber und unveraenderte Bytes beim Umstellen auf die gemeinsame
+        // PIN.
+        assert!(!weg.contains(concat!("pub fn ", "bauen(klartext")));
+        let bauen = rumpf_von(&weg, concat!("fn bauen(klartext", ": &[u8]"));
+        assert!(bauen.contains(concat!("tresor::", "verschliessen(")));
+        assert!(bauen.contains(concat!("Ok(Chiffrat", "(bytes))")));
         assert_eq!(beide(concat!("tresor::", "verschliessen(")), 1);
+        assert_eq!(weg.matches(concat!("Self::", "bauen(")).count(), 2);
 
         // Die Rufer von `Chiffrat::schreiben`, mit Namen: in der Kiste allein
         // die drei Wege dieses Modells.
@@ -5316,27 +5323,31 @@ mod tests {
             })
             .filter(|(_, zahl)| *zahl > 0)
             .collect();
-        // Seit dem 261016 dazu genau einer in `tresorweg.rs`, und zwar in
-        // `anhaengen`, dem Schreibgang von „Verbinden…“ (Akzeptanz (5) von
-        // Schritt 7 des Plans der sechs Felder).
+        // Seit dem 261016 dazu in `tresorweg.rs` `anhaengen`, der Schreibgang
+        // von „Verbinden…“ (Akzeptanz (5) von Schritt 7 des Plans der sechs
+        // Felder), und seit der gemeinsamen PIN die zwei Wege, die eine Datei
+        // unter einen anderen Schluessel bringen.
         assert_eq!(
             rufer,
             [
                 ("krk-ui/src/editormodell.rs".to_owned(), 3),
-                ("krk-ui/src/tresorweg.rs".to_owned(), 1)
+                ("krk-ui/src/tresorweg.rs".to_owned(), 3)
             ]
         );
         // Eine freie Funktion endet auf `}` in Spalte 0, nicht auf der
         // Einrueckung einer Methode wie bei `rumpf_von`.
-        let anhaengen = weg
-            .split_once(concat!("pub fn ", "anhaengen("))
-            .and_then(|(_, rest)| rest.split_once("\n}\n"))
-            .map(|(rumpf, _)| rumpf)
-            .expect("anhaengen steht in tresorweg.rs");
-        assert!(
-            anhaengen.contains(schreibruf),
-            "der eine Rufer in tresorweg.rs ist nicht anhaengen"
-        );
+        for name in [
+            concat!("pub fn ", "anhaengen("),
+            concat!("pub fn ", "umstellen("),
+            concat!("pub fn ", "umstellung_fahren("),
+        ] {
+            let rumpf = weg
+                .split_once(name)
+                .and_then(|(_, rest)| rest.split_once("\n}\n"))
+                .map(|(rumpf, _)| rumpf)
+                .unwrap_or_else(|| panic!("{name} steht nicht in tresorweg.rs"));
+            assert_eq!(rumpf.matches(schreibruf).count(), 1, "{name}");
+        }
         for name in [
             concat!("pub fn sichern", "(&mut self)"),
             concat!("pub fn ueberschreiben", "(&mut self)"),
