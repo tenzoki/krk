@@ -443,6 +443,14 @@ impl Kopf {
         &self.nonce
     }
 
+    /// Ob die Datei dieses Kopfes mit genau diesem Schluessel geschrieben sein
+    /// kann: Salz und Parameter sind dieselben. Ob er sie oeffnet, sagt allein
+    /// die Pruefung des Verfahrens.
+    #[must_use]
+    pub fn gehoert_zu(&self, schluessel: &Schluessel) -> bool {
+        self.salz == schluessel.salz && self.parameter == schluessel.parameter
+    }
+
     fn bytes(&self) -> [u8; KOPFLAENGE] {
         let mut kopf = [0u8; KOPFLAENGE];
         kopf[..6].copy_from_slice(&KENNUNG);
@@ -662,7 +670,7 @@ pub fn oeffnen(bytes: &[u8], pin: &Pin) -> Result<Geoeffnet, Oeffnungsfehler> {
 #[must_use = "traegt den Klartext oder die eine Meldung; fallengelassen oeffnet sich nichts"]
 pub fn oeffnen_mit(bytes: &[u8], schluessel: &Schluessel) -> Result<Vec<u8>, Oeffnungsfehler> {
     let kopf = Kopf::lesen(bytes).map_err(Oeffnungsfehler::KopfBeschaedigt)?;
-    if kopf.salz != schluessel.salz || kopf.parameter != schluessel.parameter {
+    if !kopf.gehoert_zu(schluessel) {
         return Err(Oeffnungsfehler::PinFalschOderVeraendert);
     }
     entschluesseln(bytes, &kopf, schluessel)

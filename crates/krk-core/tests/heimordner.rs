@@ -38,6 +38,11 @@ use krk_core::heimordner::eintraege::{
     Abweisung, Aufgaben, Kopfzeile, Notiz, Notizen, Richtung, aufgabe_in_grundform, aufgaben,
     aufgabenzeile, ist_themenzeile, kopfzeile, notizen, ueberschrift_mit_text, ueberschriftzeile,
 };
+use krk_core::heimordner::gemeinsam::{
+    Abweisungsgrund, Bezug, Bezugsabweisung, Bezugshindernis, Blattform, Dateilage, Gemeinsamkeit,
+    Notizdateibefund, Oeffnungsfall, PRUEFSTUECKLAENGE, Pruefstueck, Pruefstueckschaden,
+    oeffnungsfall,
+};
 use krk_core::heimordner::ort::{
     Notizort, Ortsfehler, abweisungssatz, gehaltene_notizdatei, im_ablageordner, notizort,
     ort_lesen, ortswechsel, schon_der_ort, schreibform, schutzort, startzeile, wahlsatz,
@@ -45,8 +50,8 @@ use krk_core::heimordner::ort::{
 };
 use krk_core::heimordner::schluesselmerker::{GUELTIGKEIT, Schluesselmerker};
 use krk_core::heimordner::tresor::{
-    self, FORMATVERSION, KOPFLAENGE, Kopf, Kopfschaden, Oeffnungsfehler, Parameter, Pin, Pinfehler,
-    SALZLAENGE, Schluessel,
+    self, FORMATVERSION, KOPFLAENGE, Kopf, Kopfschaden, Oeffnungsfehler, Oeffnungsmittel,
+    Parameter, Pin, Pinfehler, SALZLAENGE, Schluessel,
 };
 use krk_core::heimordner::verbindung::{
     Protokoll, Verbindungsziel, Weg, Zielfehler, protokoll_pruefen, verbindungsziel,
@@ -3333,6 +3338,571 @@ fn argon2_parameter_auf_dem_referenzgeraet_messen() {
             "argon2id m={speicher_mib} MiB t={durchlaeufe} p=1: Median {:.3} s (min {:.3}, max {:.3})",
             zeiten[2], zeiten[0], zeiten[4]
         );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Die gemeinsame PIN jeder secrets.txt (Schritt 2 des Plans
+// `261215-1945-plan-jede-secrets-txt-hinter-einer-gemeinsamen-pin.md`)
+// ---------------------------------------------------------------------------
+
+/// Die gemeinsame PIN dieser Proben; `kleiner_schluessel(GEMEINSAME)` ist der
+/// gemeinsame Schluessel.
+const GEMEINSAME: &str = "0417";
+
+/// Ein Schluessel mit eigenem Salz, wie ihn eine andere Festlegung ergibt.
+fn schluessel_mit_salz(ziffern: &str, salz: u8) -> Schluessel {
+    tresor::schluessel_ableiten(&pin(ziffern), &[salz; SALZLAENGE], klein()).expect("Ableitung")
+}
+
+/// Eine `secrets.txt` mit dem bekannten Eintrag.
+fn verschlossen(schluessel: &Schluessel) -> Vec<u8> {
+    tresor::verschliessen(BEKANNTER_EINTRAG.as_bytes(), schluessel).expect("verschliessen")
+}
+
+fn pruefstueck() -> Pruefstueck {
+    Pruefstueck::aus_schluessel(&kleiner_schluessel(GEMEINSAME)).expect("Pruefstueck")
+}
+
+fn mit_pin(ziffern: &str) -> Oeffnungsmittel {
+    Oeffnungsmittel::Pin(pin(ziffern))
+}
+
+fn gelesen(bytes: &[u8]) -> Notizdateibefund {
+    Notizdateibefund::Gelesen(bytes.to_vec().into())
+}
+
+/// Beide Fragen hintereinander am Pruefstueck, wie ein Rufer sie stellt.
+fn am_pruefstueck(mittel: &Oeffnungsmittel, datei: &[u8], ist_notizdatei: bool) -> Oeffnungsfall {
+    let antwort = Bezug::Pruefstueck(pruefstueck())
+        .fragen(mittel)
+        .expect("das Pruefstueck antwortet");
+    oeffnungsfall(antwort, mittel, datei, ist_notizdatei)
+}
+
+/// Haelt, dass die Datei offen ist, unter dem gemeinsamen Schluessel, und
+/// liefert, wovon sie umzustellen ist.
+#[track_caller]
+fn offen(fall: Oeffnungsfall, inhalt: &str, erwartet: &Schluessel) -> Option<Schluessel> {
+    match fall {
+        Oeffnungsfall::Oeffnet {
+            klartext,
+            gemeinsamer,
+            umstellen_von,
+        } => {
+            assert_eq!(klartext.as_slice(), inhalt.as_bytes());
+            assert_eq!(&gemeinsamer, erwartet);
+            umstellen_von
+        }
+        anderer => panic!("nicht offen: {anderer:?}"),
+    }
+}
+
+#[track_caller]
+fn abgewiesen(fall: Oeffnungsfall) -> Abweisungsgrund {
+    match fall {
+        Oeffnungsfall::Abgewiesen(grund) => grund,
+        anderer => panic!("nicht abgewiesen: {anderer:?}"),
+    }
+}
+
+const PIN_FALSCH: Abweisungsgrund =
+    Abweisungsgrund::Datei(Oeffnungsfehler::PinFalschOderVeraendert);
+
+/// Das Pruefstueck antwortet fuer PIN und Schluessel und uebersteht die
+/// Hexform, auch in Grossbuchstaben.
+#[test]
+fn das_pruefstueck_prueft_pin_und_schluessel_und_uebersteht_die_hexform() {
+    let schluessel = kleiner_schluessel(GEMEINSAME);
+    let stueck = pruefstueck();
+    let hex = stueck.als_hex();
+    assert_eq!(hex.len(), 2 * PRUEFSTUECKLAENGE);
+    assert!(hex.starts_with("4b524b534543"), "{hex}");
+    assert_eq!(Pruefstueck::aus_hex(&hex), Ok(stueck.clone()));
+    let zurueck = Pruefstueck::aus_hex(&hex.to_uppercase()).expect("Grossbuchstaben");
+
+    assert_eq!(
+        zurueck.schluessel_aus(&pin(GEMEINSAME)),
+        Ok(schluessel.clone())
+    );
+    assert_eq!(
+        zurueck.schluessel_aus(&pin("0418")),
+        Err(Oeffnungsfehler::PinFalschOderVeraendert)
+    );
+    assert!(zurueck.oeffnet_mit(&schluessel));
+    assert!(!zurueck.oeffnet_mit(&kleiner_schluessel("0418")));
+    assert!(!zurueck.oeffnet_mit(&schluessel_mit_salz(GEMEINSAME, 4)));
+}
+
+/// Ein veraendertes Pruefstueck aus der Ablage wird abgewiesen, bevor jemand
+/// damit ableitet, an denselben Grenzen wie der Kopf einer `secrets.txt`; ein
+/// veraendertes Byte dahinter laesst keine PIN mehr gelten.
+#[test]
+fn ein_veraendertes_pruefstueck_wird_vor_jeder_ableitung_abgewiesen() {
+    let hex = pruefstueck().als_hex();
+    let mit = |stelle: usize, bytes: &[u8]| {
+        let ersatz: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+        let mut kopie = hex.clone();
+        kopie.replace_range(2 * stelle..2 * stelle + ersatz.len(), &ersatz);
+        kopie
+    };
+    let kopf = Pruefstueckschaden::Kopf;
+    let faelle = [
+        (String::new(), Pruefstueckschaden::FalscheLaenge),
+        (hex[2..].to_owned(), Pruefstueckschaden::FalscheLaenge),
+        (format!("{hex}00"), Pruefstueckschaden::FalscheLaenge),
+        (format!("{}zz", &hex[2..]), Pruefstueckschaden::KeinHex),
+        (format!("{}+1", &hex[2..]), Pruefstueckschaden::KeinHex),
+        (format!("{}é", &hex[2..]), Pruefstueckschaden::KeinHex),
+        (mit(0, b"X"), kopf(Kopfschaden::FalscheKennung)),
+        (mit(6, &[2]), kopf(Kopfschaden::UnbekannteVersion(2))),
+        (mit(7, &[2]), kopf(Kopfschaden::UnbekannteAbleitung(2))),
+        (
+            mit(8, &u32::MAX.to_le_bytes()),
+            kopf(Kopfschaden::UngueltigeParameter),
+        ),
+        (
+            mit(12, &u32::MAX.to_le_bytes()),
+            kopf(Kopfschaden::UngueltigeParameter),
+        ),
+        (
+            mit(16, &0u32.to_le_bytes()),
+            kopf(Kopfschaden::UngueltigeParameter),
+        ),
+    ];
+    for (text, schaden) in faelle {
+        assert_eq!(Pruefstueck::aus_hex(&text), Err(schaden), "{text}");
+    }
+
+    let letztes = u8::from_str_radix(&hex[hex.len() - 2..], 16).expect("Hex") ^ 1;
+    let gekippt = Pruefstueck::aus_hex(&mit(PRUEFSTUECKLAENGE - 1, &[letztes])).expect("Kopf heil");
+    assert!(!gekippt.oeffnet_mit(&kleiner_schluessel(GEMEINSAME)));
+    assert_eq!(
+        Bezug::Pruefstueck(gekippt).fragen(&mit_pin(GEMEINSAME)),
+        Ok(Gemeinsamkeit::Nein)
+    );
+}
+
+/// Null Bytes sind leer, ohne Kennung ist es Klartext, und alles mit Kennung
+/// ist Chiffrat, auch mit beschaedigtem oder abgeschnittenem Kopf.
+#[test]
+fn die_dateilage_haelt_eine_beschaedigte_datei_nie_fuer_klartext() {
+    let datei = verschlossen(&kleiner_schluessel(GEMEINSAME));
+    let mit = |stelle: usize, byte: u8| {
+        let mut kopie = datei.clone();
+        kopie[stelle] = byte;
+        kopie
+    };
+    for (bytes, lage) in [
+        (Vec::new(), Dateilage::Leer),
+        (b"\n".to_vec(), Dateilage::Klartext),
+        (BEKANNTER_EINTRAG.into(), Dateilage::Klartext),
+        (b"KRKSEX".to_vec(), Dateilage::Klartext),
+        (b"KRK".to_vec(), Dateilage::Chiffrat),
+        (b"KRKSEC".to_vec(), Dateilage::Chiffrat),
+        (datei[..KOPFLAENGE].to_vec(), Dateilage::Chiffrat),
+        (datei.clone(), Dateilage::Chiffrat),
+        (mit(6, 9), Dateilage::Chiffrat),
+        (mit(7, 9), Dateilage::Chiffrat),
+        (mit(19, 9), Dateilage::Chiffrat),
+    ] {
+        assert_eq!(Dateilage::aus_anfang(&bytes), lage, "{bytes:?}");
+    }
+}
+
+/// Erste Tabelle, Zeile 1: steht das Pruefstueck, ist es der Bezug, und die
+/// Datei im Notizordner wird nicht einmal gefragt.
+#[test]
+fn bezug_zeile_1_ein_stehendes_pruefstueck_gilt_ohne_blick_in_den_notizordner() {
+    let stueck = pruefstueck();
+    let bezug = Bezug::bestimmen(Some(stueck.clone()), || {
+        panic!("der Notizordner ist gefragt")
+    });
+    assert_eq!(bezug, Bezug::Pruefstueck(stueck));
+    assert_eq!(bezug.blattform(), Blattform::Eingeben);
+    assert!(!bezug.pruefstueck_fehlt());
+    assert_eq!(
+        bezug.fragen(&mit_pin(GEMEINSAME)),
+        Ok(Gemeinsamkeit::Ja(kleiner_schluessel(GEMEINSAME)))
+    );
+    assert_eq!(bezug.fragen(&mit_pin("0418")), Ok(Gemeinsamkeit::Nein));
+}
+
+/// Erste Tabelle, Zeile 2: ohne Pruefstueck ist die verschlossene Datei im
+/// Notizordner der Bezug, und ihr Schluessel wird der gemeinsame.
+#[test]
+fn bezug_zeile_2_ohne_pruefstueck_gilt_die_datei_im_notizordner() {
+    let notiz = schluessel_mit_salz("2468", 7);
+    let bezug = Bezug::bestimmen(None, || gelesen(&verschlossen(&notiz)));
+    assert!(matches!(bezug, Bezug::Notizdatei(_)), "{bezug:?}");
+    assert_eq!(bezug.blattform(), Blattform::Eingeben);
+    assert!(bezug.pruefstueck_fehlt());
+    assert_eq!(
+        bezug.fragen(&mit_pin("2468")),
+        Ok(Gemeinsamkeit::Ja(notiz.clone()))
+    );
+    assert_eq!(bezug.fragen(&mit_pin("2469")), Ok(Gemeinsamkeit::Nein));
+    // Ein gemerkter Schluessel gilt allein am Pruefstueck.
+    assert_eq!(
+        bezug.fragen(&Oeffnungsmittel::Schluessel(notiz)),
+        Ok(Gemeinsamkeit::Nein)
+    );
+}
+
+/// Erste Tabelle, Zeile 3: fehlt die Datei im Notizordner, ist sie leer oder
+/// Klartext, gibt es keinen Bezug, und die PIN wird festgelegt.
+#[test]
+fn bezug_zeile_3_ohne_jeden_bezug_wird_festgelegt() {
+    for befund in [
+        Notizdateibefund::Fehlt,
+        gelesen(b""),
+        gelesen(BEKANNTER_EINTRAG.as_bytes()),
+    ] {
+        let name = format!("{befund:?}");
+        let bezug = Bezug::bestimmen(None, || befund);
+        assert_eq!(bezug, Bezug::Keiner, "{name}");
+        assert_eq!(bezug.blattform(), Blattform::Festlegen);
+        assert!(bezug.pruefstueck_fehlt());
+        for mittel in [
+            mit_pin(GEMEINSAME),
+            Oeffnungsmittel::Schluessel(kleiner_schluessel(GEMEINSAME)),
+        ] {
+            assert_eq!(bezug.fragen(&mittel), Err(Bezugsabweisung::ErstFestlegen));
+        }
+    }
+}
+
+/// Erste Tabelle, Zeile 4: laesst sich die Datei im Notizordner nicht
+/// befragen, ist der Bezug unbestimmt, und festgelegt wird nichts.
+#[test]
+fn bezug_zeile_4_ein_unbestimmter_bezug_weist_mit_dem_grund_ab() {
+    let datei = verschlossen(&kleiner_schluessel(GEMEINSAME));
+    let mut fremde_version = datei.clone();
+    fremde_version[6] = 2;
+    for (befund, hindernis) in [
+        (
+            Notizdateibefund::NichtErreichbar,
+            Bezugshindernis::NichtErreichbar,
+        ),
+        (
+            Notizdateibefund::NichtLesbar("keine Rechte".to_owned()),
+            Bezugshindernis::NichtLesbar("keine Rechte".to_owned()),
+        ),
+        (
+            gelesen(&datei[..KOPFLAENGE - 1]),
+            Bezugshindernis::KopfBeschaedigt(Kopfschaden::Abgeschnitten),
+        ),
+        (
+            gelesen(&fremde_version),
+            Bezugshindernis::KopfBeschaedigt(Kopfschaden::UnbekannteVersion(2)),
+        ),
+    ] {
+        let bezug = Bezug::bestimmen(None, || befund);
+        assert_eq!(bezug.blattform(), Blattform::Abweisen(&hindernis));
+        assert_eq!(
+            bezug.fragen(&mit_pin(GEMEINSAME)),
+            Err(Bezugsabweisung::Unbestimmt(hindernis.clone()))
+        );
+        assert_eq!(bezug, Bezug::Unbestimmt(hindernis));
+    }
+}
+
+/// Zweite Tabelle, Zeile 1: die gemeinsame PIN oeffnet. Mit dem gemeinsamen
+/// Salz ist nichts umzustellen, mit einem anderen reist der Schluessel mit,
+/// unter dem die Datei heute liegt.
+#[test]
+fn oeffnen_zeile_1_die_gemeinsame_pin_oeffnet_und_stellt_fremdes_salz_um() {
+    let gemeinsamer = kleiner_schluessel(GEMEINSAME);
+    let andere = schluessel_mit_salz(GEMEINSAME, 9);
+    for ist_notizdatei in [false, true] {
+        let fall = am_pruefstueck(
+            &mit_pin(GEMEINSAME),
+            &verschlossen(&gemeinsamer),
+            ist_notizdatei,
+        );
+        assert_eq!(offen(fall, BEKANNTER_EINTRAG, &gemeinsamer), None);
+
+        let fall = am_pruefstueck(&mit_pin(GEMEINSAME), &verschlossen(&andere), ist_notizdatei);
+        assert_eq!(
+            offen(fall, BEKANNTER_EINTRAG, &gemeinsamer),
+            Some(andere.clone())
+        );
+    }
+}
+
+/// Zweite Tabelle, Zeile 2: die gemeinsame PIN oeffnet die Datei nicht, also
+/// wird nach der frueheren gefragt, auch im Notizordner.
+#[test]
+fn oeffnen_zeile_2_eine_datei_mit_frueherer_pin_fragt_nach_ihr() {
+    let datei = verschlossen(&schluessel_mit_salz("1111", 9));
+    for ist_notizdatei in [false, true] {
+        match am_pruefstueck(&mit_pin(GEMEINSAME), &datei, ist_notizdatei) {
+            Oeffnungsfall::FruehereErfragen { gemeinsamer } => {
+                assert_eq!(gemeinsamer, kleiner_schluessel(GEMEINSAME));
+            }
+            anderer => panic!("{anderer:?}"),
+        }
+    }
+}
+
+/// Zweite Tabelle, Zeile 3: eine andere PIN oeffnet die Datei, also wird nach
+/// der gemeinsamen gefragt.
+#[test]
+fn oeffnen_zeile_3_eine_fremde_pin_fragt_nach_der_gemeinsamen() {
+    let fremder = schluessel_mit_salz("1111", 9);
+    match am_pruefstueck(&mit_pin("1111"), &verschlossen(&fremder), false) {
+        Oeffnungsfall::GemeinsameErfragen { umstellen_von } => assert_eq!(umstellen_von, fremder),
+        anderer => panic!("{anderer:?}"),
+    }
+}
+
+/// Zweite Tabelle, Zeile 3 an der Datei im Notizordner: sie fuehrt, und ihr
+/// Schluessel wird der gemeinsame.
+#[test]
+fn oeffnen_zeile_3_die_datei_im_notizordner_fuehrt() {
+    let fremder = schluessel_mit_salz("1111", 9);
+    match am_pruefstueck(&mit_pin("1111"), &verschlossen(&fremder), true) {
+        Oeffnungsfall::NotizordnerFuehrt {
+            klartext,
+            gemeinsamer,
+        } => {
+            assert_eq!(klartext.as_slice(), BEKANNTER_EINTRAG.as_bytes());
+            assert_eq!(gemeinsamer, fremder);
+        }
+        anderer => panic!("{anderer:?}"),
+    }
+}
+
+/// Zweite Tabelle, Zeile 4: weder die gemeinsame noch die der Datei.
+#[test]
+fn oeffnen_zeile_4_eine_falsche_pin_wird_abgewiesen() {
+    for datei in [
+        verschlossen(&kleiner_schluessel(GEMEINSAME)),
+        verschlossen(&schluessel_mit_salz("1111", 9)),
+    ] {
+        for ist_notizdatei in [false, true] {
+            let fall = am_pruefstueck(&mit_pin("2222"), &datei, ist_notizdatei);
+            assert_eq!(abgewiesen(fall), PIN_FALSCH);
+        }
+    }
+}
+
+/// Ohne Pruefstueck entscheidet die Datei im Notizordner auch fuer eine Datei
+/// anderswo.
+#[test]
+fn die_datei_im_notizordner_entscheidet_als_bezug_fuer_eine_andere_datei() {
+    let notiz = schluessel_mit_salz("2468", 7);
+    let bezug = Bezug::bestimmen(None, || gelesen(&verschlossen(&notiz)));
+    let andere = schluessel_mit_salz("2468", 8);
+    let fremde = schluessel_mit_salz("1111", 9);
+
+    let mittel = mit_pin("2468");
+    let antwort = bezug.fragen(&mittel).expect("Antwort");
+    let fall = oeffnungsfall(antwort, &mittel, &verschlossen(&andere), false);
+    assert_eq!(offen(fall, BEKANNTER_EINTRAG, &notiz), Some(andere));
+
+    let mittel = mit_pin("1111");
+    let antwort = bezug.fragen(&mittel).expect("Antwort");
+    let fall = oeffnungsfall(antwort, &mittel, &verschlossen(&fremde), false);
+    assert!(
+        matches!(fall, Oeffnungsfall::GemeinsameErfragen { .. }),
+        "{fall:?}"
+    );
+}
+
+/// Nach dem Festlegen ist die neue PIN die gemeinsame: eine schon
+/// verschlossene Datei mit derselben PIN wird umgestellt, eine mit einer
+/// anderen fragt nach der frueheren.
+#[test]
+fn nach_dem_festlegen_gelten_dieselben_zeilen() {
+    let neuer = kleiner_schluessel(GEMEINSAME);
+    let ja = || Gemeinsamkeit::Ja(neuer.clone());
+    let mittel = mit_pin(GEMEINSAME);
+    let gleiche = schluessel_mit_salz(GEMEINSAME, 9);
+
+    let fall = oeffnungsfall(ja(), &mittel, &verschlossen(&gleiche), false);
+    assert_eq!(offen(fall, BEKANNTER_EINTRAG, &neuer), Some(gleiche));
+    let fremd = verschlossen(&schluessel_mit_salz("1111", 9));
+    let fall = oeffnungsfall(ja(), &mittel, &fremd, false);
+    assert!(
+        matches!(fall, Oeffnungsfall::FruehereErfragen { .. }),
+        "{fall:?}"
+    );
+}
+
+/// Ein gemerkter Schluessel gilt, wenn er das Pruefstueck oeffnet. Oeffnet er
+/// die Datei dann nicht, entscheidet das Salz; an der Datei im Notizordner
+/// faellt er.
+#[test]
+fn ein_gemerkter_schluessel_gilt_am_pruefstueck_und_faellt_im_notizordner() {
+    let gemeinsamer = kleiner_schluessel(GEMEINSAME);
+    let mittel = Oeffnungsmittel::Schluessel(gemeinsamer.clone());
+    let datei = verschlossen(&gemeinsamer);
+    let fremdes_salz = verschlossen(&schluessel_mit_salz(GEMEINSAME, 9));
+    let mut veraendert = datei.clone();
+    veraendert[KOPFLAENGE] ^= 1;
+
+    for ist_notizdatei in [false, true] {
+        let fall = am_pruefstueck(&mittel, &datei, ist_notizdatei);
+        assert_eq!(offen(fall, BEKANNTER_EINTRAG, &gemeinsamer), None);
+    }
+
+    let fall = am_pruefstueck(&mittel, &fremdes_salz, false);
+    assert!(
+        matches!(fall, Oeffnungsfall::FruehereErfragen { .. }),
+        "{fall:?}"
+    );
+    assert_eq!(
+        abgewiesen(am_pruefstueck(&mittel, &veraendert, false)),
+        Abweisungsgrund::DateiVeraendert
+    );
+    for im_notizordner in [&fremdes_salz, &veraendert] {
+        assert_eq!(
+            abgewiesen(am_pruefstueck(&mittel, im_notizordner, true)),
+            Abweisungsgrund::SchluesselFaellt
+        );
+    }
+
+    // Ein Schluessel, der das Pruefstueck nicht oeffnet, faellt, auch wenn er
+    // die Datei oeffnete.
+    let alter = schluessel_mit_salz("1111", 9);
+    for ist_notizdatei in [false, true] {
+        let fall = am_pruefstueck(
+            &Oeffnungsmittel::Schluessel(alter.clone()),
+            &verschlossen(&alter),
+            ist_notizdatei,
+        );
+        assert_eq!(abgewiesen(fall), Abweisungsgrund::SchluesselFaellt);
+    }
+}
+
+/// Eine leere Datei bekommt den gemeinsamen Schluessel, mit PIN und mit
+/// gemerktem Schluessel; eine andere PIN legt auch im Notizordner keine zweite
+/// fest.
+#[test]
+fn eine_leere_datei_bekommt_den_gemeinsamen_schluessel_und_keine_zweite_pin() {
+    let gemeinsamer = kleiner_schluessel(GEMEINSAME);
+    for ist_notizdatei in [false, true] {
+        for mittel in [
+            mit_pin(GEMEINSAME),
+            Oeffnungsmittel::Schluessel(gemeinsamer.clone()),
+        ] {
+            let fall = am_pruefstueck(&mittel, b"", ist_notizdatei);
+            assert_eq!(offen(fall, "", &gemeinsamer), None);
+        }
+        let fall = am_pruefstueck(&mit_pin("2222"), b"", ist_notizdatei);
+        assert_eq!(abgewiesen(fall), PIN_FALSCH);
+    }
+}
+
+/// Keine PIN oeffnet Klartext, einen beschaedigten Kopf oder ein veraendertes
+/// Chiffrat unter dem gemeinsamen Salz; nach einer weiteren wird deshalb nicht
+/// gefragt.
+#[test]
+fn was_keine_pin_oeffnet_fragt_nach_keiner_weiteren() {
+    let datei = verschlossen(&kleiner_schluessel(GEMEINSAME));
+    let mut version = datei.clone();
+    version[6] = 2;
+    for ziffern in [GEMEINSAME, "2222"] {
+        for (bytes, schaden) in [
+            (BEKANNTER_EINTRAG.as_bytes(), Kopfschaden::FalscheKennung),
+            (&datei[..KOPFLAENGE - 1], Kopfschaden::Abgeschnitten),
+            (&version, Kopfschaden::UnbekannteVersion(2)),
+        ] {
+            assert_eq!(
+                abgewiesen(am_pruefstueck(&mit_pin(ziffern), bytes, false)),
+                Abweisungsgrund::Datei(Oeffnungsfehler::KopfBeschaedigt(schaden))
+            );
+        }
+    }
+    let mut veraendert = datei;
+    veraendert[KOPFLAENGE] ^= 1;
+    for ist_notizdatei in [false, true] {
+        assert_eq!(
+            abgewiesen(am_pruefstueck(
+                &mit_pin(GEMEINSAME),
+                &veraendert,
+                ist_notizdatei
+            )),
+            Abweisungsgrund::DateiVeraendert
+        );
+    }
+}
+
+/// Ein Schluessel aus einer Ableitung oeffnet zwei Dateien, die sich in der
+/// Nonce unterscheiden.
+#[test]
+fn ein_schluessel_oeffnet_zwei_dateien_mit_zwei_nonces() {
+    let Ok(Gemeinsamkeit::Ja(schluessel)) =
+        Bezug::Pruefstueck(pruefstueck()).fragen(&mit_pin(GEMEINSAME))
+    else {
+        panic!("die gemeinsame PIN gilt nicht");
+    };
+    let inhalte = ["## Bank\n", "## Post\n"];
+    let dateien = inhalte.map(|inhalt| {
+        tresor::verschliessen(inhalt.as_bytes(), &schluessel).expect("verschliessen")
+    });
+    let [erste, zweite] = [&dateien[0], &dateien[1]].map(|d| Kopf::lesen(d).expect("Kopf"));
+    assert_ne!(erste.nonce(), zweite.nonce());
+    assert_eq!(erste.salz(), zweite.salz());
+
+    let mittel = Oeffnungsmittel::Schluessel(schluessel.clone());
+    for (datei, inhalt) in dateien.iter().zip(inhalte) {
+        let fall = am_pruefstueck(&mittel, datei, false);
+        assert_eq!(offen(fall, inhalt, &schluessel), None);
+    }
+}
+
+/// `Debug` zeigt weder Pruefstueck noch Dateiinhalt noch Schluesselbytes.
+#[test]
+fn debug_der_gemeinsamen_pin_zeigt_nichts_geheimes() {
+    let stueck = pruefstueck();
+    assert_eq!(
+        format!("{:?}", Bezug::Pruefstueck(stueck)),
+        "Pruefstueck(Pruefstueck(<76 Byte>))"
+    );
+    let klartext = gelesen(BEKANNTER_EINTRAG.as_bytes());
+    let laenge = BEKANNTER_EINTRAG.len();
+    assert_eq!(format!("{klartext:?}"), format!("Gelesen(<{laenge} Byte>)"));
+    let datei = verschlossen(&schluessel_mit_salz("1111", 9));
+    let bezug = Bezug::bestimmen(None, || gelesen(&datei));
+    assert_eq!(
+        format!("{bezug:?}"),
+        format!("Notizdatei(Notizchiffrat(<{} Byte>))", datei.len())
+    );
+    // Offen mit Umstellen und fuehrend: beide halten Klartext und Schluessel.
+    for (fall, schluesselzahl) in [
+        (
+            am_pruefstueck(
+                &mit_pin(GEMEINSAME),
+                &verschlossen(&schluessel_mit_salz(GEMEINSAME, 9)),
+                false,
+            ),
+            2,
+        ),
+        (am_pruefstueck(&mit_pin("1111"), &datei, true), 1),
+    ] {
+        let text = format!("{fall:?}");
+        assert!(
+            text.contains(&format!("klartext: <{laenge} Byte>")),
+            "{text}"
+        );
+        assert_eq!(text.matches("<32 Byte>").count(), schluesselzahl, "{text}");
+        assert!(!text.contains("GEHEIM"), "{text}");
+    }
+}
+
+/// Die Entscheidungen lesen weder Datei noch Uhr.
+#[test]
+fn die_gemeinsame_pin_liest_weder_datei_noch_uhr() {
+    let quelle = include_str!("../src/heimordner/gemeinsam.rs");
+    for zeile in quelle
+        .lines()
+        .filter(|zeile| !zeile.trim_start().starts_with("//"))
+    {
+        for nadel in ["fs::", "File", "Instant", "SystemTime", "wachzeit"] {
+            assert!(!zeile.contains(nadel), "`{nadel}` in: {zeile}");
+        }
     }
 }
 

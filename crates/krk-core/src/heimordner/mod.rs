@@ -30,7 +30,8 @@
 //! Anlegen von Ordner und Dateien steht in [`bereitstellen`], der Unterordner
 //! [`PROTOKOLLORDNER`] mit seiner Namensregel in [`protokoll`], das Dateiformat von `secrets.txt` mit Kopf,
 //! Ableitung und Verschluesselung in [`tresor`], der zehn Minuten gemerkte
-//! Schluessel dazu in [`schluesselmerker`], die Protokolle und Ziele einer
+//! Schluessel dazu in [`schluesselmerker`], die gemeinsame PIN jeder
+//! `secrets.txt` mit Pruefstueck und Oeffnungsfaellen in [`gemeinsam`], die Protokolle und Ziele einer
 //! Verbindung aus `secrets.txt` in [`verbindung`], das Lesen und Pruefen des
 //! eingestellten Orts in [`ort`].
 //!
@@ -116,6 +117,7 @@
 
 mod bereitstellen;
 pub mod eintraege;
+pub mod gemeinsam;
 pub mod ort;
 mod protokoll;
 pub mod schluesselmerker;
