@@ -7086,8 +7086,12 @@ impl Anwendungsdelegierter {
     /// oeffnet fuer das zweite Ziel weder Tab noch Blatt.
     fn notizordner_oeffnen(&self, ziel: Notizordnerziel) -> bool {
         let aktiv = self.ivars().modell.borrow().aktiv();
-        let Some(auftrag) = self.notizordnerauftrag(aktiv, ziel) else {
-            return true;
+        let auftrag = match self.notizordnerauftrag(ziel) {
+            Ok(auftrag) => auftrag,
+            Err(grund) => {
+                self.antwort_zeigen(aktiv, &grund);
+                return true;
+            }
         };
         self.ivars().notizordnerbefehle.neuer();
         let gefragt = self.notizordnerstand();
@@ -7244,27 +7248,17 @@ impl Anwendungsdelegierter {
     }
 
     /// Was die Schritte 1 und 2 von [`Self::notizordner_oeffnen`] brauchen, oder
-    /// `None`, nachdem der Grund in der Statuszeile von `seite` steht.
+    /// der Grund, den der Rufer zeigt.
     ///
-    /// **Gilt kein Ort**, nennt die Statuszeile den Grund aus
-    /// [`heimgriff::lage`], und angelegt wird nichts. **Kein Systemaufruf.**
-    fn notizordnerauftrag(
-        &self,
-        seite: Fensterseite,
-        ziel: Notizordnerziel,
-    ) -> Option<Notizordnerauftrag> {
+    /// **Gilt kein Ort**, ist es der aus [`heimgriff::lage`], und angelegt wird
+    /// nichts. **Kein Systemaufruf.**
+    fn notizordnerauftrag(&self, ziel: Notizordnerziel) -> Result<Notizordnerauftrag, String> {
         // **`lage` und nicht `lesen`**: gilt kein Ort, nennt F2 den Grund und
         // legt nichts an. Den Schutzort, den `lesen` dann liefert, darf F2
         // nicht sehen; an ihm anzulegen waere der stille Rueckfall, den H2
         // ausschliesst.
-        let heim = match heimgriff::lage(&self.ivars().heim) {
-            Ok(heim) => heim,
-            Err(fehler) => {
-                self.antwort_zeigen(seite, &fehler.meldung());
-                return None;
-            }
-        };
-        Some(Notizordnerauftrag { ziel, heim })
+        let heim = heimgriff::lage(&self.ivars().heim).map_err(|fehler| fehler.meldung())?;
+        Ok(Notizordnerauftrag { ziel, heim })
     }
 
     /// Die Schritte 1 und 2 von [`Self::notizordner_oeffnen`]: anlegen, was
@@ -7305,7 +7299,7 @@ impl Anwendungsdelegierter {
 
     /// [`Self::notizordner_erheben`] fuer „Verbinden…“, **auf dem Hauptfaden**:
     /// liefert den erneuerten Notizordner und die Saetze fuer die Statuszeile,
-    /// oder `None`, nachdem der Grund in der Statuszeile von `seite` steht.
+    /// oder den Grund, den der Rufer zeigt.
     ///
     /// **Ihr einziger Rufer steht hinter dem einen `stat(2)` von
     /// `verbindungsschluessel_holen`**: sie laeuft allein, wenn der geantwortet
@@ -7314,20 +7308,17 @@ impl Anwendungsdelegierter {
     /// wuerde sich hier allein lohnen, wenn auch jener `stat(2)` auf einem stuende.
     /// Die Probe `der_verbindungsweg_stellt_auf_dem_hauptfaden_nur_den_einen_stat`
     /// fuehrt sie als benannte Ausnahme.
-    fn notizordner_bereitstellen(&self, seite: Fensterseite) -> Option<(Heimordner, Vec<String>)> {
+    fn notizordner_bereitstellen(&self) -> Result<(Heimordner, Vec<String>), String> {
         // „Verbinden…“ oeffnet keinen Tab; das Ziel reist allein mit, weil
         // der Auftrag es traegt, und wird hier nicht gelesen.
-        let auftrag = self.notizordnerauftrag(seite, Notizordnerziel::Wurzel)?;
+        let auftrag = self.notizordnerauftrag(Notizordnerziel::Wurzel)?;
         let Notizordnerantwort { heim, ausgang, .. } = Self::notizordner_erheben(auftrag);
         let bereitstellung = match ausgang {
             Ok(bereitstellung) => bereitstellung,
-            Err(hindernis) => {
-                self.antwort_zeigen(seite, &hindernis.meldung(heim.anzeigename()));
-                return None;
-            }
+            Err(hindernis) => return Err(hindernis.meldung(heim.anzeigename())),
         };
         heimgriff::ersetzen(&self.ivars().heim, Notizlage::gilt(heim.clone()));
-        Some((heim, bereitstellung.meldungen()))
+        Ok((heim, bereitstellung.meldungen()))
     }
 
     /// Der Ablageordner, gegen den „Ort waehlen…“ einen gewaehlten Ort
@@ -11399,7 +11390,9 @@ impl Anwendungsdelegierter {
     ///
     /// **„Verbinden…“ zeigt sein Blatt mit allen Feldern wieder**, mit dem Grund
     /// darin. Er steht ausserdem in der Statuszeile, damit er nach „Abbrechen“
-    /// noch zu lesen ist.
+    /// noch zu lesen ist. **Jeder Ausgang ohne Eintrag geht diesen Weg**, auch
+    /// das gescheiterte Schreiben und ein anderer Vorgang an der Datei: keine
+    /// Eingabe faellt, bevor sie eingetragen ist oder der Nutzer abbricht.
     fn verbindung_abweisen(&self, vorhaben: &Verbindungsvorhaben, grund: &str) {
         match vorhaben {
             Verbindungsvorhaben::Herstellen { .. } => {
@@ -11408,11 +11401,35 @@ impl Anwendungsdelegierter {
             }
             Verbindungsvorhaben::Eintragen { seite, entwurf } => {
                 self.antwort_zeigen(*seite, grund);
-                if !self.blatt_steht() {
-                    self.verbindungsblatt_zeigen(*seite, entwurf, Some(grund));
-                }
+                let (seite, entwurf, grund) = (*seite, entwurf.clone(), grund.to_owned());
+                // Einen Durchlauf der Hauptschlange spaeter: der Anlass kann ein
+                // Blatt sein, das AppKit noch abbaut.
+                spaeter(move |selbst| {
+                    selbst.verbindungsblatt_wieder_zeigen(seite, entwurf, grund);
+                });
             }
         }
+    }
+
+    /// Zeigt das Blatt „Verbinden“ mit seinen Feldern wieder, sobald keines mehr
+    /// steht.
+    ///
+    /// Der Grund kommt womoeglich von einem Faden, also waehrend der Nutzer ein
+    /// anderes Blatt ausfuellt. Gefragt wird dann jede Sekunde wieder, aus
+    /// demselben Grund wie in [`Self::umstellungsblatt_zeigen`].
+    fn verbindungsblatt_wieder_zeigen(
+        &self,
+        seite: Fensterseite,
+        entwurf: Verbindungsentwurf,
+        grund: String,
+    ) {
+        if self.blatt_steht() {
+            spaeter_nach(std::time::Duration::from_secs(1), move |selbst| {
+                selbst.verbindungsblatt_wieder_zeigen(seite, entwurf, grund);
+            });
+            return;
+        }
+        self.verbindungsblatt_zeigen(seite, &entwurf, Some(&grund));
     }
 
     /// Startet den Faden `krk-verbinden` mit dem geprueften Schluessel; der Ausgang kommt in
@@ -11727,8 +11744,12 @@ impl Anwendungsdelegierter {
                 self.verbindung_abweisen(&vorhaben, &grund);
                 return;
             }
-            let Some((_, meldungen)) = self.notizordner_bereitstellen(seite) else {
-                return;
+            let meldungen = match self.notizordner_bereitstellen() {
+                Ok((_, meldungen)) => meldungen,
+                Err(grund) => {
+                    self.verbindung_abweisen(&vorhaben, &grund);
+                    return;
+                }
             };
             if !meldungen.is_empty() {
                 let antwort = meldungen.join("; ");
@@ -11756,6 +11777,9 @@ impl Anwendungsdelegierter {
     /// war es das von Anfang an nicht (`unter_der_gemeinsamen` ist `false`),
     /// schreibt der Gang allein in eine schon verschluesselte Datei, mit deren
     /// eigenem Schluessel, und nie in eine leere.
+    ///
+    /// Beginnt der Gang nicht, kommt das Blatt mit allen Feldern zurueck
+    /// ([`Self::verbindung_abweisen`]).
     fn verbindung_anhaengen(
         &self,
         seite: Fensterseite,
@@ -11764,8 +11788,11 @@ impl Anwendungsdelegierter {
         schluessel: Schluessel,
         unter_der_gemeinsamen: bool,
     ) {
+        let abweisen = |entwurf: Verbindungsentwurf, grund: &str| {
+            self.verbindung_abweisen(&Verbindungsvorhaben::Eintragen { seite, entwurf }, grund);
+        };
         if self.ivars().tresorgang.get() {
-            self.antwort_zeigen(seite, text(Text::VerbindungLaeuftSchon));
+            abweisen(entwurf, text(Text::VerbindungLaeuftSchon));
             return;
         }
         if let Some(sperre) = self
@@ -11774,7 +11801,7 @@ impl Anwendungsdelegierter {
             .get()
             .and_then(|editor| editor.schreibgang_gesperrt())
         {
-            self.antwort_zeigen(seite, sperre.meldung());
+            abweisen(entwurf, sperre.meldung());
             return;
         }
         let leer_erlaubt = unter_der_gemeinsamen
@@ -11792,6 +11819,8 @@ impl Anwendungsdelegierter {
         let name = entwurf.name.trim().to_owned();
         self.ivars().tresorgang.set(true);
         let zurueck = pfad.clone();
+        // Entsteht der Faden nicht, faellt der Entwurf mit seinem Block.
+        let abschrift = entwurf.clone();
         let gestartet = verbinden::anhaengen(
             pfad,
             entwurf,
@@ -11804,8 +11833,8 @@ impl Anwendungsdelegierter {
         if let Err(fehler) = gestartet {
             self.ivars().tresorgang.set(false);
             let grund = fehler.to_string();
-            self.antwort_zeigen(
-                seite,
+            abweisen(
+                abschrift,
                 &satz(
                     Text::VerbindenNichtEingetragen,
                     &[("name", &name), ("grund", &grund)],
@@ -11827,11 +11856,10 @@ impl Anwendungsdelegierter {
     /// fuehrt den Aufruf von `lesezeichen_aendern` in
     /// [`Self::verbindungsmarke_anlegen`] als zweite benannte Ausnahme neben
     /// [`Self::notizordner_bereitstellen`].
-    /// **Name vergeben**: das Blatt geht mit allen Feldern und dem Grund
-    /// wieder auf. **Schluessel passt nicht**: die Datei hat sich seit der
-    /// Pruefung der PIN geaendert, und der Weg beginnt mit allen Feldern neu.
-    /// **Jeder andere
-    /// Fehler** geht in die Statuszeile, und die Felder fallen.
+    /// **Name vergeben** und **jeder andere Fehler**, auch ein gescheitertes
+    /// Schreiben: das Blatt geht mit allen Feldern und dem Grund wieder auf.
+    /// **Schluessel passt nicht**: die Datei hat sich seit der Pruefung der PIN
+    /// geaendert, und der Weg beginnt mit allen Feldern neu.
     fn anhaengen_einziehen(
         mtm: MainThreadMarker,
         seite: Fensterseite,
@@ -11861,19 +11889,19 @@ impl Anwendungsdelegierter {
             }
             Anhaengausgang::NameVergeben => {
                 let grund = satz(Text::VerbindenNameVergeben, &[("name", &name)]);
-                selbst.verbindungsblatt_zeigen(seite, &entwurf, Some(&grund));
+                let vorhaben = Verbindungsvorhaben::Eintragen { seite, entwurf };
+                selbst.verbindung_abweisen(&vorhaben, &grund);
             }
             Anhaengausgang::SchluesselPasstNicht => {
                 selbst.verbindung_beginnen(pfad, Verbindungsvorhaben::Eintragen { seite, entwurf });
             }
             Anhaengausgang::Gescheitert(grund) => {
-                selbst.antwort_zeigen(
-                    seite,
-                    &satz(
-                        Text::VerbindenNichtEingetragen,
-                        &[("name", &name), ("grund", &grund)],
-                    ),
+                let grund = satz(
+                    Text::VerbindenNichtEingetragen,
+                    &[("name", &name), ("grund", &grund)],
                 );
+                let vorhaben = Verbindungsvorhaben::Eintragen { seite, entwurf };
+                selbst.verbindung_abweisen(&vorhaben, &grund);
             }
         }
     }
@@ -12978,11 +13006,7 @@ impl Anwendungsdelegierter {
                     let aktiv = self.ivars().modell.borrow().aktiv();
                     self.antwort_zeigen(aktiv, &grund);
                 }
-                // Einen Durchlauf spaeter, wie bei einem ueberholten Lauf.
-                Laufziel::Verbindung(vorhaben) => {
-                    let vorhaben = vorhaben.clone();
-                    spaeter(move |selbst| selbst.verbindung_abweisen(&vorhaben, &grund));
-                }
+                Laufziel::Verbindung(vorhaben) => self.verbindung_abweisen(vorhaben, &grund),
             }
             return true;
         }
@@ -12997,15 +13021,13 @@ impl Anwendungsdelegierter {
     ///
     /// Vor dem Editor ohne ein Wort: der letzte Befehl des Nutzers gilt
     /// inzwischen etwas anderem. Vor einer Verbindung sagt ein Satz es, und das
-    /// Blatt „Verbinden“ kommt mit seinen Feldern zurueck, einen Durchlauf der
-    /// Hauptschlange spaeter, weil der Anlass ein Blatt sein kann, das AppKit
-    /// noch abbaut.
+    /// Blatt „Verbinden“ kommt mit seinen Feldern zurueck.
     fn geheimnislauf_ueberholt(&self, lauf: Geheimnislauf) {
         match lauf.ziel {
             Laufziel::Editor(_) => {}
-            Laufziel::Verbindung(vorhaben) => spaeter(move |selbst| {
-                selbst.verbindung_abweisen(&vorhaben, text(Text::GeheimnisInzwischenGeaendert));
-            }),
+            Laufziel::Verbindung(vorhaben) => {
+                self.verbindung_abweisen(&vorhaben, text(Text::GeheimnisInzwischenGeaendert));
+            }
         }
     }
 
@@ -13020,9 +13042,8 @@ impl Anwendungsdelegierter {
                 }
                 true
             }
-            Laufziel::Verbindung(_) if self.ivars().tresorgang.get() => {
-                let aktiv = self.ivars().modell.borrow().aktiv();
-                self.antwort_zeigen(aktiv, text(Text::VerbindungLaeuftSchon));
+            Laufziel::Verbindung(vorhaben) if self.ivars().tresorgang.get() => {
+                self.verbindung_abweisen(vorhaben, text(Text::VerbindungLaeuftSchon));
                 false
             }
             Laufziel::Verbindung(_) => {
@@ -13257,21 +13278,27 @@ impl Anwendungsdelegierter {
     }
 
     /// Das Fenster fuer ein Blatt des Ganges; `None`, wenn jetzt keines aufgehen
-    /// darf, mit dem Satz dazu.
+    /// darf, mit dem Satz dazu; „Verbinden…“ bekommt dann sein Blatt zurueck.
     ///
     /// Der Bedarf kommt vom Faden und damit aus einer Luecke, in der der Nutzer
     /// ein Blatt geoeffnet haben kann; `beginSheet` reihte dieses dahinter ein,
     /// und sein Griff naehme dem sichtbaren den Abbruchweg.
-    fn fenster_fuer_geheimnisblatt(&self) -> Option<&Retained<NSWindow>> {
-        if self.tresorgang_haelt_auf() {
-            return None;
+    fn fenster_fuer_geheimnisblatt(&self, ziel: &Laufziel) -> Option<&Retained<NSWindow>> {
+        let grund = if self.tresorgang_haelt_auf() {
+            text(Text::EditorWartetAufTresorgang)
+        } else if self.blatt_steht() {
+            text(Text::BlattSteht)
+        } else {
+            return self.ivars().fenster.get();
+        };
+        match ziel {
+            Laufziel::Editor(_) => {
+                let aktiv = self.ivars().modell.borrow().aktiv();
+                self.antwort_zeigen(aktiv, grund);
+            }
+            Laufziel::Verbindung(vorhaben) => self.verbindung_abweisen(vorhaben, grund),
         }
-        if self.blatt_steht() {
-            let aktiv = self.ivars().modell.borrow().aktiv();
-            self.antwort_zeigen(aktiv, text(Text::BlattSteht));
-            return None;
-        }
-        self.ivars().fenster.get()
+        None
     }
 
     /// Fragt, ob eine Datei im Klartext verschluesselt werden darf.
@@ -13280,7 +13307,7 @@ impl Anwendungsdelegierter {
     /// ist vorbelegt. **Nein laesst die Datei zu und unveraendert**; der Gang
     /// faellt dann ohne Meldung, wie bei jedem abgebrochenen Blatt.
     fn verschluesseln_erfragen(&self, lauf: Geheimnislauf, weitere_namen: u64) {
-        let Some(fenster) = self.fenster_fuer_geheimnisblatt() else {
+        let Some(fenster) = self.fenster_fuer_geheimnisblatt(&lauf.ziel) else {
             return;
         };
         let name = lauf
@@ -13339,7 +13366,7 @@ impl Anwendungsdelegierter {
     /// abgebrochen wird ohne Meldung, wie bei jedem Eingabeblatt. Ob es nach
     /// einer falschen PIN wieder aufgeht, entscheidet der Gang.
     fn pin_erfragen(&self, lauf: Geheimnislauf, form: Pinform, frage: Pinfrage) {
-        let Some(fenster) = self.fenster_fuer_geheimnisblatt() else {
+        let Some(fenster) = self.fenster_fuer_geheimnisblatt(&lauf.ziel) else {
             return;
         };
         let schwach = objc2::rc::Weak::from_retained(&self.retain());
@@ -13530,7 +13557,8 @@ impl Anwendungsdelegierter {
     /// **Ein Beenden von KRK wartet auf diese Faeden nicht.** Jede Datei liegt
     /// dann ganz unter der alten oder ganz unter der neuen PIN, weil sie allein
     /// durch ein `rename` ersetzt wird; liegen bleiben kann die Nachbardatei mit
-    /// Chiffrat, und das naechste Schreiben raeumt sie ab.
+    /// Chiffrat, und ein Schreiben derselben Datei raeumt sie ab, sobald sie eine
+    /// Stunde alt ist (`atomar::LIEGEZEIT`).
     fn umstellung_beginnen(&self, schluessel: Pinschluessel) {
         let orte: Vec<PathBuf> =
             match self.im_register(|register| register.orte().map(Path::to_path_buf).collect()) {
@@ -17470,11 +17498,14 @@ mod notizordnerproben {
         let auftrag_ruf = f2
             .find(concat!("self.notizordner", "auftrag("))
             .expect("F2 holt den Auftrag");
+        let grund = f2
+            .find(concat!("self.antwort_", "zeigen(aktiv, &grund)"))
+            .expect("F2 nennt den Grund");
         let zurueck_f2 = f2.find("return true;").expect("F2 kehrt ohne Ort zurueck");
         let faden = f2
             .find(concat!("nebenfaden::befehl_", "fragen_lassen("))
             .expect("F2 stellt die Frage nicht auf den Faden");
-        assert!(auftrag_ruf < zurueck_f2 && zurueck_f2 < faden);
+        assert!(auftrag_ruf < grund && grund < zurueck_f2 && zurueck_f2 < faden);
         let auftrag = rumpf(&quelle, concat!("notizordner", "auftrag"));
         let stelle = |nadel: &str| {
             auftrag
@@ -17482,9 +17513,9 @@ mod notizordnerproben {
                 .unwrap_or_else(|| panic!("{nadel} steht nicht im Rumpf des Auftrags"))
         };
         let lage = stelle(concat!("heimgriff::", "lage("));
-        let fehler = stelle("Err(fehler) =>");
-        let zurueck = stelle("return None;");
-        assert!(lage < fehler && fehler < zurueck);
+        let zurueck = stelle(".map_err(|fehler| fehler.meldung())?;");
+        let gebaut = stelle(concat!("Ok(Notizordner", "auftrag {"));
+        assert!(lage < zurueck && zurueck < gebaut);
         assert!(
             !auftrag.contains(concat!("heimordner::bereit", "stellen(")),
             "der Auftrag legt selbst an"
@@ -19466,7 +19497,7 @@ mod kontextproben {
                 &[
                     concat!("tresorgang.", "set(false)"),
                     concat!("selbst.verbindungsmarke_", "anlegen(seite, &name)"),
-                    concat!("selbst.verbindungsblatt_", "zeigen("),
+                    concat!("selbst.verbindung_", "abweisen("),
                     concat!("selbst.verbindung_", "beginnen("),
                 ],
             ),
@@ -19512,7 +19543,7 @@ mod kontextproben {
         // Schlussdurchsicht 261016-0638).
         let blatt = rumpf(&datei, "pin_erfragen");
         let gangfrage = blatt
-            .find(concat!("self.fenster_fuer_", "geheimnisblatt()"))
+            .find(concat!("self.fenster_fuer_", "geheimnisblatt("))
             .expect("pin_erfragen fragt den laufenden Gang");
         let frage = rumpf(&datei, "fenster_fuer_geheimnisblatt");
         assert!(frage.contains(concat!("self.tresorgang_", "haelt_auf()")));
@@ -19624,6 +19655,7 @@ mod kontextproben {
             "verbindung_beginnen",
             "verbindung_aufnehmen",
             "verbindung_abweisen",
+            "verbindungsblatt_wieder_zeigen",
             "geheimnislauf_beginnen",
         ]
         .map(|name| (name.to_owned(), rumpf(&datei, name)))
@@ -19682,6 +19714,90 @@ mod kontextproben {
             ));
             assert_eq!(register, erwartet, "{name} fragt das Register");
         }
+    }
+
+    /// „Verbinden…“ verliert keine Eingabe: jeder Ausgang, nach dem der Eintrag
+    /// nicht in `secrets.txt` steht, bringt das Blatt mit dem Entwurf und dem
+    /// Grund zurueck oder beginnt den Weg mit dem Entwurf neu, also auch das
+    /// gescheiterte Schreiben, der Faden, der nicht entsteht, und ein anderer
+    /// Vorgang an der Datei.
+    ///
+    /// Gehalten wird je `return` nach dem Blatt, dass unmittelbar davor der
+    /// Entwurf weitergeht, und dass allein der Zweig des gelungenen Eintrags die
+    /// Statuszeile ohne das Blatt schreibt. **Was sie nicht sieht:** ob das
+    /// Blatt die Felder wirklich zeigt; das hat `blaetter::verbindung` schon fuer
+    /// den vergebenen Namen getan.
+    #[test]
+    fn verbinden_behaelt_die_eingaben_bei_jedem_ausgang_ohne_eintrag() {
+        let datei = diese_datei();
+        let antwort = concat!(".antwort_", "zeigen(");
+
+        let anhaengen = rumpf(&datei, "verbindung_anhaengen");
+        assert!(!anhaengen.contains(antwort), "ein Ausgang ohne das Blatt");
+        assert!(anhaengen.contains("let abschrift = entwurf.clone();"));
+        let faden = anhaengen
+            .split_once("if let Err(fehler) = gestartet {")
+            .map(|(_, rest)| rest)
+            .expect("der Faden, der nicht entsteht");
+        assert!(faden.contains("abweisen(\n                abschrift,"));
+
+        let holen = rumpf(&datei, "verbindungsschluessel_holen");
+        for (name, rumpf) in [
+            ("verbindung_anhaengen", &anhaengen),
+            ("verbindungsschluessel_holen", &holen),
+        ] {
+            for davor in rumpf
+                .split("return;")
+                .collect::<Vec<_>>()
+                .split_last()
+                .expect("Stuecke")
+                .1
+            {
+                let zweig = &davor[davor.rfind("=> {\n").max(davor.rfind(") {\n")).unwrap_or(0)..];
+                assert!(
+                    zweig.contains("abweisen(") || zweig.contains("entwurf }"),
+                    "{name} laesst den Entwurf fallen: {zweig}"
+                );
+            }
+        }
+
+        let einziehen = rumpf(&datei, "anhaengen_einziehen");
+        let (gelungen, gescheitert) = einziehen
+            .split_once(concat!("Anhaengausgang::", "NameVergeben =>"))
+            .expect("der erste Ausgang ohne Eintrag");
+        assert!(gelungen.contains(antwort));
+        assert!(!gescheitert.contains(antwort), "ein Ausgang ohne das Blatt");
+        assert_eq!(
+            gescheitert
+                .matches("Verbindungsvorhaben::Eintragen { seite, entwurf }")
+                .count(),
+            3
+        );
+
+        // Auch ein Vorgang oder ein Blatt, das auf dem Weg dazwischenkommt.
+        for name in ["gang_begonnen", "fenster_fuer_geheimnisblatt"] {
+            let zweig = rumpf(&datei, name);
+            let zweig = zweig
+                .split_once(concat!("Laufziel::", "Verbindung(vorhaben)"))
+                .map(|(_, rest)| rest)
+                .unwrap_or_else(|| panic!("{name} laesst das Vorhaben fallen"));
+            assert!(zweig.contains(concat!("self.verbindung_", "abweisen(vorhaben,")));
+        }
+
+        // Und das Blatt wartet auf ein anderes, statt die Felder zu verlieren.
+        assert!(
+            rumpf(&datei, "verbindung_abweisen")
+                .contains(concat!("selbst.verbindungsblatt_", "wieder_zeigen("))
+        );
+        let wieder = rumpf(&datei, "verbindungsblatt_wieder_zeigen");
+        let steht = wieder.find("if self.blatt_steht() {").expect("die Frage");
+        let spaeter = wieder
+            .find(concat!("selbst.verbindungsblatt_", "wieder_zeigen("))
+            .expect("der neue Versuch");
+        let zeigen = wieder
+            .find(concat!("self.verbindungsblatt_", "zeigen("))
+            .expect("das Blatt");
+        assert!(steht < spaeter && spaeter < zeigen);
     }
 
     /// Das Lesezeichen einer neuen Verbindung entsteht allein aus dem

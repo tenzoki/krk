@@ -63,10 +63,37 @@
 //! Das Aenderungsdatum steht danach auf jetzt, und das ist richtig: die Datei
 //! **ist** gerade geaendert worden. Der Datensatz dazu ist
 //! `shared/issues/260905-0406_*_das-atomare-schreiben-verliert-besitzer-attribute-und-zugriffslisten-der-ersetzten-datei.md`.
+//!
+//! # Zwei Namen fuer die Nachbardatei, weil nicht jeder Schreiber allein ist
+//!
+//! ```text
+//!  vorbereiten, schreiben            <ziel>.neu             hoechstens ein Schreiber zugleich
+//!  vorbereiten_je_vorgang,
+//!  schreiben_je_vorgang              <ziel>.<16 hex>.neu    beliebig viele, jeder mit eigener Datei
+//! ```
+//!
+//! **Der feste Name setzt voraus, dass an einem Ziel hoechstens einer
+//! schreibt.** Sonst entfernt der zweite die Nachbardatei des ersten und legt
+//! unter demselben Namen seine eigene an, und der erste benennt sie um, halb
+//! geschrieben. Scheitert der zweite danach oder stirbt er, steht am Ziel eine
+//! unvollstaendige Datei. Die Dateien des Ablageordners erfuellen die
+//! Voraussetzung ueber [`super::sperre`].
+//!
+//! Wo keine Sperre steht und mehrere Schreiber moeglich sind, traegt jeder
+//! Vorgang seinen eigenen Namen ([`vorbereiten_je_vorgang`]). **Umbenannt wird
+//! dann allein, was der Vorgang selbst ganz geschrieben hat**, gleich ob der
+//! andere ein Faden, ein zweiter Prozess oder ein anderer Rechner an derselben
+//! Freigabe ist und unter welchem Pfad er die Datei kennt. Das gilt fuer
+//! `secrets.txt` (`tresorweg::Chiffrat` in `krk-ui`). Jede andere Datei, die der
+//! Editor sichert, geht weiter ueber den festen Namen, obwohl auch an ihr zwei
+//! KRK-Instanzen zugleich schreiben koennen.
 
+use std::ffi::OsStr;
 use std::fs;
+use std::hash::{BuildHasher, Hasher, RandomState};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::sprache::{Text, satz};
 
@@ -95,6 +122,9 @@ pub const BESCHAEDIGTENDUNG: &str = "beschaedigt";
 pub const RECHTEMASKE: u32 = 0o777;
 
 /// Der Pfad der Nachbardatei zu einem Ziel.
+///
+/// Der feste Name, fuer ein Ziel mit hoechstens einem Schreiber; den anderen
+/// baut [`vorbereiten_je_vorgang`].
 ///
 /// Der Name ist fest abgeleitet und traegt keine Laufnummer. Ein Absturz
 /// hinterlaesst damit hoechstens eine einzige liegengebliebene Datei statt
@@ -132,9 +162,98 @@ pub fn beiseitepfad(ziel: &Path) -> io::Result<PathBuf> {
     mit_endung(ziel, BESCHAEDIGTENDUNG)
 }
 
+/// Wie lange eine Nachbardatei mit eigenem Namen unberuehrt liegt, bevor sie als
+/// liegengeblieben gilt.
+///
+/// Gesetzt und nicht gemessen: weit laenger, als ein Schreiben dauert. Irrt die
+/// Grenze trotzdem, etwa an einer Freigabe, die eine Stunde haengt, scheitert
+/// das Umbenennen jenes Vorgangs, und das Ziel bleibt, wie es ist.
+pub const LIEGEZEIT: Duration = Duration::from_secs(60 * 60);
+
+/// Wie viele Namen [`vorbereiten_je_vorgang`] versucht. Schon der zweite ist nur
+/// noetig, wenn zwei Zufallszahlen von 64 Bit gleich sind; die Grenze steht, damit
+/// ein Dateisystem, das jeden Namen fuer vergeben erklaert, nicht ewig haelt.
+const NAMENSVERSUCHE: usize = 8;
+
+/// Die Stellen der Kennung eines Vorgangs im Namen seiner Nachbardatei.
+const KENNUNGSLAENGE: usize = 16;
+
+/// Ein Nachbarname, den kein anderer Vorgang traegt: `<ziel>.<16 hex>.neu`.
+///
+/// Der Zufall kommt aus dem Anfangswert, den die Standardbibliothek fuer ihre
+/// Hashtabellen vom System holt, die Prozessnummer geht mit ein. Verlangt ist
+/// allein Verschiedenheit und kein Geheimnis; dass der Name wirklich frei ist,
+/// entscheidet `O_EXCL` beim Anlegen.
+fn nachbarpfad_je_vorgang(ziel: &Path) -> io::Result<PathBuf> {
+    let mut zahl = RandomState::new().build_hasher();
+    zahl.write_u32(std::process::id());
+    let kennung = zahl.finish();
+    mit_endung(ziel, &format!("{kennung:016x}.{NACHBARENDUNG}"))
+}
+
+/// Ob `name` der einer Nachbardatei von `zielname` ist, mit festem oder mit
+/// eigenem Namen.
+fn ist_nachbarname(name: &OsStr, zielname: &OsStr) -> bool {
+    let Some(mitte) = name
+        .as_encoded_bytes()
+        .strip_prefix(zielname.as_encoded_bytes())
+        .and_then(|rest| rest.strip_suffix(NACHBARENDUNG.as_bytes()))
+    else {
+        return false;
+    };
+    match mitte {
+        b"." => true,
+        [b'.', kennung @ .., b'.'] => {
+            kennung.len() == KENNUNGSLAENGE
+                && kennung
+                    .iter()
+                    .all(|zeichen| matches!(zeichen, b'0'..=b'9' | b'a'..=b'f'))
+        }
+        _ => false,
+    }
+}
+
+/// Entfernt die Nachbardateien eines Ziels, die ein Absturz hinterlassen hat:
+/// jede, die laenger als [`LIEGEZEIT`] niemand beschrieben hat.
+///
+/// **An der Zeit erkannt**, denn eine Nachbardatei sagt nicht, ob ihr Schreiber
+/// noch lebt, und auf einer Freigabe kann er auf einem anderen Rechner sein.
+/// Jeder Fehler faellt weg: ein liegender Rest kostet Platz, das Ziel steht schon
+/// fertig da.
+fn liegengebliebene_abraeumen(ziel: &Path) {
+    let (Some(ordner), Some(zielname)) = (ziel.parent(), ziel.file_name()) else {
+        return;
+    };
+    let ordner = if ordner.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        ordner
+    };
+    let Ok(eintraege) = fs::read_dir(ordner) else {
+        return;
+    };
+    for eintrag in eintraege.flatten() {
+        if !ist_nachbarname(&eintrag.file_name(), zielname) {
+            continue;
+        }
+        // `DirEntry::metadata` folgt keiner Verknuepfung.
+        let liegt = eintrag.metadata().is_ok_and(|angaben| {
+            angaben.is_file()
+                && angaben
+                    .modified()
+                    .ok()
+                    .and_then(|zeit| zeit.elapsed().ok())
+                    .is_some_and(|alter| alter > LIEGEZEIT)
+        });
+        if liegt {
+            let _ = fs::remove_file(eintrag.path());
+        }
+    }
+}
+
 /// Haengt eine Endung an den Dateinamen eines Ziels.
 ///
-/// Die eine Ableitung fuer beide Nachbarnamen. Zwei Kopien derselben vier
+/// Die eine Ableitung fuer alle Nachbarnamen. Zwei Kopien derselben vier
 /// Zeilen waeren zwei Stellen, an denen der Umgang mit einem Pfad ohne
 /// Dateinamen auseinanderlaufen koennte.
 fn mit_endung(ziel: &Path, endung: &str) -> io::Result<PathBuf> {
@@ -284,7 +403,18 @@ fn rechte_uebernehmen(ziel: &Path, nachbar: &fs::File) -> io::Result<()> {
 pub fn vorbereiten(ziel: &Path, quelle: &mut impl Read) -> io::Result<Nachbardatei> {
     let nachbar = nachbarpfad(ziel)?;
     let _ = fs::remove_file(&nachbar);
-    let mut datei = fs::File::create(&nachbar)?;
+    let datei = fs::File::create(&nachbar)?;
+    fuellen(ziel, nachbar, datei, quelle)
+}
+
+/// Die Schritte 2 und 3 aus [`vorbereiten`], an einer eben angelegten
+/// Nachbardatei.
+fn fuellen(
+    ziel: &Path,
+    nachbar: PathBuf,
+    mut datei: fs::File,
+    quelle: &mut impl Read,
+) -> io::Result<Nachbardatei> {
     // Ab hier haelt der Wert die Nachbardatei, und sein `Drop` raeumt sie ab.
     // Er steht vor den drei Schritten und nicht hinter ihnen, damit ein
     // Fehlschlag in ihnen keinen Rest hinterlaesst; `datei` bleibt dabei offen,
@@ -304,4 +434,44 @@ pub fn vorbereiten(ziel: &Path, quelle: &mut impl Read) -> io::Result<Nachbardat
 /// Schreibt den Inhalt atomar auf das Ziel.
 pub fn schreiben(ziel: &Path, quelle: &mut impl Read) -> io::Result<()> {
     vorbereiten(ziel, quelle)?.umbenennen()
+}
+
+/// [`vorbereiten`] fuer ein Ziel, an dem mehrere zugleich schreiben koennen:
+/// die Nachbardatei traegt einen eigenen Namen und wird **exklusiv** angelegt.
+///
+/// Damit entfernt und beschreibt niemand die Datei eines anderen Vorgangs, und
+/// [`Nachbardatei::umbenennen`] bringt allein die eigene, ganz geschriebene an
+/// das Ziel. Schreiben zwei, gilt der letzte, und jeder Stand dazwischen ist
+/// einer der beiden, ganz. Warum der feste Name das nicht leistet, sagt der
+/// Modulkopf.
+///
+/// **Entfernt wird hier nichts**: eine Datei, die ein Absturz hinterlassen hat,
+/// steht unter ihrem eigenen Namen nicht im Weg. Abgeraeumt wird sie in
+/// [`schreiben_je_vorgang`].
+pub fn vorbereiten_je_vorgang(ziel: &Path, quelle: &mut impl Read) -> io::Result<Nachbardatei> {
+    let mut versuch = 1;
+    loop {
+        let nachbar = nachbarpfad_je_vorgang(ziel)?;
+        match fs::File::create_new(&nachbar) {
+            Ok(datei) => return fuellen(ziel, nachbar, datei, quelle),
+            Err(fehler)
+                if fehler.kind() == io::ErrorKind::AlreadyExists && versuch < NAMENSVERSUCHE =>
+            {
+                versuch += 1;
+            }
+            Err(fehler) => return Err(fehler),
+        }
+    }
+}
+
+/// [`schreiben`] fuer ein Ziel, an dem mehrere zugleich schreiben koennen, siehe
+/// [`vorbereiten_je_vorgang`].
+///
+/// Danach raeumt es ab, was ein Absturz neben dem Ziel hinterlassen hat, sobald
+/// es aelter als [`LIEGEZEIT`] ist. Danach und nicht davor, weil der Rufer
+/// womoeglich eben geprueft hat, dass das Ziel noch das gelesene ist.
+pub fn schreiben_je_vorgang(ziel: &Path, quelle: &mut impl Read) -> io::Result<()> {
+    vorbereiten_je_vorgang(ziel, quelle)?.umbenennen()?;
+    liegengebliebene_abraeumen(ziel);
+    Ok(())
 }

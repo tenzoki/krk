@@ -25,16 +25,27 @@
 //! diese wieder zur gemeinsamen. Laesst gerade sie sich nicht umstellen, nennt
 //! der Bericht sie mit einem eigenen Satz.
 //!
+//! **Gibt es den Notizordner gar nicht, ist nichts umzustellen**: der Ordner
+//! darueber steht, und das Register nennt die Datei nicht. Nennt es sie, hat KRK
+//! sie schon offen gehabt, und sie steht im Bericht; ebenso, wenn der Ordner auf
+//! einem fehlenden Laufwerk liegt ([`tresorweg::ist_nicht_angelegt`]).
+//!
 //! # Ein Faden je Laufwerk
 //!
 //! Eine haengende Freigabe haelt allein die Dateien ihrer eigenen Gruppe auf
 //! (`leistenmodell::plattengruppe`), und der Bericht ueber die uebrigen kommt
-//! spaetestens nach [`WARTEFRIST`]. **Keine Datei liegt in zwei Gruppen**: zwei
-//! Faeden schrieben sonst dieselbe Nachbardatei. Die Orte des Registers sind
+//! spaetestens nach [`WARTEFRIST`]. **Kein Ort liegt in zwei Gruppen**, damit
+//! keine Datei zweimal gelesen und gezaehlt wird. Die Orte des Registers sind
 //! aufgeloest, die Datei des Notizordners ist es womoeglich nicht, und deshalb
 //! loest [`gruppe_fahren`] sie auf dem Faden auf und ueberlaesst sie der Gruppe,
-//! die sie unter ihrem aufgeloesten Pfad fuehrt. Verglichen werden Pfade:
-//! dieselbe Datei ueber zwei Einhaengepunkte sieht die Einteilung nicht.
+//! die sie unter ihrem aufgeloesten Pfad fuehrt.
+//!
+//! **Verglichen werden Pfade, und darauf ruht keine Sicherheit**: dieselbe Datei
+//! ueber zwei Einhaengepunkte sieht die Einteilung nicht, und zwei Faeden koennen
+//! sie zugleich umstellen. Beide schreiben dann denselben Inhalt unter denselben
+//! Schluessel, jeder in seine eigene Nachbardatei
+//! ([`tresorweg::Chiffrat::schreiben`]), und der Bericht zaehlt sie womoeglich
+//! zweimal.
 //!
 //! # Was dieses Modul nicht tut
 //!
@@ -80,11 +91,14 @@ impl Drop for Pinschluessel {
     }
 }
 
-/// Eine Datei, die unter ihrer bisherigen PIN liegt, samt der Zeile dazu.
+/// Eine Datei, die nicht unter der neuen PIN liegt, samt der Zeile dazu.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Rest {
     zeile: String,
     ist_notizdatei: bool,
+    /// Sie liegt im Klartext da. Nach einer PIN fragt KRK bei ihr dann nicht,
+    /// sondern ob es sie verschluesseln darf.
+    unverschluesselt: bool,
 }
 
 /// Was ueber eine Umstellung zu sagen ist.
@@ -124,6 +138,9 @@ impl Bericht {
     /// Schirm passt; verloren ist damit nichts, denn jede Datei meldet sich bei
     /// ihrem naechsten Oeffnen selbst. **Die Datei des Notizordners steht
     /// vorn**, weil von ihr abhaengt, welche PIN danach gilt.
+    ///
+    /// **Eine Frage nach der PIN kuendigt der Text allein fuer verschluesselte
+    /// Dateien an**, und der Satz zur Datei des Notizordners ebenso.
     #[must_use]
     pub fn blatt(&self) -> Option<(String, String)> {
         if self.uebrig.is_empty() {
@@ -145,7 +162,11 @@ impl Bericht {
             Text::PinNichtUmgestelltErlaeuterung,
             &[("liste", &gekuerzte_liste(zeilen))],
         );
-        if !notiz.is_empty() {
+        if self.uebrig.iter().any(|rest| !rest.unverschluesselt) {
+            erlaeuterung.push(' ');
+            erlaeuterung.push_str(text(Text::PinNichtUmgestelltNaechstesOeffnen));
+        }
+        if notiz.iter().any(|rest| !rest.unverschluesselt) {
             erlaeuterung.push_str("\n\n");
             erlaeuterung.push_str(text(Text::PinNotizdateiNichtUmgestellt));
         }
@@ -306,13 +327,19 @@ impl Pinumstellung {
                 return;
             }
             // Die gehaltene Datei unter ihrem Ort im Register, ein zweiter Pfad
-            // zu einer schon umgestellten oder eine leere.
+            // zu einer schon umgestellten, eine leere oder eine, deren
+            // Notizordner es nicht gibt.
             Ok(Umstellerfolg::SchonNeu) => return,
             Err(Umstellhindernis::Fehlt) => {
                 gruppe.fehlende.push(pfad.to_path_buf());
                 return;
             }
             Err(Umstellhindernis::OrdnerFehlt) => text(Text::PinUmstellungOrdnerFehlt).to_owned(),
+            Err(Umstellhindernis::Unverschluesselt) => {
+                let grund = text(Text::PinUmstellungUnverschluesselt);
+                self.uebriglassen(pfad, mit_grund(pfad, grund), true);
+                return;
+            }
             Err(Umstellhindernis::Veraendert) => text(Text::PinUmstellungVeraendert).to_owned(),
             Err(Umstellhindernis::PasstNicht) => text(Text::PinUmstellungAnderePin).to_owned(),
             Err(Umstellhindernis::NichtGeschrieben(grund)) => {
@@ -320,25 +347,18 @@ impl Pinumstellung {
             }
             // Die Abweisung nennt den Pfad selbst.
             Err(Umstellhindernis::NichtLesbar(abweisung)) => {
-                self.uebriglassen(pfad, abweisung.meldung());
+                self.uebriglassen(pfad, abweisung.meldung(), false);
                 return;
             }
         };
-        self.mit_grund_uebriglassen(pfad, &grund);
+        self.uebriglassen(pfad, mit_grund(pfad, &grund), false);
     }
 
-    fn mit_grund_uebriglassen(&mut self, pfad: &Path, grund: &str) {
-        let zeile = satz(
-            Text::UebersprungenZeile,
-            &[("name", &pfad.display()), ("grund", &grund)],
-        );
-        self.uebriglassen(pfad, zeile);
-    }
-
-    fn uebriglassen(&mut self, pfad: &Path, zeile: String) {
+    fn uebriglassen(&mut self, pfad: &Path, zeile: String, unverschluesselt: bool) {
         self.uebrig.push(Rest {
             zeile,
             ist_notizdatei: self.ist_notizdatei(pfad),
+            unverschluesselt,
         });
     }
 
@@ -356,7 +376,7 @@ impl Pinumstellung {
                 &[("grund", &abbruch.unwrap_or_default())],
             );
             for pfad in offene {
-                self.mit_grund_uebriglassen(&pfad, &grund);
+                self.uebriglassen(&pfad, mit_grund(&pfad, &grund), false);
             }
         }
         let faellig = self.frist_um || !self.laeuft();
@@ -388,11 +408,21 @@ impl Pinumstellung {
     }
 }
 
+/// Die Zeile des Blattes: der Pfad und der Grund.
+fn mit_grund(pfad: &Path, grund: &str) -> String {
+    satz(
+        Text::UebersprungenZeile,
+        &[("name", &pfad.display()), ("grund", &grund)],
+    )
+}
+
 /// Stellt die Dateien eines Laufwerks nacheinander um. **Laeuft auf einem
 /// Arbeitsfaden**: loest auf, liest, leitet bei anderem Salz ab und schreibt.
 ///
-/// `alle` sind die Orte jeder Gruppe; warum, sagt der Modulkopf unter „Ein
-/// Faden je Laufwerk“.
+/// `alle` sind die Orte des Registers, gleich welcher Gruppe. An ihnen haengt
+/// beides, was der Modulkopf ueber die Datei des Notizordners sagt: ob sie schon
+/// unter ihrem aufgeloesten Pfad dabei ist, und ob sie ohne ihren Ordner
+/// ueberhaupt eine Meldung wert ist.
 pub fn gruppe_fahren(
     orte: &[PathBuf],
     notizdatei: Option<&Path>,
@@ -416,8 +446,39 @@ pub fn gruppe_fahren(
         &schluessel.bisheriger,
         &schluessel.bisherige_pin,
         &schluessel.neuer,
-        melden,
+        |ort, ergebnis| {
+            let nie_dagewesen = ergebnis == Err(Umstellhindernis::OrdnerFehlt)
+                && notizdatei == Some(ort)
+                && !steht_im_register(ort, alle)
+                && ort.parent().is_some_and(tresorweg::ist_nicht_angelegt);
+            melden(
+                ort,
+                if nie_dagewesen {
+                    Ok(Umstellerfolg::SchonNeu)
+                } else {
+                    ergebnis
+                },
+            );
+        },
     );
+}
+
+/// Ob das Register die Datei des Notizordners fuehrt, waehrend der Ordner fehlt.
+///
+/// Das Register traegt aufgeloeste Pfade, und der Ordner selbst laesst sich nicht
+/// mehr aufloesen; der Ordner darueber steht noch und sagt, wie er dort hiesse.
+fn steht_im_register(notizdatei: &Path, register: &[PathBuf]) -> bool {
+    let aufgeloest = || {
+        let ordner = notizdatei.parent()?;
+        let darueber = std::fs::canonicalize(ordner.parent()?).ok()?;
+        Some(
+            darueber
+                .join(ordner.file_name()?)
+                .join(notizdatei.file_name()?),
+        )
+    };
+    register.iter().any(|ort| ort == notizdatei)
+        || aufgeloest().is_some_and(|aufgeloest| register.contains(&aufgeloest))
 }
 
 #[cfg(test)]
@@ -540,6 +601,110 @@ mod tests {
             assert!(text.contains(&zeile), "{text}");
         }
         assert!(!text.contains("Notizordners"), "{text}");
+    }
+
+    /// Einen Notizordner, den es nicht gibt, nennt das Blatt nicht, solange der
+    /// Ordner darueber steht und das Register die Datei nicht fuehrt. Fehlt auch
+    /// der Ordner darueber, ist es vielleicht ein Laufwerk, und die Datei bleibt
+    /// gemeldet; ebenso, wenn das Register sie kennt, gleich unter welchem Pfad.
+    #[test]
+    fn ein_nie_angelegter_notizordner_ist_kein_rest() {
+        let ordner = Pruefordner::neu("pinumstellung-ohne-notizordner");
+        let wurzel = std::fs::canonicalize(ordner.pfad()).expect("aufgeloest");
+        let verweis = wurzel.join("verweis");
+        std::os::unix::fs::symlink(&wurzel, &verweis).expect("Verknuepfung");
+        let blatt = |notizordner: PathBuf, register: &[PathBuf]| {
+            let heim = Heimordner::ohne_aufloesung(notizordner, None);
+            let mut umstellung = Pinumstellung::neu(register, Some(&heim));
+            let mut texte = Vec::new();
+            for stelle in 0..umstellung.gruppen().count() {
+                let ende = fahren(&mut umstellung, register, stelle);
+                assert!(ende.auszutragen.is_empty());
+                texte.extend(ende.bericht.and_then(|bericht| bericht.blatt()));
+            }
+            texte
+        };
+        let gehalten = wurzel.join("gehalten/secrets.txt");
+        ablegen(&gehalten, &schluessel("0417", 2));
+        let gehalten = [gehalten];
+
+        assert_eq!(blatt(wurzel.join("krkhome"), &gehalten), []);
+        assert_eq!(blatt(verweis.join("krkhome"), &gehalten), []);
+
+        for (notizordner, register) in [
+            (wurzel.join("fort/krkhome"), vec![]),
+            (PathBuf::from("/Volumes/krk-probe-fort"), vec![]),
+            (PathBuf::from("/Volumes/krk-probe-fort/krkhome"), vec![]),
+            (
+                wurzel.join("krkhome"),
+                vec![wurzel.join("krkhome/secrets.txt")],
+            ),
+            (
+                verweis.join("krkhome"),
+                vec![wurzel.join("krkhome/secrets.txt")],
+            ),
+        ] {
+            let texte = blatt(notizordner.clone(), &register);
+            assert!(
+                texte.iter().any(|(_, text)| {
+                    text.contains(&format!(
+                        "{}/secrets.txt: der Ordner oder das Laufwerk ist gerade nicht erreichbar",
+                        notizordner.display()
+                    )) && text.contains("Datei des Notizordners")
+                }),
+                "{}: {texte:?}",
+                notizordner.display()
+            );
+        }
+    }
+
+    /// Eine `secrets.txt` im Klartext heisst nicht beschaedigt, und das Blatt
+    /// kuendigt fuer sie keine Frage nach einer PIN an, auch nicht fuer die des
+    /// Notizordners. Eine verschluesselte daneben behaelt ihren Satz, und was
+    /// weder das eine noch Text ist, bleibt beschaedigt.
+    #[test]
+    fn klartext_an_einem_bekannten_ort_hat_einen_eigenen_grund() {
+        let ordner = Pruefordner::neu("pinumstellung-klartext");
+        let wurzel = std::fs::canonicalize(ordner.pfad()).expect("aufgeloest");
+        let heim = Heimordner::ohne_aufloesung(wurzel.join("notizen"), None);
+        let notiz = wurzel.join("notizen/secrets.txt");
+        let klartext = wurzel.join("klar/secrets.txt");
+        for pfad in [&notiz, &klartext] {
+            std::fs::create_dir_all(pfad.parent().expect("Ordner")).expect("Ordner");
+            std::fs::write(pfad, "## A\npassword: x\n").expect("schreiben");
+        }
+        let blatt = |register: &[PathBuf]| {
+            let mut umstellung = Pinumstellung::neu(register, Some(&heim));
+            fahren(&mut umstellung, register, 0)
+                .bericht
+                .and_then(|bericht| bericht.blatt())
+                .expect("das Blatt")
+                .1
+        };
+        let register = [klartext.clone()];
+        let text = blatt(&register);
+        for pfad in [&notiz, &klartext] {
+            let zeile = format!(
+                "{}: die Datei ist nicht verschlüsselt; öffne sie mit F4, damit KRK sie verschlüsselt",
+                pfad.display()
+            );
+            assert!(text.contains(&zeile), "{text}");
+            assert_eq!(std::fs::read(pfad).expect("lesen"), b"## A\npassword: x\n");
+        }
+        assert!(
+            !text.contains("PIN") && !text.contains("beschädigt"),
+            "{text}"
+        );
+
+        let fremd = wurzel.join("fremd/secrets.txt");
+        ablegen(&fremd, &schluessel("9999", 3));
+        let text = blatt(&[klartext.clone(), fremd]);
+        assert!(text.contains("Bei jeder verschlüsselten Datei"), "{text}");
+        assert!(!text.contains("Datei des Notizordners"), "{text}");
+
+        std::fs::write(&klartext, b"kein Text \xFF\xFE").expect("schreiben");
+        let text = blatt(&register);
+        assert!(text.contains("beschädigt"), "{text}");
     }
 
     /// Ein Laufwerk, das nie antwortet, haelt den Bericht ueber die uebrigen

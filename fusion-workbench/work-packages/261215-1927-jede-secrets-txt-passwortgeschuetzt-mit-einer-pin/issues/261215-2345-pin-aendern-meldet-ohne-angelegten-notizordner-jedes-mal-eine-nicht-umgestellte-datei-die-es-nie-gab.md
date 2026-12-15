@@ -18,3 +18,5 @@ Gibt es den Notizordner noch nicht, nennt das Hinweisblatt nach jedem „PIN än
 **Nachgestellt** am 261215 an einer Kopie des Stands `3983924e`, mit einem `Heimordner::am_ort` auf einen nicht angelegten Ordner und einer schon umgestellten Datei im Register: `Bericht::blatt` lieferte den Text oben samt dem Absatz „Darunter ist die Datei des Notizordners“. Die vorhandene Probe `ausgetragen_wird_allein_was_bei_stehendem_ordner_fehlt` fährt mit `heim` gleich `None` und sieht den Fall nicht.
 
 **Abnahme:** eine Probe in `pinumstellung.rs` mit einem Notizordner, dessen Ordner darüber steht und der selbst fehlt, und ohne Registereintrag für ihn ergibt `blatt()` gleich `None`. Liegt der Notizordner auf einem nicht eingehängten Laufwerk, steht seine Datei weiter im Blatt.
+
+Resolved: `crates/krk-ui/src/pinumstellung.rs`, `gruppe_fahren` mit `tresorweg::ist_nicht_angelegt`; Probe `ein_nie_angelegter_notizordner_ist_kein_rest`.

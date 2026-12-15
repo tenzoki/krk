@@ -948,13 +948,19 @@ pub(in super::super) const fn text(schluessel: Text) -> &'static str {
         }
         Text::PinUmstellungWartet => "{umgestellt}; KRK wartet noch auf {pfade}",
         Text::PinNichtUmgestelltErlaeuterung => {
-            "{liste}\n\nKRK hat an diesen Dateien nichts geändert. Beim nächsten Öffnen fragt KRK nach der PIN, mit der die jeweilige Datei zuletzt geöffnet wurde, und stellt sie dann um."
+            "{liste}\n\nKRK hat an diesen Dateien nichts geändert."
+        }
+        Text::PinNichtUmgestelltNaechstesOeffnen => {
+            "Bei jeder verschlüsselten Datei fragt KRK beim nächsten Öffnen nach der PIN, mit der sie zuletzt geöffnet wurde, und stellt sie dann um."
         }
         Text::PinNotizdateiNichtUmgestellt => {
             "Darunter ist die Datei des Notizordners. Fragt KRK bei ihr nach der gemeinsamen PIN, gib die neue ein; mit der früheren gälte wieder diese für jede secrets.txt."
         }
         Text::PinUmstellungOrdnerFehlt => {
             "der Ordner oder das Laufwerk ist gerade nicht erreichbar"
+        }
+        Text::PinUmstellungUnverschluesselt => {
+            "die Datei ist nicht verschlüsselt; öffne sie mit F4, damit KRK sie verschlüsselt"
         }
         Text::PinUmstellungVeraendert => "ein anderes Programm hat die Datei gerade geändert",
         Text::PinUmstellungAnderePin => {

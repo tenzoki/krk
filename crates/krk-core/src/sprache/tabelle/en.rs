@@ -899,13 +899,17 @@ pub(in super::super) const fn text(schluessel: Text) -> &'static str {
             "KRK is still moving files to the new PIN and is waiting for {pfad}; until then the PIN cannot be changed again"
         }
         Text::PinUmstellungWartet => "{umgestellt}; KRK is still waiting for {pfade}",
-        Text::PinNichtUmgestelltErlaeuterung => {
-            "{liste}\n\nKRK changed nothing in these files. The next time you open one, KRK asks for the PIN it was last opened with and then moves it to the new one."
+        Text::PinNichtUmgestelltErlaeuterung => "{liste}\n\nKRK changed nothing in these files.",
+        Text::PinNichtUmgestelltNaechstesOeffnen => {
+            "The next time you open an encrypted one, KRK asks for the PIN it was last opened with and then moves it to the new one."
         }
         Text::PinNotizdateiNichtUmgestellt => {
             "The file in the notes folder is among them. If KRK asks for the shared PIN there, enter the new one; with the previous one, that one would apply to every secrets.txt again."
         }
         Text::PinUmstellungOrdnerFehlt => "the folder or volume is not reachable right now",
+        Text::PinUmstellungUnverschluesselt => {
+            "the file is not encrypted; open it with F4 so that KRK encrypts it"
+        }
         Text::PinUmstellungVeraendert => "another program has just changed the file",
         Text::PinUmstellungAnderePin => "the file is encrypted with a different PIN or is damaged",
         Text::GeheimnisPinWechselt => {

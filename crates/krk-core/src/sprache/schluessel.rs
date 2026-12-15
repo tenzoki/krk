@@ -1428,13 +1428,18 @@ pub enum Text {
     /// `pinumstellung::Bericht`: ein Laufwerk antwortet noch nicht;
     /// `{umgestellt}` ist `Zahlwort::PinDateienUmgestellt`, `{pfade}`.
     PinUmstellungWartet,
-    /// Das Blatt nach „PIN ändern“ ueber die Dateien, die unter ihrer
-    /// bisherigen PIN liegen; `{liste}`.
+    /// Das Blatt nach „PIN ändern“ ueber die Dateien, die nicht unter der
+    /// neuen PIN liegen; `{liste}`.
     PinNichtUmgestelltErlaeuterung,
+    /// Der naechste Satz desselben Absatzes, wenn eine verschluesselte
+    /// darunter ist.
+    PinNichtUmgestelltNaechstesOeffnen,
     /// Der Zusatz dazu, wenn die Datei des Notizordners darunter ist.
     PinNotizdateiNichtUmgestellt,
     /// Der Grund in jener Liste: der Ordner oder das Laufwerk fehlt.
     PinUmstellungOrdnerFehlt,
+    /// Der Grund in jener Liste: die Datei liegt im Klartext da.
+    PinUmstellungUnverschluesselt,
     /// Der Grund in jener Liste: von aussen geaendert.
     PinUmstellungVeraendert,
     /// Der Grund in jener Liste: weder die alte noch die neue PIN passt.
@@ -2015,7 +2020,7 @@ pub enum Text {
 
 impl Text {
     /// Alle Schluessel, in der Reihenfolge der Aufzaehlung.
-    pub const ALLE: [Text; 815] = [
+    pub const ALLE: [Text; 817] = [
         Text::WirkungsbereichDateifenster,
         Text::WirkungsbereichLeiste,
         Text::WirkungsbereichDateibereiche,
@@ -2600,8 +2605,10 @@ impl Text {
         Text::PinUmstellungLaeuft,
         Text::PinUmstellungWartet,
         Text::PinNichtUmgestelltErlaeuterung,
+        Text::PinNichtUmgestelltNaechstesOeffnen,
         Text::PinNotizdateiNichtUmgestellt,
         Text::PinUmstellungOrdnerFehlt,
+        Text::PinUmstellungUnverschluesselt,
         Text::PinUmstellungVeraendert,
         Text::PinUmstellungAnderePin,
         Text::GeheimnisPinWechselt,

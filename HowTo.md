@@ -2813,10 +2813,11 @@ die Zahl, etwa „die neue PIN gilt, und 3 Geheimnisdateien liegen darunter“.
 Pfad und dem Grund: das Laufwerk fehlt gerade, ein anderes Programm hat die Datei
 geändert, sie liegt unter einer anderen PIN. An diesen Dateien hat KRK nichts
 geändert, und verloren ist nichts. Steht an einem der Orte inzwischen eine
-unverschlüsselte Datei, nennt das Blatt einen beschädigten Kopf als Grund; `f4`
-auf sie fragt dann, ob KRK sie verschlüsseln darf. Bei jeder anderen fragt KRK beim
-nächsten Öffnen nach der gemeinsamen PIN und dann nach der früheren und stellt sie um (unter „Eine
-`secrets.txt` mit einer anderen PIN“). **Die alte PIN also nicht vergessen, solange
+unverschlüsselte Datei, sagt das Blatt „die Datei ist nicht verschlüsselt; öffne
+sie mit F4, damit KRK sie verschlüsselt“: ihr Inhalt ist für jedes Programm
+lesbar, und `f4` auf sie fragt, ob KRK sie verschlüsseln darf. Bei jeder anderen
+fragt KRK beim nächsten Öffnen nach der gemeinsamen PIN und dann nach der
+früheren und stellt sie um (unter „Eine `secrets.txt` mit einer anderen PIN“). **Die alte PIN also nicht vergessen, solange
 noch eine Datei aussteht**; das gilt auch für eine `secrets.txt` auf einem
 USB-Stick, den man gerade nicht angesteckt hat. Eine Datei, die es nicht mehr
 gibt, während ihr Ordner noch steht, vergisst KRK ohne Hinweis.
@@ -2836,6 +2837,14 @@ es gleich noch einmal versuchen soll. Antwortet das Laufwerk nie mehr, hilft ein
 Neustart von KRK. Beenden schadet auch mittendrin nicht: jede Datei liegt danach
 ganz unter der alten oder ganz unter der neuen PIN, und wer sie öffnet, wird nach
 der passenden gefragt.
+
+**Auch zwei gleichzeitige Schreibvorgänge hinterlassen keine halbe Datei**, etwa
+aus zwei laufenden KRK-Instanzen oder auf einer Freigabe, die zweimal eingehängt
+ist: am Ende steht die zuletzt geschriebene Fassung da, ganz. Stürzt KRK genau
+beim Schreiben ab, kann neben `secrets.txt` eine Datei wie
+`secrets.txt.3f0c9a1b7d2e4856.neu` liegen bleiben. Sie ist verschlüsselt, KRK
+liest sie nicht und räumt sie weg, wenn es dieselbe `secrets.txt` frühestens eine
+Stunde später wieder schreibt. Man darf sie auch selbst löschen.
 
 **Mit einer eigenen `keymap.toml` trägt „PIN ändern“ keine Taste.** KRK hängt
 den Befehl beim Start unbelegt an, und über das Hauptmenü „Home“ ist er
@@ -2889,6 +2898,8 @@ das Lesezeichen in der Gruppe „Verbindungen“ an. Was dabei schiefgehen kann:
 | `secrets.txt` hat im Editor ungesicherte Änderungen | „Verbinden…“ weist ab, bevor das Blatt aufgeht: erst sichern. |
 | `secrets.txt` war leer, steht im Editor offen und ist noch nie gesichert | „Verbinden…“ weist ab, bevor das Blatt aufgeht: erst sichern. |
 | `secrets.txt` wird im Editor gerade geöffnet | „Verbinden…“ weist ab: erst warten, bis sie offen ist. |
+| Die Datei lässt sich nicht schreiben, etwa weil der Datenträger voll oder der Notizordner schreibgeschützt ist | Das Blatt geht mit allen Feldern wieder auf und nennt den Grund; `secrets.txt` ist unverändert. |
+| KRK arbeitet gerade für eine andere Verbindung an `secrets.txt` | Das Blatt geht mit allen Feldern wieder auf und sagt es; einen Moment später noch einmal „Anlegen“. |
 | Der Eintrag steht, das Lesezeichen ließ sich nicht anlegen | Die Statuszeile sagt genau das. |
 
 Wer auf das Blatt mit dem Grund hin erst `secrets.txt` mit `f4` in Ordnung bringen
@@ -2898,8 +2909,8 @@ herauskopieren oder bereithalten.
 Die drei Lagen des Editors aus der Tabelle prüft KRK zweimal: bevor das Blatt
 aufgeht und noch einmal nach „Anlegen“ und der PIN, unmittelbar vor dem
 Schreiben. Ist der Editor in der Zwischenzeit in eine davon geraten, schreibt
-KRK nichts und nennt den Grund in der Statuszeile; die Felder des Blattes sind
-dann verloren.
+KRK nichts, und das Blatt geht mit allen Feldern und dem Grund wieder auf. Steht
+in diesem Augenblick ein anderes Blatt, kommt es, sobald jenes zu ist.
 
 Hält der Editor `secrets.txt` ohne ungesicherte Änderungen, lädt er sie nach
 dem Anlegen neu und zeigt den neuen Eintrag. Umgekehrt fragt der Editor nicht

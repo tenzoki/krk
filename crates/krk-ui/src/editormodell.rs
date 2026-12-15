@@ -2076,7 +2076,7 @@ impl Editormodell {
     /// Schluessel, geht der Stand in seiner Sicherungsform durch
     /// [`Chiffrat::verschliessen`], mit frischer Nonce und **ohne neue
     /// Ableitung**, und die Bytes gehen ueber [`Chiffrat::schreiben`] an
-    /// `ablage::atomar::schreiben`. Die Stempelpruefung davor ist dieselbe wie
+    /// `ablage::atomar::schreiben_je_vorgang`. Die Stempelpruefung davor ist dieselbe wie
     /// bei jeder Datei.
     ///
     /// **Der Klartextweg fragt die Erkennung ein zweites Mal**, unmittelbar vor
@@ -2283,7 +2283,7 @@ impl Editormodell {
     ///    scheitert das, bleibt die Datei, wie sie ist: **keine Datei liegt je
     ///    unter einer PIN, die KRK nicht kennt**;
     /// 3. das Schreiben ueber [`Chiffrat::schreiben`], also
-    ///    `ablage::atomar::schreiben`. Scheitert es, geht der Eintrag zurueck,
+    ///    `ablage::atomar::schreiben_je_vorgang`. Scheitert es, geht der Eintrag zurueck,
     ///    und gelingt auch das nicht, sagt der Satz des Ausgangs, was gilt.
     ///
     /// **Zu keinem Zeitpunkt geht Klartext auf die Platte**: der entschluesselte
@@ -2720,7 +2720,6 @@ impl Editormodell {
 mod tests {
     use super::*;
     use crate::pruefordner::Pruefordner;
-    use krk_core::ablage::atomar;
     use krk_core::heimordner::Heimordner;
 
     /// Wartet, bis der Arbeitsfaden geliefert hat.
@@ -4636,7 +4635,7 @@ mod tests {
 
         let mut abbild = None;
         let ausgang = modell.sichern_ueber(Fremdpruefung::Pruefen, |ziel, chiffrat| {
-            let nachbar = atomar::vorbereiten(ziel, &mut chiffrat.bytes())?;
+            let nachbar = chiffrat.vorbereiten(ziel)?;
             abbild = Some(std::fs::read(nachbar.nachbarpfad())?);
             nachbar.umbenennen()
         });
@@ -4745,7 +4744,7 @@ mod tests {
 
         let mut abbild = None;
         let ausgang = modell.sichern_ueber(Fremdpruefung::Uebergehen, |ziel, chiffrat| {
-            let nachbar = atomar::vorbereiten(ziel, &mut chiffrat.bytes())?;
+            let nachbar = chiffrat.vorbereiten(ziel)?;
             abbild = Some(std::fs::read(nachbar.nachbarpfad())?);
             nachbar.umbenennen()
         });
@@ -5156,12 +5155,15 @@ mod tests {
         let weg = code_vor_den_proben("krk-ui/src/tresorweg.rs");
         let beide = |nadel: &str| modell.matches(nadel).count() + weg.matches(nadel).count();
 
-        let atomar_schreiben = concat!("atomar::", "schreiben(");
+        let atomar_schreiben = concat!("atomar::", "schreiben_je_vorgang(");
         assert_eq!(beide(atomar_schreiben), 1);
         let schreiben = rumpf_von(&weg, concat!("pub fn schreiben(&self, ziel", ": &Path)"));
         assert!(schreiben.contains(atomar_schreiben));
         assert!(schreiben.contains(concat!("self.", "0.as_slice()")));
-        assert!(!modell.contains(concat!("atomar::", "vorbereiten(")));
+        // Der Weg mit dem festen Nachbarnamen steht nirgends: an `secrets.txt`
+        // koennen mehrere zugleich schreiben.
+        assert_eq!(beide(concat!("atomar::", "schreiben(")), 0);
+        assert!(!modell.contains(concat!("atomar::", "vorbereiten")));
 
         assert_eq!(beide(concat!("Chiffrat", "(")), 2);
         assert!(weg.contains(concat!("pub struct Chiffrat", "(Vec<u8>);")));
@@ -5473,7 +5475,7 @@ mod tests {
         assert!(modell.pin_wechselt());
         let mut abbild = None;
         let ausgang = pinwechsel_abwarten(&mut modell, |ziel, chiffrat| {
-            let nachbar = atomar::vorbereiten(ziel, &mut chiffrat.bytes())?;
+            let nachbar = chiffrat.vorbereiten(ziel)?;
             abbild = Some(std::fs::read(nachbar.nachbarpfad())?);
             nachbar.umbenennen()
         });

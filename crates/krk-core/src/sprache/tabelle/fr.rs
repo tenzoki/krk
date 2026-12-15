@@ -1011,13 +1011,19 @@ pub(in super::super) const fn text(schluessel: Text) -> &'static str {
         }
         Text::PinUmstellungWartet => "{umgestellt}\u{202f}; KRK attend encore {pfade}",
         Text::PinNichtUmgestelltErlaeuterung => {
-            "{liste}\n\nKRK n’a rien modifié dans ces fichiers. À la prochaine ouverture, KRK demandera le code PIN avec lequel chaque fichier a été ouvert en dernier, puis le fera passer au nouveau."
+            "{liste}\n\nKRK n’a rien modifié dans ces fichiers."
+        }
+        Text::PinNichtUmgestelltNaechstesOeffnen => {
+            "Pour chaque fichier chiffré, KRK demandera à la prochaine ouverture le code PIN avec lequel il a été ouvert en dernier, puis le fera passer au nouveau."
         }
         Text::PinNotizdateiNichtUmgestellt => {
             "Le fichier du dossier de notes en fait partie. Si KRK demande pour lui le code PIN commun, saisissez le nouveau\u{202f}; avec l’ancien, c’est celui-ci qui vaudrait de nouveau pour chaque secrets.txt."
         }
         Text::PinUmstellungOrdnerFehlt => {
             "le dossier ou le volume n’est pas accessible pour le moment"
+        }
+        Text::PinUmstellungUnverschluesselt => {
+            "le fichier n’est pas chiffré\u{202f}; ouvrez-le avec F4 pour que KRK le chiffre"
         }
         Text::PinUmstellungVeraendert => "un autre programme vient de modifier le fichier",
         Text::PinUmstellungAnderePin => {

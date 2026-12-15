@@ -17,3 +17,5 @@ Liegt an einem bekannten Ort inzwischen eine unverschlüsselte `secrets.txt`, st
 **Nachgestellt** am 261215 an einer Kopie des Stands `3983924e`; die Datei war danach bytegleich. `HowTo.md:2816` beschreibt den Grund und die richtige Frage, also weicht die Anleitung vom Blatt ab und nicht vom Verhalten.
 
 **Abnahme:** eine Probe mit Klartext an einem bekannten Ort liefert eine Zeile, die „nicht verschlüsselt“ sagt und auf `f4` verweist, in allen drei Sprachen; die Datei bleibt bytegleich, und `HowTo.md` sagt dasselbe.
+
+Resolved: `crates/krk-ui/src/tresorweg.rs`, `Umstellhindernis::Unverschluesselt`, und `crates/krk-ui/src/pinumstellung.rs`, `Bericht::blatt`; Probe `klartext_an_einem_bekannten_ort_hat_einen_eigenen_grund`.

@@ -857,7 +857,10 @@ impl Geheimnisgang {
             Umstellhindernis::Fehlt | Umstellhindernis::OrdnerFehlt => {
                 text(Text::GeheimnisInzwischenFort).to_owned()
             }
-            Umstellhindernis::Veraendert => text(Text::GeheimnisInzwischenGeaendert).to_owned(),
+            // `Unverschluesselt` meldet allein ein Wechsel der PIN.
+            Umstellhindernis::Veraendert | Umstellhindernis::Unverschluesselt => {
+                text(Text::GeheimnisInzwischenGeaendert).to_owned()
+            }
             Umstellhindernis::NichtLesbar(abweisung) => return Schritt::Abweisen(abweisung),
             Umstellhindernis::NichtGeschrieben(grund) => {
                 satz(Text::GeheimnisNichtVerschluesselt, &[("grund", &grund)])

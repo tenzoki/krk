@@ -11,3 +11,5 @@ Scheitert der Eintrag in `secrets.txt` an der Platte, oder läuft gerade ein and
 **Beleg am Code:** `crates/krk-ui/src/appkit/anwendung.rs:11767-11779` (laufender Gang, Schreibsperre des Editors), `:11804-11814` (Arbeitsfaden entsteht nicht), `anhaengen_einziehen`, Zweig `Anhaengausgang::Gescheitert`. Der Nachbarzweig `NameVergeben` (`:11864`) bringt das Blatt mit dem Entwurf und dem Grund zurück. Gelesen, nicht nachgestellt.
 
 **Abnahme:** jeder dieser Zweige ruft `verbindungsblatt_zeigen` mit dem Entwurf und dem Grund, wie `NameVergeben`; eine Quelltextprobe hält, dass `verbindung_anhaengen` und `anhaengen_einziehen` keinen Entwurf fallen lassen außer nach `Angehaengt`.
+
+Resolved: `crates/krk-ui/src/appkit/anwendung.rs`, `verbindung_abweisen`; Probe `verbinden_behaelt_die_eingaben_bei_jedem_ausgang_ohne_eintrag`.

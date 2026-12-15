@@ -3205,6 +3205,191 @@ fn kind_stirbt_zwischen_schreiben_und_umbenennen() {
 }
 
 // ---------------------------------------------------------------------------
+// Zwei Schreiber an einem Ziel ohne Sperre (`schreiben_je_vorgang`)
+// ---------------------------------------------------------------------------
+
+/// Ein Leser, der vor jedem Stueck etwas tut: so steht die Probe genau zwischen
+/// zwei Stuecken einer halb geschriebenen Nachbardatei.
+struct Haltestellen<'a, F: FnMut(usize) -> std::io::Result<()>> {
+    rest: &'a [u8],
+    stueck: usize,
+    davor: F,
+}
+
+impl<F: FnMut(usize) -> std::io::Result<()>> std::io::Read for Haltestellen<'_, F> {
+    fn read(&mut self, puffer: &mut [u8]) -> std::io::Result<usize> {
+        (self.davor)(self.stueck)?;
+        self.stueck += 1;
+        let menge = self.rest.len().min(puffer.len()).min(1000);
+        let (jetzt, rest) = self.rest.split_at(menge);
+        puffer[..menge].copy_from_slice(jetzt);
+        self.rest = rest;
+        Ok(menge)
+    }
+}
+
+/// Benennt der eine Schreiber um, waehrend der andere mitten in seiner
+/// Nachbardatei steht, traegt das Ziel die ganze Datei des ersten: an jeder
+/// Stelle, an der der zweite danach sterben oder an einem vollen Datentraeger
+/// scheitern kann. Mit einem gemeinsamen Nachbarnamen stuende dort die halbe des
+/// zweiten.
+#[test]
+fn ein_zweiter_schreiber_bringt_nie_eine_halbe_datei_an_das_ziel() {
+    let alt = vec![b'x'; 5000];
+    let erste = vec![b'a'; 5000];
+    let zweite = vec![b'b'; 5000];
+    for umbenennen_bei in 0..6 {
+        for bricht_ab in [false, true] {
+            let ordner = Pruefordner::neu("zwei-schreiber");
+            let ziel = ordner.pfad().join("secrets.txt");
+            fs::write(&ziel, &alt).expect("schreiben gescheitert");
+            let mut fertig = Some(
+                atomar::vorbereiten_je_vorgang(&ziel, &mut erste.as_slice())
+                    .expect("vorbereiten gescheitert"),
+            );
+            let mut quelle = Haltestellen {
+                rest: &zweite,
+                stueck: 0,
+                davor: |stueck| {
+                    if stueck == umbenennen_bei {
+                        fertig
+                            .take()
+                            .expect("einmal")
+                            .umbenennen()
+                            .expect("der erste benennt seine eigene Datei um");
+                    }
+                    let soll = if stueck < umbenennen_bei {
+                        &alt
+                    } else {
+                        &erste
+                    };
+                    assert!(
+                        fs::read(&ziel).expect("lesen gescheitert") == *soll,
+                        "vor Stueck {stueck} steht am Ziel keine ganze Datei"
+                    );
+                    if bricht_ab && stueck == 5 {
+                        return Err(std::io::Error::other("Datentraeger voll"));
+                    }
+                    Ok(())
+                },
+            };
+            let ausgang = atomar::schreiben_je_vorgang(&ziel, &mut quelle);
+            assert_eq!(ausgang.is_err(), bricht_ab);
+            let soll = if bricht_ab { &erste } else { &zweite };
+            assert!(fs::read(&ziel).expect("lesen gescheitert") == *soll);
+            assert_eq!(dateinamen(ordner.pfad()), ["secrets.txt"]);
+        }
+    }
+}
+
+/// Die Namen in einem Ordner, sortiert.
+fn dateinamen(ordner: &Path) -> Vec<String> {
+    let mut namen: Vec<String> = fs::read_dir(ordner)
+        .expect("lesen gescheitert")
+        .map(|eintrag| {
+            let eintrag = eintrag.expect("Eintrag");
+            eintrag.file_name().to_string_lossy().into_owned()
+        })
+        .collect();
+    namen.sort();
+    namen
+}
+
+/// Abgeraeumt wird, was ein Absturz vor laengerer Zeit neben dem Ziel gelassen
+/// hat, unter dem eigenen und unter dem frueheren festen Namen. Eine junge
+/// Nachbardatei gehoert womoeglich einem, der noch schreibt, und ein aehnlicher
+/// Name gehoert KRK nicht.
+#[test]
+fn eine_alte_nachbardatei_wird_abgeraeumt_und_eine_junge_nicht() {
+    let ordner = Pruefordner::neu("nachbar-alt");
+    let ziel = ordner.pfad().join("secrets.txt");
+    let vergangen = std::time::SystemTime::now() - atomar::LIEGEZEIT - Duration::from_secs(60);
+    let anlegen = |name: &str, alt: bool| {
+        let datei = fs::File::create(ordner.pfad().join(name)).expect("anlegen gescheitert");
+        if alt {
+            datei.set_modified(vergangen).expect("Zeit");
+        }
+    };
+    anlegen("secrets.txt.0123456789abcdef.neu", true);
+    anlegen("secrets.txt.neu", true);
+    let bleibt = [
+        ("secrets.txt.00000000000000ff.neu", false),
+        ("secrets.txt.0123456789abcde.neu", true),
+        ("secrets.txt.0123456789abcdeX.neu", true),
+        ("secrets.txt.alt.neu", true),
+        ("secrets.txt.neuer", true),
+        ("andere.txt.0123456789abcdef.neu", true),
+    ];
+    for (name, alt) in bleibt {
+        anlegen(name, alt);
+    }
+
+    atomar::schreiben_je_vorgang(&ziel, &mut "neu\n".as_bytes()).expect("schreiben gescheitert");
+
+    let mut soll: Vec<&str> = bleibt.iter().map(|(name, _)| *name).collect();
+    soll.push("secrets.txt");
+    soll.sort_unstable();
+    assert_eq!(dateinamen(ordner.pfad()), soll);
+}
+
+/// Die Umgebungsvariable, die die Schreiber-Kindprobe beauftragt. Ihr Wert ist
+/// die Zieldatei.
+const AUFTRAG_SCHREIBER: &str = "KRK_PROBE_SCHREIBER";
+
+/// Wie viele Bytes ein Schreiber hinlegt, alle gleich.
+const SCHREIBMENGE: usize = 300_000;
+
+/// Zwei Prozesse, also zwei KRK-Instanzen, sichern dieselbe Datei um die Wette:
+/// jeder Vorgang gelingt, und wer dazwischen liest, sieht eine ganze.
+#[test]
+fn zwei_prozesse_hinterlassen_nie_eine_halbe_datei() {
+    let ordner = Pruefordner::neu("zwei-prozesse");
+    let ziel = ordner.pfad().join("secrets.txt");
+    fs::write(&ziel, vec![b'x'; SCHREIBMENGE]).expect("schreiben gescheitert");
+    let mut kinder =
+        [(); 2].map(|()| kind_starten("kind_schreibt_je_vorgang", AUFTRAG_SCHREIBER, &ziel));
+    let mut gesehen = std::collections::BTreeSet::new();
+    let ganze = |gesehen: &mut std::collections::BTreeSet<u8>| {
+        let bytes = fs::read(&ziel).expect("lesen gescheitert");
+        assert_eq!(bytes.len(), SCHREIBMENGE, "eine unvollstaendige Datei");
+        assert!(
+            bytes.iter().all(|byte| *byte == bytes[0]),
+            "zwei Staende in einer Datei"
+        );
+        gesehen.insert(bytes[0]);
+    };
+    while kinder
+        .iter_mut()
+        .any(|kind| kind.try_wait().expect("warten").is_none())
+    {
+        ganze(&mut gesehen);
+    }
+    ganze(&mut gesehen);
+    for mut kind in kinder {
+        assert!(
+            kind.wait().expect("warten").success(),
+            "ein Schreiben ist gescheitert"
+        );
+    }
+    assert!(gesehen.len() > 1, "die Probe hat keinen Schreiber gesehen");
+    assert_eq!(dateinamen(ordner.pfad()), ["secrets.txt"]);
+}
+
+#[test]
+#[ignore = "Kindprobe, vom Elternteil ueber KRK_PROBE_SCHREIBER gestartet"]
+fn kind_schreibt_je_vorgang() {
+    let Some(ziel) = std::env::var_os(AUFTRAG_SCHREIBER) else {
+        return;
+    };
+    let zeichen = b'a' + u8::try_from(std::process::id() % 26).expect("passt");
+    let inhalt = vec![zeichen; SCHREIBMENGE];
+    for _ in 0..60 {
+        atomar::schreiben_je_vorgang(Path::new(&ziel), &mut inhalt.as_slice())
+            .expect("schreiben gescheitert");
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Die beiden Sperren, mit zwei Prozessen
 // ---------------------------------------------------------------------------
 

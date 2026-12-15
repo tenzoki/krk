@@ -44,7 +44,9 @@
 //! ihr Inhalt ist ganz gelesen und, wenn sie verschlossen war, vom Verfahren
 //! bestaetigt; das neue Chiffrat ist im Speicher wieder aufgegangen und gleicht
 //! ihm Byte fuer Byte; Stempel **und** Inhalt auf der Platte sind noch die
-//! gelesenen. Jeder andere Ausgang schreibt nichts.
+//! gelesenen. Jeder andere Ausgang schreibt nichts. Geschrieben wird in eine
+//! Nachbardatei, die allein diesem Vorgang gehoert ([`Chiffrat::schreiben`]),
+//! also steht am Platz auch dann eine ganze Datei, wenn zwei zugleich schreiben.
 //!
 //! # `secrets.txt` geht allein als Chiffrat auf die Platte
 //!
@@ -198,29 +200,40 @@ impl Chiffrat {
     /// Der Schreibweg des Alltags: atomar, erst in die Nachbardatei, dann
     /// `rename`. Die Nachbardatei traegt damit zu keinem Zeitpunkt Klartext.
     ///
+    /// **Jeder Vorgang schreibt in eine eigene Nachbardatei**
+    /// (`atomar::schreiben_je_vorgang`): an einer `secrets.txt` haelt KRK keine
+    /// Sperre, und zugleich schreiben koennen zwei Faeden der Umstellung, die
+    /// dieselbe Datei unter zwei Pfaden kennen, der Editor daneben und eine
+    /// zweite Instanz. Am Platz steht dann immer eine ganze Datei, die des
+    /// letzten.
+    ///
     /// **Durch eine Verknuepfung wird an ihr Ziel geschrieben.** `rename`
     /// ersetzte sonst die Verknuepfung, und am Ziel bliebe der alte Inhalt
     /// liegen, beim ersten Verschluesseln also der Klartext. Eine Verknuepfung
     /// ohne Ziel ist ein Fehler, und sie bleibt, was sie ist.
     pub fn schreiben(&self, ziel: &Path) -> io::Result<()> {
+        atomar::schreiben_je_vorgang(&Self::schreibziel(ziel)?, &mut self.0.as_slice())
+    }
+
+    /// Das Ziel ohne Verknuepfung, siehe [`Self::schreiben`].
+    fn schreibziel(ziel: &Path) -> io::Result<Cow<'_, Path>> {
         let ist_verknuepfung = match std::fs::symlink_metadata(ziel) {
             Ok(angaben) => angaben.file_type().is_symlink(),
             Err(fehler) if fehler.kind() == io::ErrorKind::NotFound => false,
             Err(fehler) => return Err(fehler),
         };
-        let ziel = if ist_verknuepfung {
+        Ok(if ist_verknuepfung {
             Cow::Owned(std::fs::canonicalize(ziel)?)
         } else {
             Cow::Borrowed(ziel)
-        };
-        atomar::schreiben(&ziel, &mut self.0.as_slice())
+        })
     }
 
-    /// Die Bytes, allein fuer die Proben, die das Bild der Nachbardatei vor
-    /// dem `rename` abfangen.
+    /// Die erste Haelfte von [`Self::schreiben`], allein fuer die Proben, die
+    /// zwischen Nachbardatei und `rename` anhalten.
     #[cfg(test)]
-    pub fn bytes(&self) -> &[u8] {
-        &self.0
+    pub fn vorbereiten(&self, ziel: &Path) -> io::Result<atomar::Nachbardatei> {
+        atomar::vorbereiten_je_vorgang(&Self::schreibziel(ziel)?, &mut self.0.as_slice())
     }
 }
 
@@ -537,16 +550,22 @@ fn geheimnis_im_ordner(heim: &Heimordner, name: &str) -> Notizdateibefund {
             },
         },
         Anwesenheit::Fehlt => Notizdateibefund::Fehlt,
-        Anwesenheit::NichtErreichbar => match anwesenheit(heim.geschrieben()) {
-            // Der Notizordner selbst ist noch nicht angelegt, und der Ordner
-            // darueber steht.
-            Anwesenheit::Fehlt => Notizdateibefund::Fehlt,
-            Anwesenheit::Da | Anwesenheit::NichtErreichbar | Anwesenheit::Unklar(_) => {
-                Notizdateibefund::NichtErreichbar
-            }
-        },
+        Anwesenheit::NichtErreichbar if ist_nicht_angelegt(heim.geschrieben()) => {
+            Notizdateibefund::Fehlt
+        }
+        Anwesenheit::NichtErreichbar => Notizdateibefund::NichtErreichbar,
         Anwesenheit::Unklar(grund) => Notizdateibefund::NichtLesbar(grund),
     }
+}
+
+/// Ob es diesen Notizordner nicht gibt, waehrend der Ordner darueber steht; ein
+/// Ordner auf einem fehlenden Laufwerk ist deshalb nicht gemeint.
+///
+/// Er ist dann noch nie angelegt worden, oder jemand hat ihn entfernt: beides
+/// sieht gleich aus, und wer es unterscheiden muss, fragt das Register. Fragt
+/// die Platte, laeuft also auf einem Arbeitsfaden.
+pub fn ist_nicht_angelegt(notizordner: &Path) -> bool {
+    anwesenheit(notizordner) == Anwesenheit::Fehlt
 }
 
 /// Ob unter einem Namen etwas steht.
@@ -742,8 +761,12 @@ pub enum Umstellhindernis {
     OrdnerFehlt,
     /// Ein anderes Programm hat sie waehrend des Vorgangs veraendert.
     Veraendert,
+    /// Beim Wechsel der PIN liegt sie als Text im Klartext da. Sie hat also keine
+    /// PIN, und verschluesselt wird sie allein nach einer Frage, mit F4.
+    Unverschluesselt,
     /// Sie laesst sich nicht lesen, ist zu gross, kein UTF-8, oder ihr Kopf ist
-    /// beschaedigt, auch weil sie entgegen der Erwartung Klartext ist.
+    /// beschaedigt, ausserhalb eines Wechsels der PIN auch weil sie entgegen der
+    /// Erwartung Klartext ist.
     NichtLesbar(Abweisung),
     /// Das Verschliessen oder das Schreiben ist gescheitert; der Grund.
     NichtGeschrieben(String),
@@ -798,7 +821,9 @@ pub fn umstellen(
 /// ungemeldete ist damit die, auf die gewartet wird.
 ///
 /// Eine gescheiterte haelt die naechste nicht auf und bleibt unter der
-/// bisherigen PIN.
+/// bisherigen PIN. **Eine, die sich unterdessen geaendert hat, kommt einmal neu
+/// dran**: kennt ein zweiter Faden dieselbe Datei unter einem anderen Pfad, war
+/// er es, und sie liegt schon unter der neuen PIN.
 pub fn umstellung_fahren(
     orte: &[PathBuf],
     bisheriger: &Schluessel,
@@ -827,10 +852,21 @@ fn umstellung_fahren_ueber(
     mut melden: impl FnMut(&Path, Umstellergebnis),
 ) {
     for ort in orte {
-        let ergebnis = Umschluss::bauen(ort, quelle, neuer)
-            .and_then(|umschluss| umschluss.vollziehen(&mut schreiben))
-            .map(|umgestellt| umgestellt.erfolg);
+        let ergebnis = mit_zweitem_versuch(|| {
+            Umschluss::bauen(ort, quelle, neuer)
+                .and_then(|umschluss| umschluss.vollziehen(&mut schreiben))
+                .map(|umgestellt| umgestellt.erfolg)
+        });
         melden(ort, ergebnis);
+    }
+}
+
+/// Ein zweiter Versuch allein nach [`Umstellhindernis::Veraendert`]; warum, sagt
+/// [`umstellung_fahren`].
+fn mit_zweitem_versuch(mut versuchen: impl FnMut() -> Umstellergebnis) -> Umstellergebnis {
+    match versuchen() {
+        Err(Umstellhindernis::Veraendert) => versuchen(),
+        entschieden => entschieden,
     }
 }
 
@@ -972,6 +1008,13 @@ impl Inhalt {
         let geoeffnet = match (Dateilage::aus_anfang(gelesen), quelle) {
             (Dateilage::Klartext, Umstellquelle::Klartext) => {
                 return Ok(umzustellen(gelesen.to_vec()));
+            }
+            // Was keine Kennung traegt und kein Text ist, faellt durch und gilt
+            // als beschaedigt.
+            (Dateilage::Klartext, Umstellquelle::Pinwechsel { .. })
+                if std::str::from_utf8(gelesen).is_ok() =>
+            {
+                return Err(Umstellhindernis::Unverschluesselt);
             }
             (Dateilage::Leer, Umstellquelle::Pinwechsel { .. }) => {
                 return Ok(Self {
@@ -2021,7 +2064,6 @@ mod tests {
     /// der Nachbardatei, zwischen ihr und dem `rename`, und nach ihm.
     #[test]
     fn nach_jedem_abbruch_oeffnet_jede_datei_mit_genau_einer_der_zwei_pins() {
-        use krk_core::ablage::atomar;
         let alt = kleiner_schluessel("1111", 1);
         let neu = kleiner_schluessel("0417", 2);
         let alte_pin = pin("1111");
@@ -2057,7 +2099,7 @@ mod tests {
                             let jetzt = nummer == abbruch_bei;
                             nummer += 1;
                             assert!(!jetzt || stufe != 0, "Abbruch vor der Nachbardatei");
-                            let nachbar = atomar::vorbereiten(ziel, &mut chiffrat.bytes())?;
+                            let nachbar = chiffrat.vorbereiten(ziel)?;
                             assert!(!jetzt || stufe != 1, "Abbruch vor dem Umbenennen");
                             nachbar.umbenennen()?;
                             assert!(!jetzt || stufe != 2, "Abbruch nach dem Umbenennen");
@@ -2086,6 +2128,115 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Zwei Faeden stellen dieselbe Datei zugleich um, jeder unter einer anderen
+    /// Schreibweise ihres Pfads, die `canonicalize` nicht zusammenfuehrt, und ein
+    /// dritter liest dazwischen. Er sieht immer eine ganze Datei unter genau
+    /// einer der zwei PINs, beide Umstellungen gelingen, und keine
+    /// Nachbardatei bleibt liegen.
+    #[test]
+    fn zwei_faeden_an_derselben_datei_hinterlassen_nie_eine_halbe() {
+        use std::os::unix::fs::MetadataExt;
+        use std::sync::Barrier;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let alt = kleiner_schluessel("1111", 1);
+        let neu = kleiner_schluessel("0417", 2);
+        let alte_pin = pin("1111");
+        let klartext = [b"## A\n".as_slice(), &vec![b'y'; 200_000], b"\n"].concat();
+        let chiffrat = verschlossen(&klartext, &alt);
+        let ordner = Pruefordner::neu("umstellung-zwei-faeden");
+        let wurzel = std::fs::canonicalize(ordner.pfad()).expect("aufgeloest");
+        let eine = wurzel.join("secrets.txt");
+        let andere =
+            Path::new("/System/Volumes/Data").join(eine.strip_prefix("/").expect("absolut"));
+        for _ in 0..25 {
+            std::fs::write(&eine, &chiffrat).expect("schreiben");
+            let inode = |pfad: &Path| std::fs::metadata(pfad).expect("stat").ino();
+            assert_eq!(inode(&eine), inode(&andere));
+            assert_eq!(std::fs::canonicalize(&andere).expect("aufgeloest"), andere);
+
+            let start = Barrier::new(3);
+            let fertig = AtomicBool::new(false);
+            std::thread::scope(|faeden| {
+                let schreiber = [&eine, &andere].map(|ort| {
+                    faeden.spawn(|| {
+                        let mut ergebnisse = Vec::new();
+                        start.wait();
+                        umstellung_fahren(
+                            std::slice::from_ref(ort),
+                            &alt,
+                            &alte_pin,
+                            &neu,
+                            |_, ergebnis| ergebnisse.push(ergebnis),
+                        );
+                        ergebnisse
+                    })
+                });
+                let leser = faeden.spawn(|| {
+                    start.wait();
+                    while !fertig.load(Ordering::Relaxed) {
+                        let bytes = std::fs::read(&eine).expect("lesen");
+                        assert!(
+                            bytes == chiffrat || tresor::oeffnen_mit(&bytes, &neu).is_ok(),
+                            "{} Bytes, die keine PIN oeffnet",
+                            bytes.len()
+                        );
+                    }
+                });
+                let ergebnisse = schreiber.map(|faden| faden.join().expect("kein Absturz"));
+                fertig.store(true, Ordering::Relaxed);
+                leser.join().expect("jede gelesene Datei ist ganz");
+                for ergebnis in ergebnisse {
+                    assert!(matches!(ergebnis[..], [Ok(_)]), "{ergebnis:?}");
+                }
+            });
+            assert!(
+                tresor::oeffnen_mit(&std::fs::read(&eine).expect("lesen"), &neu)
+                    .is_ok_and(|zurueck| zurueck == klartext)
+            );
+            assert_eq!(namen(&wurzel), ["secrets.txt"]);
+        }
+    }
+
+    /// Hat ein anderer dieselbe Datei umgestellt, waehrend diese Umstellung sie
+    /// in der Hand hatte, kommt sie einmal neu dran und gilt als umgestellt,
+    /// statt als fremd geaendert im Blatt zu stehen.
+    #[test]
+    fn eine_unterdessen_umgestellte_datei_steht_nicht_als_rest_da() {
+        let alt = kleiner_schluessel("1111", 1);
+        let neu = kleiner_schluessel("0417", 2);
+        let alte_pin = pin("1111");
+        let quelle = Umstellquelle::Pinwechsel {
+            schluessel: &alt,
+            pin: &alte_pin,
+        };
+        let (_ordner, pfad) = geheimdatei("umstellung-nochmal", &verschlossen(b"## A\n", &alt));
+        // Der andere ist zwischen Lesen und Schreiben fertig geworden.
+        let umschluss = Umschluss::bauen(&pfad, &quelle, &neu).expect("gebaut");
+        umstellen(&pfad, &quelle, &neu).expect("der andere");
+        assert_eq!(
+            umschluss
+                .vollziehen(|ziel, chiffrat| chiffrat.schreiben(ziel))
+                .map(|umgestellt| umgestellt.erfolg),
+            Err(Umstellhindernis::Veraendert)
+        );
+        // Dieselbe Lage in der Umstellung selbst: der erste Versuch meldet es.
+        let mut versuche = 0;
+        let ergebnis = mit_zweitem_versuch(|| {
+            versuche += 1;
+            if versuche == 1 {
+                return Err(Umstellhindernis::Veraendert);
+            }
+            umstellen(&pfad, &quelle, &neu).map(|umgestellt| umgestellt.erfolg)
+        });
+        assert_eq!((versuche, ergebnis), (2, Ok(Umstellerfolg::SchonNeu)));
+        let mut versuche = 0;
+        let ergebnis = mit_zweitem_versuch(|| {
+            versuche += 1;
+            Err(Umstellhindernis::Veraendert)
+        });
+        assert_eq!((versuche, ergebnis), (2, Err(Umstellhindernis::Veraendert)));
     }
 
     /// Das Schreiben der zweiten von drei Dateien scheitert, oder ein anderes
