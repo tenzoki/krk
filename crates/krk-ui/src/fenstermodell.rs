@@ -90,15 +90,15 @@ use krk_core::ablage::{
     Spaltensichtbarkeit,
 };
 
-use krk_core::heimordner::{Heimordner, Sonderdatei};
+use krk_core::heimordner::ist_geheimnisname;
 use krk_core::sprache::{Text, text};
 use krk_core::verzeichnis::Richtung;
 
 use crate::spalten::Spalte;
 use crate::tabs::Tabuebersicht;
 
-/// Die Editordatei, wie die Sitzung sie nennen darf: jede ausser
-/// `secrets.txt` im erkannten Ordner.
+/// Die Editordatei, wie die Sitzung sie nennen darf: jede ausser einer
+/// `secrets.txt`, an jedem Ort und auch ohne Notizordner.
 ///
 /// **Die eine Stelle dieser Regel, und sie hat zwei Frager**: das Schreiben
 /// der Sitzung ([`Fenstermodell::sitzung`]) und das Wiederherstellen beim
@@ -106,12 +106,10 @@ use crate::tabs::Tabuebersicht;
 /// einer `session.toml` aus der Zeit vor dieser Regel, die die Datei noch
 /// nennt; sie wird beim Start nicht geoeffnet, und die naechste Sicherung der
 /// Sitzung laesst sie fallen. Die Frage ist ein Textvergleich und stellt
-/// keinen Systemaufruf ([`Heimordner::sonderdatei`]).
+/// keinen Systemaufruf ([`ist_geheimnisname`]).
 #[must_use = "der Rueckgabewert ist die gefilterte Datei; wer ihn fallen laesst, merkt die ungefilterte"]
-pub fn merkbare_editordatei(editor: Option<PathBuf>, heim: Option<&Heimordner>) -> Option<PathBuf> {
-    editor.filter(|pfad| {
-        heim.and_then(|heim| heim.sonderdatei(pfad)) != Some(Sonderdatei::Geheimnisse)
-    })
+pub fn merkbare_editordatei(editor: Option<PathBuf>) -> Option<PathBuf> {
+    editor.filter(|pfad| !ist_geheimnisname(pfad))
 }
 
 /// Um wie viele Punkte ein Tastenbefehl einen Bereich breiter oder schmaler
@@ -588,12 +586,11 @@ impl Fenstermodell {
     /// Ansichten und nirgends sonst. Der Weg von dort hierher ist
     /// `krk_ui::appkit::git::Gitfenster::listenanteil`.
     ///
-    /// **`secrets.txt` im erkannten Ordner nennt die Sitzung nie**
+    /// **Eine `secrets.txt` nennt die Sitzung nie, an keinem Ort**
     /// (C7 des Arbeitspakets `260925-2356-f2-oeffnet-krkhome-statt-notizfenster`):
     /// die PIN gilt, solange die Datei im Editor offen ist, und ein Start, der
     /// sie wieder oeffnen wollte, haette keine. Die Regel steht in
-    /// [`merkbare_editordatei`], und `heim` ist die Abschrift des einen
-    /// geteilten Wertes ([`crate::heimgriff`]).
+    /// [`merkbare_editordatei`].
     ///
     /// **Der gemerkte Notizordner kommt ebenfalls von aussen** und wird
     /// durchgeschrieben: welcher Ort zuletzt gegolten hat, weiss der
@@ -609,11 +606,10 @@ impl Fenstermodell {
         gitanteil: Option<f64>,
         notizordner: Option<PathBuf>,
         terminrichtung: Option<Richtung>,
-        heim: Option<&Heimordner>,
     ) -> Sitzung {
         Sitzung {
             aktiv: self.aktiv,
-            editor: merkbare_editordatei(editor, heim),
+            editor: merkbare_editordatei(editor),
             gitanteil,
             notizordner,
             terminrichtung,
@@ -3016,7 +3012,7 @@ mod tests {
         let gewuenscht = Bereich::Editor.anfangsbreite() + BREITENSCHRITT;
         assert_eq!(modell.breiten().editor, Some(gewuenscht));
 
-        let sitzung = modell.sitzung(Sitzung::default().fenster, None, None, None, None, None);
+        let sitzung = modell.sitzung(Sitzung::default().fenster, None, None, None, None);
         let text = toml::to_string(&sitzung).expect("die Sitzung laesst sich schreiben");
         assert!(
             text.contains("editor"),
@@ -3171,7 +3167,7 @@ mod tests {
         let mut modell = modell();
         assert!(modell.spalte_umschalten(Spalte::Groesse));
 
-        let sitzung = modell.sitzung(fenster, None, None, None, None, None);
+        let sitzung = modell.sitzung(fenster, None, None, None, None);
         assert!(
             !sitzung.spalten.groesse,
             "die Spalte Groesse ist nicht weggeschaltet"
@@ -3193,7 +3189,7 @@ mod tests {
         assert!(modell.spalte_umschalten(Spalte::Groesse));
         assert!(modell.spalte_umschalten(Spalte::Typ));
 
-        let sitzung = modell.sitzung(Sitzung::default().fenster, None, None, None, None, None);
+        let sitzung = modell.sitzung(Sitzung::default().fenster, None, None, None, None);
         let text = toml::to_string(&sitzung).expect("die Sitzung laesst sich schreiben");
         let gelesen: Sitzung = toml::from_str(&text).expect("die Sitzung laesst sich lesen");
         let wieder = Fenstermodell::aus_sitzung(&gelesen);
@@ -3213,46 +3209,40 @@ mod tests {
         ));
     }
 
-    /// Ein Pruef-krkhome: `zuhause/krkhome` als Verweis auf `ziel`, und der
-    /// Heimordner dazu mit seiner geschriebenen und seiner aufgeloesten Form.
-    fn pruef_krkhome(ordner: &crate::pruefordner::Pruefordner) -> (Heimordner, PathBuf, PathBuf) {
+    /// Ein Pruef-krkhome: `zuhause/krkhome` als Verweis auf `ziel`, geliefert
+    /// in seiner geschriebenen und seiner aufgeloesten Form.
+    fn pruef_krkhome(ordner: &crate::pruefordner::Pruefordner) -> (PathBuf, PathBuf) {
         let zuhause = ordner.ordner("zuhause");
         let ziel = ordner.ordner("ziel");
-        std::os::unix::fs::symlink(&ziel, zuhause.join(krk_core::heimordner::ORDNERNAME))
-            .expect("der Verweis laesst sich anlegen");
-        let heim = Heimordner::im_benutzerverzeichnis(&zuhause);
-        let geschrieben = heim.geschrieben().to_path_buf();
-        (heim, geschrieben, ziel)
+        let geschrieben = zuhause.join(krk_core::heimordner::ORDNERNAME);
+        std::os::unix::fs::symlink(&ziel, &geschrieben).expect("der Verweis laesst sich anlegen");
+        (geschrieben, ziel)
     }
 
-    /// C7.14: eine Sitzung mit `secrets.txt` im Editor nennt die Datei nicht,
-    /// ueber die geschriebene und ueber die aufgeloeste Form, und traegt jede
+    /// C7.14: eine Sitzung mit einer `secrets.txt` im Editor nennt die Datei
+    /// an keinem Ort und in keiner Schreibung, und traegt jede
     /// andere Angabe unveraendert. Gemessen an der Zeichenkette, die als
     /// `session.toml` auf die Platte geht.
     #[test]
     fn die_sitzung_nennt_secrets_txt_nie_als_editordatei() {
         let ordner = crate::pruefordner::Pruefordner::neu("sitzung-geheimnisse");
-        let (heim, geschrieben, ziel) = pruef_krkhome(&ordner);
+        let (geschrieben, ziel) = pruef_krkhome(&ordner);
         let mut modell = modell();
         schalten(&mut modell, Bereich::Editor);
-        let ohne_datei = modell.sitzung(
-            Sitzung::default().fenster,
-            None,
-            Some(0.4),
-            None,
-            None,
-            Some(&heim),
-        );
+        let ohne_datei = modell.sitzung(Sitzung::default().fenster, None, Some(0.4), None, None);
 
-        for basis in [&geschrieben, &ziel] {
-            let geheimnisse = basis.join("secrets.txt");
+        for geheimnisse in [
+            geschrieben.join("secrets.txt"),
+            ziel.join("secrets.txt"),
+            ordner.pfad().join("secrets.txt"),
+            ordner.pfad().join("Secrets.TXT"),
+        ] {
             let sitzung = modell.sitzung(
                 Sitzung::default().fenster,
                 Some(geheimnisse.clone()),
                 Some(0.4),
                 None,
                 None,
-                Some(&heim),
             );
             assert_eq!(sitzung.editor, None, "{}", geheimnisse.display());
             assert_eq!(
@@ -3261,7 +3251,7 @@ mod tests {
             );
             let text = toml::to_string(&sitzung).expect("die Sitzung laesst sich schreiben");
             assert!(
-                !text.contains("secrets"),
+                !text.to_lowercase().contains("secrets.txt"),
                 "session.toml nennt die Datei: {text}"
             );
         }
@@ -3277,25 +3267,23 @@ mod tests {
             Some(Richtung::Aufsteigend),
             Some(Richtung::Absteigend),
         ] {
-            let sitzung =
-                modell.sitzung(Sitzung::default().fenster, None, None, None, richtung, None);
+            let sitzung = modell.sitzung(Sitzung::default().fenster, None, None, None, richtung);
             assert_eq!(sitzung.terminrichtung, richtung);
         }
     }
 
-    /// Die Regel greift allein `secrets.txt` im erkannten Ordner: `tasks.txt`
-    /// daneben, eine `secrets.txt` in einem anderen Ordner und jede Datei ohne
-    /// Heimordner bleiben in der Sitzung stehen.
+    /// Die Regel greift allein den Namen `secrets.txt`: `tasks.txt` im
+    /// Notizordner, eine fruehere `.secrets.txt` und eine Datei in einem Ordner
+    /// dieses Namens bleiben in der Sitzung stehen.
     #[test]
     fn die_sitzung_merkt_jede_andere_editordatei() {
         let ordner = crate::pruefordner::Pruefordner::neu("sitzung-andere");
-        let (heim, geschrieben, _) = pruef_krkhome(&ordner);
+        let (geschrieben, _) = pruef_krkhome(&ordner);
         let modell = modell();
-        let anderswo = ordner.pfad().join("secrets.txt");
-        for (datei, heim) in [
-            (geschrieben.join("tasks.txt"), Some(&heim)),
-            (anderswo, Some(&heim)),
-            (geschrieben.join("secrets.txt"), None),
+        for datei in [
+            geschrieben.join("tasks.txt"),
+            geschrieben.join(".secrets.txt"),
+            ordner.pfad().join("secrets.txt").join("notiz.txt"),
         ] {
             let sitzung = modell.sitzung(
                 Sitzung::default().fenster,
@@ -3303,7 +3291,6 @@ mod tests {
                 None,
                 None,
                 None,
-                heim,
             );
             assert_eq!(sitzung.editor, Some(datei));
         }
@@ -3315,37 +3302,40 @@ mod tests {
     #[test]
     fn eine_aeltere_sitzung_mit_secrets_txt_oeffnet_sie_nicht() {
         let ordner = crate::pruefordner::Pruefordner::neu("sitzung-aelter");
-        let (heim, geschrieben, _) = pruef_krkhome(&ordner);
-        let geheimnisse = geschrieben.join("secrets.txt");
-        let alt = Sitzung {
-            editor: Some(geheimnisse.clone()),
-            ..Sitzung::default()
-        };
-        let text = toml::to_string(&alt).expect("die Sitzung laesst sich schreiben");
-        assert!(
-            text.contains("secrets.txt"),
-            "die aeltere Sitzung nennt sie"
-        );
+        let (geschrieben, _) = pruef_krkhome(&ordner);
+        for geheimnisse in [
+            geschrieben.join("secrets.txt"),
+            ordner.pfad().join("secrets.txt"),
+        ] {
+            let alt = Sitzung {
+                editor: Some(geheimnisse.clone()),
+                ..Sitzung::default()
+            };
+            let text = toml::to_string(&alt).expect("die Sitzung laesst sich schreiben");
+            assert!(
+                text.contains("secrets.txt"),
+                "die aeltere Sitzung nennt sie"
+            );
 
-        let gelesen: Sitzung = toml::from_str(&text).expect("die Sitzung laesst sich lesen");
-        assert_eq!(gelesen.editor.as_deref(), Some(geheimnisse.as_path()));
-        assert_eq!(
-            merkbare_editordatei(gelesen.editor.clone(), Some(&heim)),
-            None,
-            "der Start oeffnet sie nicht"
-        );
-        let wieder = Fenstermodell::aus_sitzung(&gelesen).sitzung(
-            gelesen.fenster.clone(),
-            gelesen.editor.clone(),
-            gelesen.gitanteil,
-            gelesen.notizordner.clone(),
-            None,
-            Some(&heim),
-        );
-        assert_eq!(
-            wieder.editor, None,
-            "die naechste Sicherung laesst sie fallen"
-        );
+            let gelesen: Sitzung = toml::from_str(&text).expect("die Sitzung laesst sich lesen");
+            assert_eq!(gelesen.editor.as_deref(), Some(geheimnisse.as_path()));
+            assert_eq!(
+                merkbare_editordatei(gelesen.editor.clone()),
+                None,
+                "der Start oeffnet sie nicht"
+            );
+            let wieder = Fenstermodell::aus_sitzung(&gelesen).sitzung(
+                gelesen.fenster.clone(),
+                gelesen.editor.clone(),
+                gelesen.gitanteil,
+                gelesen.notizordner.clone(),
+                None,
+            );
+            assert_eq!(
+                wieder.editor, None,
+                "die naechste Sicherung laesst sie fallen"
+            );
+        }
     }
 
     /// Die Wiederherstellung beim Start fragt die Regel, bevor sie den Editor

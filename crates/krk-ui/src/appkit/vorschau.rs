@@ -335,7 +335,6 @@ use krk_core::tasten::Kommando;
 use krk_core::verzeichnis::Typ;
 
 use crate::editormodell::{Ansicht, Dateityp};
-use crate::heimgriff::{self, Heimgriff};
 use crate::hervorhebung::{
     self, Abholung, Darstellungsart, Einfaerbungsstand, Einfaerbungsvorgang, Formatierung, Tafel,
 };
@@ -664,15 +663,6 @@ pub struct VorschaufensterIvars {
     tableiste: RefCell<Option<Tableiste>>,
     /// Die Tabs mit ihrem Inhalt und dem Halteverhalten.
     modell: RefCell<Vorschaumodell>,
-    /// Der geteilte Wert der Erkennung des Notizordners, den der
-    /// Anwendungsdelegierte beim Bau hereinreicht.
-    ///
-    /// Gelesen wird er bei jedem Auftrag als Abschrift
-    /// ([`heimgriff::lesen`]), damit ein F2, das die aufgeloeste Form erneuert,
-    /// ab dem naechsten Auftrag gilt; der Arbeitsfaden bekommt die Abschrift
-    /// und nie den Griff. Die Erkennung stellt keinen Systemaufruf, also
-    /// kostet sie vor der Endbedingung von L7 nichts.
-    heim: Heimgriff,
     /// Der Zeitgeber, der die Meldungen **beider** Arbeitsfaeden abholt: die
     /// des Ladens aus dem Modell und die der Einfaerbung.
     ///
@@ -844,9 +834,7 @@ define_class!(
 
 impl Vorschaufenster {
     /// Baut das Vorschaufenster mit einem leeren Tab.
-    ///
-    /// `heim` ist der eine geteilte Griff des Anwendungsdelegierten.
-    pub fn bauen(mtm: MainThreadMarker, heim: Heimgriff) -> Retained<Self> {
+    pub fn bauen(mtm: MainThreadMarker) -> Retained<Self> {
         let rahmen = NSRect::new(NSPoint::ZERO, AUFBAUGROESSE);
         let bereich = NSView::initWithFrame(NSView::alloc(mtm), rahmen);
         bereich.setAutoresizingMask(
@@ -902,7 +890,6 @@ impl Vorschaufenster {
             seitenmelder: RefCell::new(None),
             tableiste: RefCell::new(None),
             modell: RefCell::new(Vorschaumodell::neu()),
-            heim,
             takt: RefCell::new(None),
             einfaerbung: RefCell::new(None),
             einfaerbungsstand: RefCell::new(None),
@@ -1083,7 +1070,6 @@ impl Vorschaufenster {
             |tab: &Tabstand<'_>| tab.haengt_an_den_profilen(),
             self.ivars().tafel.get(),
             &aktuell,
-            heimgriff::lesen(&self.ivars().heim).as_ref(),
         );
         if auftraege > 0 {
             self.takt_starten();
@@ -1110,12 +1096,10 @@ impl Vorschaufenster {
         // eine Verzweigung danach stuende sonst hier und im Modell ein zweites
         // Mal.
         let profile = Arc::clone(&self.ivars().profile.borrow());
-        self.ivars().modell.borrow_mut().datei_anzeigen(
-            pfad,
-            self.ivars().tafel.get(),
-            profile,
-            heimgriff::lesen(&self.ivars().heim),
-        );
+        self.ivars()
+            .modell
+            .borrow_mut()
+            .datei_anzeigen(pfad, self.ivars().tafel.get(), profile);
         // **Nur die Leiste und nicht die ganze Anzeige.** Geaendert hat sich
         // allein die Beschriftung des Tabs; Inhalt und Pfad wechseln erst,
         // wenn der Arbeitsfaden geliefert hat, und bis dahin steht der
@@ -1132,10 +1116,10 @@ impl Vorschaufenster {
     /// `260926-1506_*_plan-home-menue-und-einstellbarer-ort.md`).
     ///
     /// Der Treffer ist `alt.sonderdatei(p)` oder `neu.sonderdatei(p)`, zwei
-    /// Textvergleiche **ohne Systemaufruf**; der neue Auftrag nimmt die
-    /// Abschrift aus dem Griff, den der Rufer vorher auf den neuen Ort gesetzt
-    /// hat. `tasks.txt` am alten Ort erscheint danach als Text, am neuen
-    /// gerendert, ohne dass der Nutzer sie neu waehlt.
+    /// Textvergleiche **ohne Systemaufruf**. Was die Tabs zeigen, haengt seit
+    /// dem 261215 nicht mehr am Ort: `tasks.txt` kommt ueberall gerendert, und
+    /// jede `secrets.txt` zeigt den Hinweis. Der Auftrag liest allein den
+    /// Stand der Platte neu.
     pub fn heimordner_gewechselt(&self, alt: Option<&Heimordner>, neu: &Heimordner) {
         let profile = Arc::clone(&self.ivars().profile.borrow());
         let auftraege = self.ivars().modell.borrow_mut().neu_laden_wo(
@@ -1145,7 +1129,6 @@ impl Vorschaufenster {
             },
             self.ivars().tafel.get(),
             &profile,
-            heimgriff::lesen(&self.ivars().heim).as_ref(),
         );
         if auftraege > 0 {
             self.takt_starten();

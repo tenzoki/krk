@@ -313,7 +313,7 @@ use krk_core::archiv::{
 };
 use krk_core::bild::Aufnahmezeit;
 use krk_core::fern::Fernfaden;
-use krk_core::heimordner::{Heimordner, Sonderdatei};
+use krk_core::heimordner::ist_geheimnisname;
 use krk_core::leseprofil::bildfolge::{Bildverzeichnis, Foto, Kuerzung};
 use krk_core::leseprofil::{Auskunft, Profile, Zusammenfassungszeile, zusammenfassen};
 use krk_core::ort::Archivort;
@@ -373,12 +373,12 @@ const _: () = assert!(krk_core::text::datei::EDITORGRENZE > TEXTGRENZE);
 /// [`Inhalt::Pdf`]-Meldung dafuer mitfuehrt.
 const PDFENDUNG: &str = "pdf";
 
-/// Was die Vorschau statt des Inhalts von `secrets.txt` zeigt (C7).
+/// Was die Vorschau statt des Inhalts einer `secrets.txt` zeigt, an jedem Ort.
 ///
-/// **Ein Satz an den Nutzer und kein Inhalt**: die Datei ist verschluesselt,
-/// und geoeffnet wird sie im Editor mit der PIN. Die Vorschau liest sie dafuer
-/// nicht ([`laden`]); was sie zeigt, ist allein dieser Text, und was sich in
-/// ihr markieren und kopieren laesst, ist ebenfalls allein dieser Text. Eine
+/// **Ein Satz an den Nutzer und kein Inhalt**, und er behauptet nicht, die
+/// Datei sei verschluesselt: ob sie es ist, hat die Vorschau nicht gelesen
+/// ([`laden`], [`archiveintrag_laden`]). Was sich in ihr markieren und kopieren
+/// laesst, ist ebenfalls allein dieser Text. Eine
 /// Funktion und keine Konstante, weil kein `const` einen Tabellentext haelt.
 #[must_use]
 fn geheimnishinweis() -> &'static str {
@@ -830,8 +830,8 @@ struct Eintragsergebnis {
 }
 
 impl Eintragsergebnis {
-    /// Die Angaben aus dem Eintrag statt seines Inhalts; `merkbar` sagt, ob
-    /// der Grund bleibt.
+    /// Ein fertiger Text statt des Inhalts, die Angaben aus dem Eintrag oder
+    /// der [`geheimnishinweis`]; `merkbar` sagt, ob der Grund bleibt.
     fn ersatz(ersatz: String, merkbar: bool) -> Self {
         Eintragsergebnis {
             inhalt: Inhalt::Hinweis(ersatz),
@@ -919,10 +919,6 @@ impl Ladevorgang {
     /// zweite Fassung aller Profile an. `Arc` macht denselben Klon zu einem
     /// Zaehlerschritt. Er und nicht `Rc`, weil der Wert diesen Faden erreicht.
     ///
-    /// **Der Heimordner faehrt als Abschrift mit** und nicht als Griff: ein
-    /// `Rc` erreicht diesen Faden nicht, und die Abschrift ist der Wert, der
-    /// beim Auftrag galt ([`crate::heimgriff`]).
-    ///
     /// **Der Datumsleser faehrt als Funktionszeiger mit**: im Betrieb ist es
     /// [`krk_core::bild::aufnahmedatum()`], eine Probe reicht einen eigenen
     /// herein ([`Vorschaumodell::datumsleser`]).
@@ -936,7 +932,6 @@ impl Ladevorgang {
         pfad: PathBuf,
         tafel: Tafel,
         profile: Arc<Profile>,
-        heim: Option<Heimordner>,
         datumsleser: Datumsleserfunktion,
         cloud: Cloudregel,
     ) -> Self {
@@ -973,8 +968,7 @@ impl Ladevorgang {
                 };
                 // Ohne Inhalt hat ein Auswahlwechsel das Laden verworfen, und
                 // es gibt nichts zu melden.
-                let Some(inhalt) = laden(&fuer_faden, tafel, &profile, heim.as_ref(), &umstand)
-                else {
+                let Some(inhalt) = laden(&fuer_faden, tafel, &profile, &umstand) else {
                     return;
                 };
                 let verzeichnis = match &inhalt {
@@ -1287,7 +1281,6 @@ impl Vorschautab {
                 foto.pfad().to_path_buf(),
                 betrieb.tafel,
                 Arc::default(),
-                None,
                 datumsleser,
                 cloud.clone(),
             ));
@@ -1316,7 +1309,6 @@ impl Vorschautab {
                 foto.pfad().to_path_buf(),
                 betrieb.tafel,
                 Arc::default(),
-                None,
                 datumsleser,
                 cloud.clone(),
             )
@@ -1511,13 +1503,7 @@ impl Vorschaumodell {
     /// **Eine stehende Bildfolge fuer genau diesen Pfad bleibt stehen**
     /// (Entscheidung 8 des Plans); siehe den Modulkopf. Jeder andere Auftrag
     /// laesst den Betrieb einer Folge fallen und bricht ihr Lesen damit ab.
-    pub fn datei_anzeigen(
-        &mut self,
-        pfad: &Path,
-        tafel: Tafel,
-        profile: Arc<Profile>,
-        heim: Option<Heimordner>,
-    ) {
+    pub fn datei_anzeigen(&mut self, pfad: &Path, tafel: Tafel, profile: Arc<Profile>) {
         let datumsleser = self.datumsleser;
         let tab = &mut self.tabs[self.aktiv];
         if tab.zeigt_folge_von(pfad) {
@@ -1531,15 +1517,13 @@ impl Vorschaumodell {
             pfad.to_path_buf(),
             tafel,
             profile,
-            heim,
             datumsleser,
             self.cloud.clone(),
         ));
     }
 
     /// Startet fuer jeden Tab, den `treffer` annimmt, einen neuen Ladeauftrag
-    /// mit dem hereingereichten Profilsatz und der hereingereichten Abschrift
-    /// des Heimordners.
+    /// mit dem hereingereichten Profilsatz.
     ///
     /// **Zwei Anlaesse gehen diesen einen Weg.** Ein Wechsel des Notizordners
     /// fragt nach dem Pfad (Schritt 3.4 des Plans
@@ -1550,12 +1534,12 @@ impl Vorschaumodell {
     /// Die Frage ist **ein** Praedikat je Tab, und je Treffer startet genau ein
     /// Auftrag.
     ///
-    /// **Der Ladeauftrag haelt eine Abschrift des Werts vom Auftrag**
-    /// ([`crate::heimgriff`]), und ob `tasks.txt` gerendert oder als Text
-    /// erscheint, haengt an ihr; ein Wechsel des Orts erreicht einen Tab also
-    /// erst mit einem neuen Auftrag. Dasselbe gilt fuer den Profilsatz. Gefragt
+    /// **Der Ladeauftrag haelt den Profilsatz vom Auftrag**, ein neuer Satz
+    /// erreicht einen Tab also erst mit einem neuen Auftrag. Vom Notizordner
+    /// traegt er seit dem 261215 nichts mehr: `tasks.txt` und `secrets.txt`
+    /// erkennt [`laden`] am Namen, an jedem Ort. Gefragt
     /// wird die Datei, die gerade geladen wird, sonst die angezeigte: ein
-    /// laufender Auftrag traegt noch den alten Wert und wird ersetzt, und sein
+    /// laufender Auftrag traegt noch den alten Satz und wird ersetzt, und sein
     /// Ergebnis faellt mit seinem Empfaenger. Ein Tab ohne Datei und ohne
     /// Auftrag, der leere oder die Zwischenablage, wird nicht gefragt. Titel,
     /// Inhalt und der aktive Tab bleiben bis zur Lieferung stehen, wie bei
@@ -1567,12 +1551,11 @@ impl Vorschaumodell {
         treffer: impl Fn(&Tabstand<'_>) -> bool,
         tafel: Tafel,
         profile: &Arc<Profile>,
-        heim: Option<&Heimordner>,
     ) -> usize {
         let mut auftraege = 0;
         for tab in &mut self.tabs {
             // Eine Datei in einem Archiv haengt weder an den Profilen noch am
-            // Heimordner, und ihr Name ist kein Pfad, den `laden` lesen
+            // Notizordner, und ihr Name ist kein Pfad, den `laden` lesen
             // koennte; der Tab bleibt, wie er ist.
             let pfad = match tab.ladevorgang.as_ref() {
                 Some(vorgang) if vorgang.im_archiv => continue,
@@ -1595,7 +1578,6 @@ impl Vorschaumodell {
                 pfad,
                 tafel,
                 Arc::clone(profile),
-                heim.cloned(),
                 self.datumsleser,
                 self.cloud.clone(),
             ));
@@ -1822,7 +1804,7 @@ impl Vorschaumodell {
     /// Ordner. **[`Inhalt::Hinweis`] zaehlt als Nicht-Ordner, und das ist eine
     /// Folgerung und kein Befund:** ein Ordner, dessen `symlink_metadata`
     /// gelingt, verlaesst [`laden`] immer ueber den Ordnerzweig und nie als
-    /// Hinweis; ein Hinweis mit Pfad steht damit fuer eine Datei (Lesefehler,
+    /// Hinweis, auch einer namens `secrets.txt`; ein Hinweis mit Pfad steht damit fuer eine Datei (Lesefehler,
     /// `secrets.txt`) oder fuer einen Pfad, den `symlink_metadata` nicht
     /// erreicht hat und dessen Art niemand kennt.
     #[must_use]
@@ -2047,40 +2029,33 @@ fn zu_gross_text(groesse: u64) -> String {
 /// Arbeitsfaden eines ausgewaehlten Eintrags laeuft, kostet ein Ordner, den der
 /// Nutzer nie auswaehlt, keinen Verzeichnisleselauf und keine Dateioeffnung.
 ///
-/// **Die Eintragsdateien aus `~/krkhome/` kommen als Markdown mit Kaestchen**
-/// (C4 des Arbeitspakets `260925-2356-f2-oeffnet-krkhome-statt-notizfenster`).
-/// Erkannt werden sie ueber `heim`, die Abschrift des einen geteilten Wertes,
-/// und ohne einen Systemaufruf ueber die hinaus, die dieser Weg ohnehin
-/// stellt; gelesen wird mit demselben `bis_zur_grenze_lesen` wie jede
-/// Textdatei, also nur lesend.
+/// **`tasks.txt` kommt als Markdown mit Kaestchen**, an jedem Ort
+/// (C4 des Arbeitspakets `260925-2356-f2-oeffnet-krkhome-statt-notizfenster`,
+/// seit dem 261202 am Namen erkannt); gelesen wird mit demselben
+/// `bis_zur_grenze_lesen` wie jede Textdatei, also nur lesend.
 ///
-/// **`secrets.txt` im erkannten Ordner wird nicht gelesen, auch nicht eine
-/// leere** (C7 desselben Arbeitspakets, Schritt 5.3). Die Frage nach der
-/// Sonderdatei steht gleich hinter dem `lstat(2)` und vor jedem anderen Zweig,
-/// also vor dem Oeffnen einer Datei, vor dem Lesen eines Ordners fuer die
-/// Zusammenfassung und vor dem Dateityp, der weiter unten ueber die
-/// Darstellung entscheidet. Das Bedrohungsmodell ist das versehentliche Lesen
-/// ([`geheimnishinweis`]); eine Vorschau, die das Chiffrat liest, um es dann
-/// nicht zu zeigen, haette die Datei schon beruehrt.
+/// **Eine `secrets.txt` wird an keinem Ort gelesen**, auch nicht eine leere
+/// und auch nicht eine im Klartext ([`ist_geheimnisname`]). Die Frage steht
+/// gleich hinter dem `lstat(2)` und vor jedem anderen Zweig, also vor dem
+/// Oeffnen einer Datei, vor dem Herunterladen aus der Cloud, vor dem Lesen
+/// eines Ordners fuer die Zusammenfassung und vor dem Dateityp, der weiter
+/// unten ueber die Darstellung entscheidet. Das Bedrohungsmodell ist das
+/// versehentliche Lesen ([`geheimnishinweis`]); eine Vorschau, die die Datei
+/// liest, um sie dann nicht zu zeigen, haette sie schon beruehrt.
+///
+/// **Ein Ordner dieses Namens ist keine solche Datei** und erscheint wie jeder
+/// Ordner; was der `lstat(2)` sagt, steht dafuer schon da. Eine Verknuepfung
+/// dieses Namens bekommt den Hinweis: F4 folgt ihr zu einer geschuetzten Datei.
 ///
 /// **Eine Datei, die nur in der Cloud liegt, laeuft durch ein Tor**, das
 /// hinter dem Zweig fuer Ordner und Verknuepfungen steht; siehe den Modulkopf
 /// unter „Eine Datei, die nur in der Cloud liegt“. Liefert `None`, wenn die
 /// Frage `weiter` des [`Ladeumstand`]s nein gesagt hat: die Auswahl ist
 /// weiter, und es gibt nichts zu melden.
-///
-/// **Gefragt wird die genaue Erkennung** ([`Heimordner::sonderdatei_genau`]),
-/// dieselbe eine Regel, die der Editor beim Oeffnen und Sichern fragt: fuer
-/// eine Datei namens `secrets.txt` vergleicht sie ueber die zwei Pfadformen
-/// hinaus Geraet und Inode, und damit bleibt die Datei auch unter einer
-/// dritten Schreibweise des Heimordners ungelesen. Das kostet fuer genau
-/// diesen Namen zwei `stat(2)` auf dem Lesefaden der Vorschau, der ohnehin
-/// schon eines stellt, und fuer jeden anderen Namen keinen.
 fn laden(
     pfad: &Path,
     tafel: Tafel,
     profile: &Profile,
-    heim: Option<&Heimordner>,
     umstand: &Ladeumstand<'_>,
 ) -> Option<Inhalt> {
     // `symlink_metadata`, damit eine Verknuepfung als sie selbst erscheint
@@ -2094,7 +2069,7 @@ fn laden(
             )));
         }
     };
-    if heim.and_then(|heim| heim.sonderdatei_genau(pfad)) == Some(Sonderdatei::Geheimnisse) {
+    if !roh.is_dir() && ist_geheimnisname(pfad) {
         return Some(Inhalt::Hinweis(geheimnishinweis().to_owned()));
     }
     let metadaten = Metadaten {
@@ -2576,6 +2551,12 @@ fn endzeichen_der_datei(pfad: &Path, angelesen: &[u8]) -> trenntext::Endzeichen 
 /// [`Leseart::von`] am Namen, vor dem Oeffnen, sodass ein PDF wie bisher kein
 /// Verzeichnis lesen laesst.
 ///
+/// **Ein Eintrag namens `secrets.txt` zeigt den Hinweis wie lokal**
+/// ([`ist_geheimnisname`], in welchem Ordner des Archivs auch immer), gefragt
+/// vor `Archivleser::oeffnen`: das Archiv wird dafuer nicht beruehrt. Eine
+/// Tabelle dieses Namens in einer SQLite-Datenbank ist keine Datei und bleibt
+/// sichtbar.
+///
 /// Neben dem Inhalt kommt der Name zurueck, nach dem der Tab den Eintrag
 /// darstellt, wenn er nicht der des Eintrags ist (`Geladen::archivname`),
 /// und ob der Tab sich das Ergebnis merken darf (`Geladen::merkbar`): nein
@@ -2599,6 +2580,9 @@ fn archiveintrag_laden(
         Archivformat::Sqlite => true,
         Archivformat::Zip | Archivformat::Tar | Archivformat::TarGz | Archivformat::Gz => false,
     };
+    if !datenbank && ist_geheimnisname(&name) {
+        return Eintragsergebnis::ersatz(geheimnishinweis().to_owned(), true);
+    }
     if !datenbank && Leseart::von(&name) == Leseart::Pdf {
         return Eintragsergebnis::ersatz(ersatz, true);
     }
@@ -2825,6 +2809,8 @@ pub fn rechte_text(modus: u32) -> String {
 mod tests {
     use std::time::Duration;
 
+    use krk_core::heimordner::Heimordner;
+
     use super::*;
     use crate::pruefordner::Pruefordner;
 
@@ -2833,17 +2819,17 @@ mod tests {
     /// das nie nein sagt, und ohne Empfaenger fuer eine vorlaeufige Meldung.
     ///
     /// **Ein Schatten mit demselben Namen**, damit die Proben dieses Moduls
-    /// weiter `laden(pfad, tafel, profile, heim)` schreiben; er verdeckt den
+    /// weiter `laden(pfad, tafel, profile)` schreiben; er verdeckt den
     /// Namen aus `use super::*` allein in diesem Modul. Ohne Abbruch liefert
     /// `laden` immer einen Inhalt.
-    fn laden(pfad: &Path, tafel: Tafel, profile: &Profile, heim: Option<&Heimordner>) -> Inhalt {
+    fn laden(pfad: &Path, tafel: Tafel, profile: &Profile) -> Inhalt {
         let regel = Cloudregel::betrieb();
         let umstand = Ladeumstand {
             regel: &regel,
             weiter: &|| true,
             vorlaeufig: &|_| {},
         };
-        super::laden(pfad, tafel, profile, heim, &umstand)
+        super::laden(pfad, tafel, profile, &umstand)
             .expect("ohne Abbruch liefert laden einen Inhalt")
     }
 
@@ -2966,28 +2952,27 @@ mod tests {
         let pfad = ordner.pfad().join("notiz.txt");
         std::fs::write(&pfad, "Erste Zeile\nZweite").expect("Probendatei");
         assert_eq!(
-            laden(&pfad, Tafel::Hell, &Profile::default(), None),
+            laden(&pfad, Tafel::Hell, &Profile::default()),
             Inhalt::Text("Erste Zeile\nZweite".to_owned())
         );
     }
 
     /// Ein Pruef-krkhome: `zuhause/krkhome` als Verweis auf `ziel`, mit
     /// `tasks.txt` und einer `notes.txt` aus der Zeit, als sie eine
-    /// Eintragsdatei war, und der Heimordner dazu.
-    fn pruef_krkhome(ordner: &Pruefordner) -> (Heimordner, PathBuf, PathBuf) {
+    /// Eintragsdatei war; geliefert werden die geschriebene und die
+    /// aufgeloeste Form.
+    fn pruef_krkhome(ordner: &Pruefordner) -> (PathBuf, PathBuf) {
         let zuhause = ordner.ordner("zuhause");
         let ziel = ordner.ordner("ziel");
-        std::os::unix::fs::symlink(&ziel, zuhause.join(krk_core::heimordner::ORDNERNAME))
-            .expect("der Verweis laesst sich anlegen");
+        let geschrieben = zuhause.join(krk_core::heimordner::ORDNERNAME);
+        std::os::unix::fs::symlink(&ziel, &geschrieben).expect("der Verweis laesst sich anlegen");
         std::fs::write(ziel.join("notes.txt"), NOTIZBESTAND).expect("notes.txt");
         std::fs::write(
             ziel.join("tasks.txt"),
             "- [ ] offen\n- [x] erledigt\nfremd\n",
         )
         .expect("tasks.txt");
-        let heim = Heimordner::im_benutzerverzeichnis(&zuhause);
-        let geschrieben = heim.geschrieben().to_path_buf();
-        (heim, geschrieben, ziel)
+        (geschrieben, ziel)
     }
 
     /// Eine `notes.txt`, wie die Fassungen bis zum 261111 sie fuehrten, mit
@@ -3012,56 +2997,40 @@ mod tests {
     #[test]
     fn tasks_txt_kommt_im_heimordner_gerendert_und_notes_txt_als_text() {
         let ordner = Pruefordner::neu("eintraege-gerendert");
-        let (heim, geschrieben, ziel) = pruef_krkhome(&ordner);
+        let (geschrieben, ziel) = pruef_krkhome(&ordner);
         for basis in [&geschrieben, &ziel] {
-            let notizen = laden(
-                &basis.join("notes.txt"),
-                Tafel::Hell,
-                &Profile::default(),
-                Some(&heim),
-            );
+            let notizen = laden(&basis.join("notes.txt"), Tafel::Hell, &Profile::default());
             assert_eq!(
                 notizen,
                 Inhalt::Text(NOTIZBESTAND.to_owned()),
                 "notes.txt unter {}",
                 basis.display()
             );
-            let aufgaben = laden(
-                &basis.join("tasks.txt"),
-                Tafel::Hell,
-                &Profile::default(),
-                Some(&heim),
-            );
+            let aufgaben = laden(&basis.join("tasks.txt"), Tafel::Hell, &Profile::default());
             assert_eq!(gerenderter_text(aufgaben), "☐ offen\n☑ erledigt\nfremd");
         }
         let daneben = ordner.datei("tasks.txt", "- [ ] offen\n");
         assert_eq!(
-            gerenderter_text(laden(
-                &daneben,
-                Tafel::Hell,
-                &Profile::default(),
-                Some(&heim)
-            )),
+            gerenderter_text(laden(&daneben, Tafel::Hell, &Profile::default())),
             "☐ offen",
             "eine gleichnamige Datei in einem anderen Ordner kommt ebenso gerendert"
         );
     }
 
-    /// H2.12: am eingestellten Ort kommt `tasks.txt` gerendert, und seit dem
-    /// 261202 am alten Vorgabeort ebenso, weil ihre Darstellung am Namen
-    /// haengt. `secrets.txt` am eingestellten Ort bekommt den Hinweis statt
-    /// ihres Inhalts, am alten nicht mehr.
+    /// H2.12, seit dem 261215 umgekehrt: am eingestellten Ort und am alten
+    /// Vorgabeort gilt dasselbe, weil beide Regeln am Namen haengen.
+    /// `tasks.txt` kommt gerendert, und `secrets.txt` zeigt den Hinweis statt
+    /// ihres Inhalts.
     #[test]
-    fn die_regeln_gelten_am_eingestellten_ort_und_am_alten_nicht() {
+    fn die_regeln_gelten_am_eingestellten_ort_und_am_alten() {
         let ordner = Pruefordner::neu("eintraege-anderswo");
-        let (_, alt, _) = pruef_krkhome(&ordner);
+        let (alt, _) = pruef_krkhome(&ordner);
         let anderswo = ordner.ordner("anderswo");
         std::fs::write(anderswo.join("tasks.txt"), "- [ ] Brot\n").expect("tasks.txt");
         std::fs::write(anderswo.join("secrets.txt"), "klar\n").expect("secrets.txt");
         std::fs::write(alt.join("secrets.txt"), "klar\n").expect("secrets.txt");
-        let heim = Heimordner::am_ort(anderswo.clone(), None);
 
-        let lies = |pfad: &Path| laden(pfad, Tafel::Hell, &Profile::default(), Some(&heim));
+        let lies = |pfad: &Path| laden(pfad, Tafel::Hell, &Profile::default());
         assert_eq!(
             gerenderter_text(lies(&anderswo.join("tasks.txt"))),
             "☐ Brot"
@@ -3076,17 +3045,16 @@ mod tests {
         );
         assert_eq!(
             lies(&alt.join("secrets.txt")),
-            Inhalt::Text("klar\n".to_owned())
+            Inhalt::Hinweis(geheimnishinweis().to_owned())
         );
     }
 
     /// Seit dem 261202: eine `tasks.txt` in einem Pruefordner ausserhalb jedes
-    /// Notizordners kommt mit Kaestchen, mit und ohne Heimordner; eine
+    /// Notizordners kommt mit Kaestchen; eine
     /// `Tasks.txt` daneben bleibt Text.
     #[test]
     fn tasks_txt_ausserhalb_des_heimordners_kommt_mit_kaestchen() {
         let ordner = Pruefordner::neu("tasks-anderswo");
-        let (heim, _, _) = pruef_krkhome(&ordner);
         let anderswo = ordner.ordner("projekt");
         let aufgaben = anderswo.join("tasks.txt");
         std::fs::write(&aufgaben, "- [ ] offen\n- [x] erledigt\n").expect("tasks.txt");
@@ -3094,36 +3062,28 @@ mod tests {
         // Gross- und Kleinschreibung beide Namen als eine Datei fuehrt.
         let gross = ordner.ordner("gross").join("Tasks.txt");
         std::fs::write(&gross, "- [ ] offen\n").expect("Tasks.txt");
-        for heimordner in [None, Some(&heim)] {
-            assert_eq!(
-                gerenderter_text(laden(
-                    &aufgaben,
-                    Tafel::Hell,
-                    &Profile::default(),
-                    heimordner
-                )),
-                "☐ offen\n☑ erledigt"
-            );
-        }
         assert_eq!(
-            laden(&gross, Tafel::Hell, &Profile::default(), Some(&heim)),
+            gerenderter_text(laden(&aufgaben, Tafel::Hell, &Profile::default())),
+            "☐ offen\n☑ erledigt"
+        );
+        assert_eq!(
+            laden(&gross, Tafel::Hell, &Profile::default()),
             Inhalt::Text("- [ ] offen\n".to_owned())
         );
     }
 
     /// C4.2: eine `.md` mit `- [ ]` an einem anderen Ort bekommt keine
-    /// Kaestchen, auch mit Heimordner, und eine `.md` im Heimordner ebenso
-    /// nicht.
+    /// Kaestchen, und eine `.md` im Heimordner ebenso nicht.
     #[test]
     fn eine_markdown_datei_anderswo_bleibt_ohne_kaestchen() {
         let ordner = Pruefordner::neu("md-ohne-kaestchen");
-        let (heim, geschrieben, _) = pruef_krkhome(&ordner);
+        let (geschrieben, _) = pruef_krkhome(&ordner);
         let anderswo = ordner.datei("liste.md", "- [ ] a\n- [x] b\n");
         let im_heim = geschrieben.join("liste.md");
         std::fs::write(&im_heim, "- [ ] a\n- [x] b\n").expect("liste.md");
         for pfad in [anderswo, im_heim] {
             assert_eq!(
-                gerenderter_text(laden(&pfad, Tafel::Hell, &Profile::default(), Some(&heim))),
+                gerenderter_text(laden(&pfad, Tafel::Hell, &Profile::default())),
                 "• [ ] a\n• [x] b",
                 "{}",
                 pfad.display()
@@ -3136,7 +3096,7 @@ mod tests {
     #[test]
     fn das_laden_laesst_beide_eintragsdateien_unberuehrt() {
         let ordner = Pruefordner::neu("eintraege-unberuehrt");
-        let (heim, geschrieben, ziel) = pruef_krkhome(&ordner);
+        let (geschrieben, ziel) = pruef_krkhome(&ordner);
         let stand = |name: &str| {
             let pfad = ziel.join(name);
             let bytes = std::fs::read(&pfad).expect("lesbar");
@@ -3147,12 +3107,7 @@ mod tests {
         };
         let vorher = [stand("notes.txt"), stand("tasks.txt")];
         for name in ["notes.txt", "tasks.txt"] {
-            let _ = laden(
-                &geschrieben.join(name),
-                Tafel::Hell,
-                &Profile::default(),
-                Some(&heim),
-            );
+            let _ = laden(&geschrieben.join(name), Tafel::Hell, &Profile::default());
         }
         assert_eq!([stand("notes.txt"), stand("tasks.txt")], vorher);
     }
@@ -3172,7 +3127,7 @@ mod tests {
     #[test]
     fn appointments_md_kommt_ueberall_in_dateireihenfolge() {
         let ordner = Pruefordner::neu("termine-dateireihenfolge");
-        let (heim, geschrieben, ziel) = pruef_krkhome(&ordner);
+        let (geschrieben, ziel) = pruef_krkhome(&ordner);
         std::fs::write(ziel.join("appointments.md"), TERMINDATEI).expect("appointments.md");
         let daneben = ordner.datei("appointments.md", TERMINDATEI);
         for pfad in [
@@ -3181,7 +3136,7 @@ mod tests {
             daneben,
         ] {
             assert_eq!(
-                gerenderter_text(laden(&pfad, Tafel::Hell, &Profile::default(), Some(&heim))),
+                gerenderter_text(laden(&pfad, Tafel::Hell, &Profile::default())),
                 "Vorspann\n\n261003\n\nDrei\n\nxyz\n\nKaputt\n\n261001 09:30\n\nEins\n\n261002\n\nZwei",
                 "{}",
                 pfad.display()
@@ -3194,7 +3149,7 @@ mod tests {
     #[test]
     fn das_laden_laesst_die_termindatei_unberuehrt() {
         let ordner = Pruefordner::neu("termine-unberuehrt");
-        let (heim, geschrieben, ziel) = pruef_krkhome(&ordner);
+        let (geschrieben, ziel) = pruef_krkhome(&ordner);
         let pfad = ziel.join("appointments.md");
         std::fs::write(&pfad, TERMINDATEI).expect("appointments.md");
         let stand = || {
@@ -3210,24 +3165,22 @@ mod tests {
             &geschrieben.join("appointments.md"),
             Tafel::Hell,
             &Profile::default(),
-            Some(&heim),
         );
         assert_eq!(stand(), vorher);
     }
 
-    /// Legt `secrets.txt` mit dem genannten Inhalt im Ziel des
-    /// Pruef-krkhome an und nimmt ihr jedes Recht (Modus `000`).
+    /// Legt eine Datei mit dem genannten Inhalt an und nimmt ihr jedes Recht
+    /// (Modus `000`).
     ///
     /// **Der Modus ist der Beleg, dass nichts geoeffnet wurde**: jeder Versuch,
     /// die Datei zu lesen, scheiterte an ihm und endete in den Metadaten und
-    /// nicht im Hinweis. Die Gegenprobe ohne Heimordner zeigt genau das.
-    fn gesperrte_geheimnisse(ziel: &Path, inhalt: &[u8]) -> PathBuf {
+    /// nicht im Hinweis. Die Gegenprobe unter einem anderen Namen zeigt genau
+    /// das.
+    fn gesperrte_datei(pfad: &Path, inhalt: &[u8]) {
         use std::os::unix::fs::PermissionsExt;
-        let pfad = ziel.join("secrets.txt");
-        std::fs::write(&pfad, inhalt).expect("secrets.txt");
-        std::fs::set_permissions(&pfad, std::fs::Permissions::from_mode(0o000))
+        std::fs::write(pfad, inhalt).expect("Probendatei");
+        std::fs::set_permissions(pfad, std::fs::Permissions::from_mode(0o000))
             .expect("der Modus 000 laesst sich setzen");
-        pfad
     }
 
     /// C7.9: die Vorschau zeigt fuer `secrets.txt` im erkannten Ordner den
@@ -3240,51 +3193,184 @@ mod tests {
             ("secrets-leer", b"".as_slice()),
         ] {
             let ordner = Pruefordner::neu(name);
-            let (heim, geschrieben, ziel) = pruef_krkhome(&ordner);
-            let _ = gesperrte_geheimnisse(&ziel, inhalt);
+            let (geschrieben, ziel) = pruef_krkhome(&ordner);
+            gesperrte_datei(&ziel.join("secrets.txt"), inhalt);
             for basis in [&geschrieben, &ziel] {
                 assert_eq!(
-                    laden(
-                        &basis.join("secrets.txt"),
-                        Tafel::Hell,
-                        &Profile::default(),
-                        Some(&heim),
-                    ),
+                    laden(&basis.join("secrets.txt"), Tafel::Hell, &Profile::default()),
                     Inhalt::Hinweis(geheimnishinweis().to_owned()),
                     "{name} ueber {}",
                     basis.display()
                 );
             }
-            // Die Gegenprobe: ohne Erkennung versucht die Vorschau zu lesen,
-            // scheitert am Modus und zeigt die Metadaten. Der Hinweis oben
-            // kommt also nicht aus einem gescheiterten Lesen.
-            assert!(
-                matches!(
-                    laden(
-                        &ziel.join("secrets.txt"),
-                        Tafel::Hell,
-                        &Profile::default(),
-                        None
-                    ),
-                    Inhalt::Metadaten { .. }
-                ),
-                "{name}: ohne Heimordner ist die gesperrte Datei eine gewoehnliche"
+        }
+    }
+
+    /// Eine `secrets.txt` zeigt an jedem Ort den Hinweis, im Klartext, leer
+    /// und als Chiffrat, in jeder Schreibung und ohne gelesen zu werden (Modus
+    /// `000`). Die Gegenprobe unter einem anderen Namen versucht zu lesen,
+    /// scheitert am Modus und zeigt die Metadaten; der Hinweis kommt also
+    /// nicht aus einem gescheiterten Lesen.
+    #[test]
+    fn jede_secrets_txt_zeigt_an_jedem_ort_den_hinweis_ohne_zu_lesen() {
+        let ordner = Pruefordner::neu("secrets-anderswo");
+        let hinweis = Inhalt::Hinweis(geheimnishinweis().to_owned());
+        for (stelle, (name, inhalt)) in [
+            ("secrets.txt", b"kein Chiffrat\n".as_slice()),
+            ("Secrets.TXT", b"kein Chiffrat\n".as_slice()),
+            ("SECRETS.txt", b"KRKSEC geheimer Eintrag".as_slice()),
+            ("secrets.txt", b"".as_slice()),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            // Je ein eigener Ordner, weil ein Volume ohne Unterscheidung von
+            // Gross- und Kleinschreibung die Namen als eine Datei fuehrt.
+            let pfad = ordner.ordner(&format!("ort-{stelle}")).join(name);
+            gesperrte_datei(&pfad, inhalt);
+            assert_eq!(
+                laden(&pfad, Tafel::Hell, &Profile::default()),
+                hinweis,
+                "{}",
+                pfad.display()
+            );
+        }
+        let lesbar = ordner.datei("secrets.txt", "kein Chiffrat\n");
+        assert_eq!(laden(&lesbar, Tafel::Hell, &Profile::default()), hinweis);
+        let verweis = ordner.ordner("verweis").join("secrets.txt");
+        std::os::unix::fs::symlink(&lesbar, &verweis).expect("Verweis");
+        assert_eq!(laden(&verweis, Tafel::Hell, &Profile::default()), hinweis);
+
+        let anders = ordner.pfad().join("anders.txt");
+        gesperrte_datei(&anders, b"kein Chiffrat\n");
+        assert!(matches!(
+            laden(&anders, Tafel::Hell, &Profile::default()),
+            Inhalt::Metadaten { .. }
+        ));
+    }
+
+    /// Ein Ordner namens `secrets.txt` ist keine Geheimnisdatei: er erscheint
+    /// wie jeder Ordner, und [`Vorschaumodell::aktive_adresse`] haelt ihn fuer
+    /// einen.
+    #[test]
+    fn ein_ordner_namens_secrets_txt_erscheint_als_ordner() {
+        let ordner = Pruefordner::neu("secrets-ordner");
+        let pfad = ordner.ordner("secrets.txt");
+        let mut modell = Vorschaumodell::neu();
+        modell.datei_anzeigen(&pfad, Tafel::Hell, Arc::default());
+        bis_geliefert(&mut modell);
+        assert!(matches!(modell.aktiver_inhalt(), Inhalt::Metadaten { .. }));
+        assert_eq!(modell.aktive_adresse(), Some((pfad, true)));
+    }
+
+    /// Ein Eintrag namens `secrets.txt` zeigt in einem Archiv jeden Formats
+    /// den Hinweis, in jeder Schreibung und in jedem Ordner darin, und das
+    /// Ergebnis wird gemerkt.
+    #[test]
+    fn secrets_txt_in_einem_archiv_zeigt_den_hinweis() {
+        let ordner = Pruefordner::neu("archiv-secrets");
+        let quelle = ordner.ordner("quelle");
+        std::fs::create_dir(quelle.join("ordner")).expect("Unterordner");
+        std::fs::write(quelle.join("ordner/Secrets.txt"), "klar\n").expect("Probendatei");
+        std::fs::write(quelle.join("ordner/offen.txt"), "offen\n").expect("Probendatei");
+        std::fs::write(quelle.join("secrets.txt"), "klar\n").expect("Probendatei");
+        let ordnerpfad = ordner.pfad();
+        let packen = |programm: &str, argumente: &[&str]| {
+            let stand = std::process::Command::new(programm)
+                .current_dir(&quelle)
+                .args(argumente)
+                .status()
+                .expect("das Packprogramm laeuft");
+            assert!(stand.success(), "{programm} packt");
+        };
+        packen("/usr/bin/zip", &["-q", "-r", "../a.zip", "."]);
+        packen(
+            "/usr/bin/tar",
+            &["-cf", "../a.tar", "ordner", "secrets.txt"],
+        );
+        packen(
+            "/usr/bin/tar",
+            &["-czf", "../a.tar.gz", "ordner", "secrets.txt"],
+        );
+        packen("/usr/bin/gzip", &["-k", "secrets.txt"]);
+
+        let eintrag = |datei: PathBuf, format: Archivformat, glieder: &[&str]| {
+            let mut angaben = archivdatei(&datei, format, glieder[0]);
+            for glied in &glieder[1..] {
+                angaben.ort = angaben.ort.kind(glied).expect("ein einzelner Name");
+                angaben.angaben.name = (*glied).to_owned();
+            }
+            angaben
+        };
+        let hinweis = Inhalt::Hinweis(geheimnishinweis().to_owned());
+        for (datei, format) in [
+            ("a.zip", Archivformat::Zip),
+            ("a.tar", Archivformat::Tar),
+            ("a.tar.gz", Archivformat::TarGz),
+        ] {
+            let pfad = ordnerpfad.join(datei);
+            for glieder in [["ordner", "Secrets.txt"].as_slice(), &["secrets.txt"]] {
+                let modell = archiv_geladen(&eintrag(pfad.clone(), format, glieder));
+                assert_eq!(*modell.aktiver_inhalt(), hinweis, "{datei} {glieder:?}");
+            }
+            // Der Nachbar kommt heraus, also ist das Archiv lesbar.
+            let modell = archiv_geladen(&eintrag(pfad, format, &["ordner", "offen.txt"]));
+            assert_eq!(
+                *modell.aktiver_inhalt(),
+                Inhalt::Text("offen\n".to_owned()),
+                "{datei}"
+            );
+        }
+        let modell = archiv_geladen(&archivdatei(
+            &quelle.join("secrets.txt.gz"),
+            Archivformat::Gz,
+            "secrets.txt",
+        ));
+        assert_eq!(*modell.aktiver_inhalt(), hinweis, "gz");
+    }
+
+    /// Der Hinweis im Archiv kommt, **ohne dass der Leser geoeffnet wird**: an
+    /// einem Archiv im Modus `000`, an dem `Archivleser::oeffnen` scheitert und
+    /// ein anderer Name die Angaben zeigt.
+    #[test]
+    fn der_hinweis_im_archiv_oeffnet_das_archiv_nicht() {
+        let ordner = Pruefordner::neu("archiv-secrets-gesperrt");
+        let archiv = ordner.pfad().join("zu.zip");
+        gesperrte_datei(&archiv, b"kein Zip");
+        for (name, erwartet) in [
+            ("Secrets.txt", geheimnishinweis()),
+            ("anders.txt", "ANGABEN"),
+        ] {
+            let mut eintrag = archivdatei(&archiv, Archivformat::Zip, "ordner");
+            eintrag.ort = eintrag.ort.kind(name).expect("ein einzelner Name");
+            let modell = archiv_geladen(&eintrag);
+            assert_eq!(
+                *modell.aktiver_inhalt(),
+                Inhalt::Hinweis(erwartet.to_owned()),
+                "{name}"
             );
         }
     }
 
-    /// Eine `secrets.txt` ausserhalb des erkannten Ordners ist eine
-    /// gewoehnliche Textdatei und erscheint mit ihrem Inhalt: die Ausnahme
-    /// haengt am Ordner und am Namen, nicht am Namen allein.
+    /// Eine Tabelle namens `secrets.txt` in einer SQLite-Datenbank ist keine
+    /// Datei und bleibt sichtbar.
     #[test]
-    fn secrets_txt_anderswo_erscheint_wie_jede_textdatei() {
-        let ordner = Pruefordner::neu("secrets-anderswo");
-        let (heim, _, _) = pruef_krkhome(&ordner);
-        let daneben = ordner.datei("secrets.txt", "kein Geheimnis\n");
-        assert_eq!(
-            laden(&daneben, Tafel::Hell, &Profile::default(), Some(&heim)),
-            Inhalt::Text("kein Geheimnis\n".to_owned())
+    fn eine_tabelle_namens_secrets_txt_bleibt_sichtbar() {
+        let ordner = Pruefordner::neu("sqlite-secrets");
+        let datenbank = datenbank_anlegen(
+            &ordner,
+            "namen.db",
+            "CREATE TABLE \"secrets.txt\" (a TEXT); INSERT INTO \"secrets.txt\" VALUES ('sichtbar');",
         );
+        let modell = archiv_geladen(&archivdatei(
+            &datenbank,
+            Archivformat::Sqlite,
+            "secrets.txt",
+        ));
+        let Inhalt::Trenntext(text) = modell.aktiver_inhalt() else {
+            panic!("die Tabelle erscheint: {:?}", modell.aktiver_inhalt());
+        };
+        assert!(text.contains("sichtbar"), "{text}");
     }
 
     /// Der Hinweis traegt den Wortlaut mit Umlauten, wie jede Zeichenkette,
@@ -3296,14 +3382,16 @@ mod tests {
     fn der_geheimnishinweis_nennt_f4_und_pin_mit_umlauten() {
         assert_eq!(
             geheimnishinweis(),
-            "Diese Datei ist verschlüsselt und öffnet sich mit F4 und der PIN im Editor."
+            "KRK zeigt den Inhalt von secrets.txt hier nicht. F4 öffnet die Datei im Editor mit der PIN."
         );
-        for umschrift in ["verschluesselt", "oeffnet"] {
-            assert!(!geheimnishinweis().contains(umschrift), "{umschrift}");
+        // Auch eine Datei im Klartext bekommt ihn; er darf sie nicht
+        // verschluesselt nennen.
+        for falsch in ["oeffnet", "verschlüsselt"] {
+            assert!(!geheimnishinweis().contains(falsch), "{falsch}");
         }
     }
 
-    /// Die Frage nach der Sonderdatei steht in [`laden`] vor jedem Zweig, der
+    /// Die Frage nach dem Geheimnisnamen steht in [`laden`] vor jedem Zweig, der
     /// liest: vor der Zusammenfassung eines Ordners, vor `roh_lesen`, das
     /// jedes Lesen einer Datei traegt, und vor `aufbereiten`, das den Dateityp
     /// fragt. Die Proben oben messen es an einer Datei; diese haelt die
@@ -3313,7 +3401,7 @@ mod tests {
     /// **Blind** ist sie fuer einen Lesezweig unter einem Namen, den sie nicht
     /// kennt; die drei Nadeln sind die Lesewege, die `laden` heute hat.
     #[test]
-    fn laden_fragt_die_sonderdatei_vor_jedem_lesen() {
+    fn laden_fragt_den_geheimnisnamen_vor_jedem_lesen() {
         let (_, datei) = crate::quellbaum::quelldateien()
             .into_iter()
             .find(|(datei, _)| datei == "krk-ui/src/vorschaumodell.rs")
@@ -3330,7 +3418,7 @@ mod tests {
                 .find(nadel)
                 .unwrap_or_else(|| panic!("{nadel} steht nicht im Rumpf von laden"))
         };
-        let frage = stelle(concat!(".sonder", "datei_genau(pfad)"));
+        let frage = stelle(concat!("ist_geheim", "nisname(pfad)"));
         for leseweg in [
             concat!("zusammen", "fassen("),
             concat!("roh_", "lesen("),
@@ -3338,35 +3426,9 @@ mod tests {
         ] {
             assert!(
                 frage < stelle(leseweg),
-                "die Frage nach der Sonderdatei steht hinter {leseweg}"
+                "die Frage nach dem Geheimnisnamen steht hinter {leseweg}"
             );
         }
-    }
-
-    /// Die Abschrift des Heimordners erreicht den Arbeitsfaden ueber den
-    /// oeffentlichen Weg, den die Ansicht ruft.
-    #[test]
-    fn der_ladeauftrag_nimmt_die_abschrift_des_heimordners_mit() {
-        let ordner = Pruefordner::neu("eintraege-auftrag");
-        let (heim, geschrieben, _) = pruef_krkhome(&ordner);
-        let mut modell = Vorschaumodell::neu();
-        modell.datei_anzeigen(
-            &geschrieben.join("tasks.txt"),
-            Tafel::Hell,
-            Arc::default(),
-            Some(heim),
-        );
-        for _ in 0..2000 {
-            let _ = modell.einziehen();
-            if !matches!(modell.aktiver_inhalt(), Inhalt::Leer) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        assert_eq!(
-            gerenderter_text(modell.aktiver_inhalt().clone()),
-            "☐ offen\n☑ erledigt\nfremd"
-        );
     }
 
     /// Die drei Wege der Anzeige aus C4 der Runde 6, an drei Dateien.
@@ -3380,8 +3442,7 @@ mod tests {
 
         let markdown = ordner.pfad().join("notiz.md");
         std::fs::write(&markdown, "# Ueberschrift\n").expect("Probendatei");
-        let Inhalt::Markdown(gerendert) = laden(&markdown, Tafel::Hell, &Profile::default(), None)
-        else {
+        let Inhalt::Markdown(gerendert) = laden(&markdown, Tafel::Hell, &Profile::default()) else {
             panic!("eine .md-Datei wird gerendert");
         };
         assert_eq!(
@@ -3394,7 +3455,7 @@ mod tests {
         let quelltext = ordner.pfad().join("quelle.rs");
         std::fs::write(&quelltext, "fn main() {}\n").expect("Probendatei");
         assert_eq!(
-            laden(&quelltext, Tafel::Hell, &Profile::default(), None),
+            laden(&quelltext, Tafel::Hell, &Profile::default()),
             Inhalt::Text("fn main() {}\n".to_owned())
         );
 
@@ -3403,7 +3464,7 @@ mod tests {
         let html = ordner.pfad().join("seite.html");
         std::fs::write(&html, "<p>Hallo</p>\n").expect("Probendatei");
         assert_eq!(
-            laden(&html, Tafel::Hell, &Profile::default(), None),
+            laden(&html, Tafel::Hell, &Profile::default()),
             Inhalt::Text("<p>Hallo</p>\n".to_owned())
         );
     }
@@ -3417,7 +3478,7 @@ mod tests {
         for name in ["protokoll.jsonl", "STROM.NDJSON"] {
             let pfad = ordner.pfad().join(name);
             std::fs::write(&pfad, "{\"a\":[1,{}]}\nkein json\n").expect("Probendatei");
-            let Inhalt::Text(text) = laden(&pfad, Tafel::Hell, &Profile::default(), None) else {
+            let Inhalt::Text(text) = laden(&pfad, Tafel::Hell, &Profile::default()) else {
                 panic!("{name} erscheint als Text");
             };
             assert_eq!(
@@ -3443,7 +3504,7 @@ mod tests {
         let zeile = "{\"n\":\"äöü\"}\n";
         let mal = (TEXTGRENZE as usize / zeile.len()) + 10;
         std::fs::write(&pfad, zeile.repeat(mal)).expect("Probendatei");
-        let Inhalt::Text(text) = laden(&pfad, Tafel::Hell, &Profile::default(), None) else {
+        let Inhalt::Text(text) = laden(&pfad, Tafel::Hell, &Profile::default()) else {
             panic!("eine grosse jsonl-Datei erscheint gekuerzt als Text");
         };
         let hinweis = satz(Text::VorschauJsonzeilenGekuerzt, &[("grenze", &1)]);
@@ -3498,14 +3559,14 @@ mod tests {
         std::fs::write(&klein, "{\"a\":1}\n\n{\"b\":[true]}\n").expect("Probendatei");
         for pfad in [&gross, &klein] {
             let mut modell = Vorschaumodell::neu();
-            modell.datei_anzeigen(pfad, Tafel::Hell, Arc::default(), None);
+            modell.datei_anzeigen(pfad, Tafel::Hell, Arc::default());
             bis_geliefert(&mut modell);
             let Inhalt::Text(text) = modell.aktiver_inhalt() else {
                 panic!("{} erscheint nicht als Text", pfad.display());
             };
             assert_eq!(
                 *modell.aktiver_inhalt(),
-                laden(pfad, Tafel::Hell, &Profile::default(), None)
+                laden(pfad, Tafel::Hell, &Profile::default())
             );
             assert!(text.contains("// ── 1 ──\n{\n"));
             assert_eq!(modell.aktiver_pfad().as_deref(), Some(pfad.as_path()));
@@ -3604,7 +3665,7 @@ mod tests {
             ));
             assert_eq!(
                 *modell.aktiver_inhalt(),
-                laden(&lokal, Tafel::Hell, &Profile::default(), None),
+                laden(&lokal, Tafel::Hell, &Profile::default()),
                 "{name} im Zip erscheint wie auf der Platte"
             );
             assert_eq!(modell.aktiver_pfad(), None, "kein Pfad auf der Platte");
@@ -3654,7 +3715,7 @@ mod tests {
         ));
         assert_eq!(
             *modell.aktiver_inhalt(),
-            laden(&lokal, Tafel::Hell, &Profile::default(), None)
+            laden(&lokal, Tafel::Hell, &Profile::default())
         );
     }
 
@@ -3683,7 +3744,7 @@ mod tests {
                 trenntextvorschau::aufbereiten(inhalt, &dialekt_erkennen(art, inhalt), None)
                     .expect("eine Tabelle");
             assert_eq!(
-                laden(&pfad, Tafel::Hell, &Profile::default(), None),
+                laden(&pfad, Tafel::Hell, &Profile::default()),
                 Inhalt::Trenntext(erwartet),
                 "{name}"
             );
@@ -3711,8 +3772,7 @@ mod tests {
             None,
         )
         .expect("eine Tabelle");
-        let Inhalt::Trenntext(gezeigt) = laden(&pfad, Tafel::Hell, &Profile::default(), None)
-        else {
+        let Inhalt::Trenntext(gezeigt) = laden(&pfad, Tafel::Hell, &Profile::default()) else {
             panic!("die Vorschau zeigt eine Tabelle");
         };
         assert_eq!(gezeigt, erwartet);
@@ -3756,8 +3816,7 @@ mod tests {
             .stand;
         let dialekt = dialekt_erkennen(trenntext::Art::Csv, &stand);
         assert_eq!(trenntext::indexieren(&stand, &dialekt).zeilenzahl(), zeile);
-        let Inhalt::Trenntext(gezeigt) = laden(&nur_cr, Tafel::Hell, &Profile::default(), None)
-        else {
+        let Inhalt::Trenntext(gezeigt) = laden(&nur_cr, Tafel::Hell, &Profile::default()) else {
             panic!("die Vorschau zeigt eine Tabelle");
         };
         assert!(gezeigt.contains("zeile0") && !gezeigt.contains('⏎'));
@@ -3775,7 +3834,7 @@ mod tests {
         assert!(index.saetze()[0].len() as u64 > TEXTGRENZE);
         assert!(
             !matches!(
-                laden(&spaet, Tafel::Hell, &Profile::default(), None),
+                laden(&spaet, Tafel::Hell, &Profile::default()),
                 Inhalt::Trenntext(_)
             ),
             "kein Satz des Editors schliesst im ersten MB, also zeigt die Vorschau keinen"
@@ -3798,7 +3857,7 @@ mod tests {
             let pfad = ordner.pfad().join(name);
             std::fs::write(&pfad, &inhalt).expect("Probendatei");
             assert_eq!(
-                laden(&pfad, Tafel::Hell, &Profile::default(), None),
+                laden(&pfad, Tafel::Hell, &Profile::default()),
                 Inhalt::Text(inhalt.clone()),
                 "{name} erscheint als Text"
             );
@@ -3807,7 +3866,7 @@ mod tests {
         std::fs::write(&latin, b"Name;Preis\n\xc4pfel;1,50\n").expect("Probendatei");
         assert!(
             matches!(
-                laden(&latin, Tafel::Hell, &Profile::default(), None),
+                laden(&latin, Tafel::Hell, &Profile::default()),
                 Inhalt::Metadaten { .. }
             ),
             "Windows-1252 ist kein UTF-8 (E4)"
@@ -3830,7 +3889,7 @@ mod tests {
         let pfad = ordner.pfad().join("gross.csv");
         let inhalt = grosse_csv();
         std::fs::write(&pfad, &inhalt).expect("Probendatei");
-        let Inhalt::Trenntext(text) = laden(&pfad, Tafel::Hell, &Profile::default(), None) else {
+        let Inhalt::Trenntext(text) = laden(&pfad, Tafel::Hell, &Profile::default()) else {
             panic!("eine grosse CSV erscheint gekuerzt als Tabelle");
         };
         let satzlaenge = "Äpfel;\"zwei\nzeilen\";1,50\n".len();
@@ -3867,7 +3926,7 @@ mod tests {
         bytes.extend_from_slice("Ä\n".as_bytes());
         std::fs::write(&versetzt, &bytes).expect("Probendatei");
         assert!(matches!(
-            laden(&versetzt, Tafel::Hell, &Profile::default(), None),
+            laden(&versetzt, Tafel::Hell, &Profile::default()),
             Inhalt::Trenntext(_)
         ));
     }
@@ -3884,13 +3943,13 @@ mod tests {
         std::fs::write(&klein, "a\tb\n1\t2\n").expect("Probendatei");
         for pfad in [&gross, &klein] {
             let mut modell = Vorschaumodell::neu();
-            modell.datei_anzeigen(pfad, Tafel::Hell, Arc::default(), None);
+            modell.datei_anzeigen(pfad, Tafel::Hell, Arc::default());
             assert!(modell.laedt_noch(), "gelesen wird auf dem Arbeitsfaden");
             bis_geliefert(&mut modell);
             assert!(matches!(modell.aktiver_inhalt(), Inhalt::Trenntext(_)));
             assert_eq!(
                 *modell.aktiver_inhalt(),
-                laden(pfad, Tafel::Hell, &Profile::default(), None)
+                laden(pfad, Tafel::Hell, &Profile::default())
             );
             assert_eq!(modell.aktiver_pfad().as_deref(), Some(pfad.as_path()));
             assert!(!modell.zeigt_dateitext(), "keine Nummernspalte daneben");
@@ -3929,7 +3988,7 @@ mod tests {
             ));
             assert_eq!(
                 *modell.aktiver_inhalt(),
-                laden(&lokal, Tafel::Hell, &Profile::default(), None),
+                laden(&lokal, Tafel::Hell, &Profile::default()),
                 "{name} im Zip erscheint wie auf der Platte"
             );
             assert_eq!(modell.darstellungspfad(), Some(PathBuf::from(name)));
@@ -4063,7 +4122,7 @@ mod tests {
             "CREATE TABLE obst (name TEXT); INSERT INTO obst VALUES ('Äpfel');",
         );
         let Inhalt::Metadaten { metadaten, .. } =
-            laden(&datenbank, Tafel::Hell, &Profile::default(), None)
+            laden(&datenbank, Tafel::Hell, &Profile::default())
         else {
             panic!("eine lokale Datenbank zeigt ihre Metadaten");
         };
@@ -4084,7 +4143,7 @@ mod tests {
         let mut zeiten = Vec::new();
         for _ in 0..5 {
             let beginn = std::time::Instant::now();
-            let inhalt = laden(&pfad, Tafel::Hell, &Profile::default(), None);
+            let inhalt = laden(&pfad, Tafel::Hell, &Profile::default());
             zeiten.push(beginn.elapsed());
             assert!(matches!(inhalt, Inhalt::Trenntext(_)));
         }
@@ -4129,7 +4188,7 @@ mod tests {
         let modell = archiv_geladen(&archivdatei(&offen, zip, "liesmich.md"));
         assert_eq!(
             *modell.aktiver_inhalt(),
-            laden(&lokal, Tafel::Hell, &Profile::default(), None)
+            laden(&lokal, Tafel::Hell, &Profile::default())
         );
     }
 
@@ -4144,16 +4203,10 @@ mod tests {
         let mut modell = Vorschaumodell::neu();
         modell.archiv_anzeigen(&eintrag, "ANGABEN".to_owned(), Tafel::Hell);
         let alle = |_: &Tabstand<'_>| true;
-        assert_eq!(
-            modell.neu_laden_wo(alle, Tafel::Hell, &Arc::default(), None),
-            0
-        );
+        assert_eq!(modell.neu_laden_wo(alle, Tafel::Hell, &Arc::default()), 0);
         bis_geliefert(&mut modell);
         assert_eq!(*modell.aktiver_inhalt(), Inhalt::Text("hallo\n".to_owned()));
-        assert_eq!(
-            modell.neu_laden_wo(alle, Tafel::Hell, &Arc::default(), None),
-            0
-        );
+        assert_eq!(modell.neu_laden_wo(alle, Tafel::Hell, &Arc::default()), 0);
     }
 
     /// Liest das Verzeichnis hinter `zugang` auf einem Faden mit Pfand, wie
@@ -4389,7 +4442,7 @@ mod tests {
     fn ein_ordner_erscheint_als_metadaten() {
         let ordner = Pruefordner::neu("ordner");
         let Inhalt::Metadaten { metadaten, .. } =
-            laden(ordner.pfad(), Tafel::Hell, &Profile::default(), None)
+            laden(ordner.pfad(), Tafel::Hell, &Profile::default())
         else {
             panic!("ein Ordner gehoert in die Metadatenanzeige");
         };
@@ -4404,8 +4457,7 @@ mod tests {
         let ordner = Pruefordner::neu("gross");
         let pfad = ordner.pfad().join("gross.txt");
         std::fs::write(&pfad, "a".repeat((TEXTGRENZE + 1) as usize)).expect("Probendatei");
-        let Inhalt::Metadaten { metadaten, .. } =
-            laden(&pfad, Tafel::Hell, &Profile::default(), None)
+        let Inhalt::Metadaten { metadaten, .. } = laden(&pfad, Tafel::Hell, &Profile::default())
         else {
             panic!("ueber der Grenze zeigen die Metadaten");
         };
@@ -4421,8 +4473,7 @@ mod tests {
         let ordner = Pruefordner::neu("bild-klein");
         let pfad = ordner.pfad().join("bild.png");
         std::fs::write(&pfad, [0x89, b'P', b'N', b'G']).expect("Probendatei");
-        let Inhalt::Bild { daten, metadaten } =
-            laden(&pfad, Tafel::Hell, &Profile::default(), None)
+        let Inhalt::Bild { daten, metadaten } = laden(&pfad, Tafel::Hell, &Profile::default())
         else {
             panic!("unter der Grenze zeigt das Bild");
         };
@@ -4446,8 +4497,7 @@ mod tests {
         let datei = std::fs::File::create(&pfad).expect("Probendatei");
         datei.set_len(BILDGRENZE + 1).expect("Laenge setzen");
         drop(datei);
-        let Inhalt::Metadaten { metadaten, .. } =
-            laden(&pfad, Tafel::Hell, &Profile::default(), None)
+        let Inhalt::Metadaten { metadaten, .. } = laden(&pfad, Tafel::Hell, &Profile::default())
         else {
             panic!("ueber der Grenze zeigen die Metadaten");
         };
@@ -4472,8 +4522,7 @@ mod tests {
         let datei = std::fs::File::create(&pfad).expect("Probendatei");
         datei.set_len(BILDGRENZE + 1).expect("Laenge setzen");
         drop(datei);
-        let Inhalt::Metadaten { metadaten, .. } =
-            laden(&pfad, Tafel::Hell, &Profile::default(), None)
+        let Inhalt::Metadaten { metadaten, .. } = laden(&pfad, Tafel::Hell, &Profile::default())
         else {
             panic!("ueber der Grenze zeigen die Metadaten");
         };
@@ -4489,8 +4538,7 @@ mod tests {
         for name in ["Bericht.PDF", "bericht.pdf"] {
             let pfad = ordner.pfad().join(name);
             std::fs::write(&pfad, b"%PDF-1.4\n").expect("Probendatei");
-            let Inhalt::Pdf { daten, metadaten } =
-                laden(&pfad, Tafel::Hell, &Profile::default(), None)
+            let Inhalt::Pdf { daten, metadaten } = laden(&pfad, Tafel::Hell, &Profile::default())
             else {
                 panic!("{name} erreicht den Betrachter");
             };
@@ -4512,7 +4560,7 @@ mod tests {
         let ordner = Pruefordner::neu("pdf-umbenannt");
         let pfad = ordner.pfad().join("notiz.pdf");
         std::fs::write(&pfad, "Erste Zeile\nZweite").expect("Probendatei");
-        let Inhalt::Pdf { daten, metadaten } = laden(&pfad, Tafel::Hell, &Profile::default(), None)
+        let Inhalt::Pdf { daten, metadaten } = laden(&pfad, Tafel::Hell, &Profile::default())
         else {
             panic!("die Endung entscheidet, nicht der Inhalt");
         };
@@ -4527,7 +4575,7 @@ mod tests {
         let pfad = ordner.pfad().join("roh.bin");
         std::fs::write(&pfad, [0xFF, 0xFE, 0x00, 0x42]).expect("Probendatei");
         assert!(matches!(
-            laden(&pfad, Tafel::Hell, &Profile::default(), None),
+            laden(&pfad, Tafel::Hell, &Profile::default()),
             Inhalt::Metadaten { .. }
         ));
     }
@@ -4536,7 +4584,7 @@ mod tests {
     fn ein_fehlender_pfad_liefert_einen_hinweis() {
         let pfad = Path::new("/gibt/es/nicht/krk-probe");
         assert!(matches!(
-            laden(pfad, Tafel::Hell, &Profile::default(), None),
+            laden(pfad, Tafel::Hell, &Profile::default()),
             Inhalt::Hinweis(_)
         ));
     }
@@ -4557,7 +4605,7 @@ mod tests {
         let (sender, empfaenger) = std::sync::mpsc::channel();
         let pfad = pfad.to_path_buf();
         thread::spawn(move || {
-            let _ = sender.send(laden(&pfad, Tafel::Hell, &Profile::default(), None));
+            let _ = sender.send(laden(&pfad, Tafel::Hell, &Profile::default()));
         });
         empfaenger.recv_timeout(schranke).unwrap_or_else(|_| {
             panic!("laden ist nach {schranke:?} nicht zurueckgekommen; das Oeffnen haengt")
@@ -4624,7 +4672,7 @@ mod tests {
         std::fs::write(&pfad, "aus dem Faden").expect("Probendatei");
 
         let mut modell = Vorschaumodell::neu();
-        modell.datei_anzeigen(&pfad, Tafel::Hell, Arc::default(), None);
+        modell.datei_anzeigen(&pfad, Tafel::Hell, Arc::default());
         modell.oeffnen();
         // Der bestellende Tab ist jetzt inaktiv; die Meldung gehoert trotzdem
         // ihm.
@@ -4666,10 +4714,9 @@ mod tests {
             &alt_ort.join("tasks.txt"),
             Tafel::Hell,
             Arc::clone(&profile),
-            Some(alt.clone()),
         );
         modell.oeffnen();
-        modell.datei_anzeigen(&fremd, Tafel::Hell, Arc::clone(&profile), Some(alt.clone()));
+        modell.datei_anzeigen(&fremd, Tafel::Hell, Arc::clone(&profile));
         while modell.laedt_noch() {
             let _ = modell.einziehen();
             std::thread::yield_now();
@@ -4680,7 +4727,7 @@ mod tests {
         let treffer = |tab: &Tabstand<'_>| {
             neu.sonderdatei(tab.pfad).is_some() || alt.sonderdatei(tab.pfad).is_some()
         };
-        let auftraege = modell.neu_laden_wo(treffer, Tafel::Hell, &profile, Some(&neu));
+        let auftraege = modell.neu_laden_wo(treffer, Tafel::Hell, &profile);
         assert_eq!(auftraege, 1, "allein der Tab mit tasks.txt laedt neu");
         assert!(modell.tabs[0].ladevorgang.is_some());
         assert!(modell.tabs[1].ladevorgang.is_none());
@@ -4735,7 +4782,6 @@ mod tests {
             pfad("laedt-neu.txt"),
             Tafel::Hell,
             Arc::default(),
-            None,
             krk_core::bild::aufnahmedatum,
             Cloudregel::betrieb(),
         ));
@@ -4785,7 +4831,6 @@ mod tests {
             |tab: &Tabstand<'_>| tab.haengt_an_den_profilen(),
             Tafel::Hell,
             &Arc::default(),
-            None,
         );
         let neu_geladen: Vec<bool> = modell
             .tabs
@@ -4817,10 +4862,10 @@ mod tests {
         let ordner = Pruefordner::neu("vorschau-neuer-satz");
         let werkbank = ordner.ordner("fusion-workbench");
         let mut modell = Vorschaumodell::neu();
-        modell.datei_anzeigen(&werkbank, Tafel::Hell, Arc::default(), None);
+        modell.datei_anzeigen(&werkbank, Tafel::Hell, Arc::default());
         modell.oeffnen();
         let text = ordner.datei("notiz.txt", "notiz\n");
-        modell.datei_anzeigen(&text, Tafel::Hell, Arc::default(), None);
+        modell.datei_anzeigen(&text, Tafel::Hell, Arc::default());
         while modell.laedt_noch() {
             let _ = modell.einziehen();
             std::thread::yield_now();
@@ -4843,7 +4888,6 @@ pfad = 'fusion-workbench$'
             |tab: &Tabstand<'_>| tab.haengt_an_den_profilen(),
             Tafel::Hell,
             &profile,
-            None,
         );
         assert_eq!(auftraege, 1, "allein der verdeckte Ordnertab laedt neu");
         assert_eq!(
@@ -5058,7 +5102,7 @@ kennzeichen = '^\.fusion-setup$'
 "#,
         );
 
-        let Inhalt::Metadaten { metadaten, .. } = laden(ordner.pfad(), Tafel::Hell, &profile, None)
+        let Inhalt::Metadaten { metadaten, .. } = laden(ordner.pfad(), Tafel::Hell, &profile)
         else {
             panic!("ohne Treffer bleibt es beim Zweig von vor der Runde");
         };
@@ -5094,7 +5138,7 @@ kennzeichen = '^\.fusion-setup$'
             metadaten,
             zaehlzeilen,
             ..
-        } = laden(ordner.pfad(), Tafel::Hell, &Profile::default(), None)
+        } = laden(ordner.pfad(), Tafel::Hell, &Profile::default())
         else {
             panic!("ein Ordner ohne Profiltreffer bleibt bei den Metadaten");
         };
@@ -5153,7 +5197,7 @@ kennzeichen = '^\.fusion-setup$'
                 metadaten,
                 zaehlzeilen,
                 ..
-            } = laden(pfad, Tafel::Hell, &Profile::default(), None)
+            } = laden(pfad, Tafel::Hell, &Profile::default())
             else {
                 panic!("{} gehoert in die Metadatenanzeige", pfad.display());
             };
@@ -5166,8 +5210,7 @@ kennzeichen = '^\.fusion-setup$'
         }
 
         // Die Gegenprobe am Ziel: der Ordner selbst bekommt seine drei Zeilen.
-        let Inhalt::Metadaten { zaehlzeilen, .. } =
-            laden(&ziel, Tafel::Hell, &Profile::default(), None)
+        let Inhalt::Metadaten { zaehlzeilen, .. } = laden(&ziel, Tafel::Hell, &Profile::default())
         else {
             panic!("das Ziel der Verknuepfung gehoert in die Metadatenanzeige");
         };
@@ -5196,8 +5239,7 @@ pfad = 'werkbank$'
 "#,
         );
 
-        let Inhalt::Zusammenfassung(zusammenfassung) =
-            laden(&werkbank, Tafel::Hell, &profile, None)
+        let Inhalt::Zusammenfassung(zusammenfassung) = laden(&werkbank, Tafel::Hell, &profile)
         else {
             panic!("ein erkannter Ordner zeigt die Zeilen seines Profils");
         };
@@ -5245,13 +5287,13 @@ pfad = 'werkbank'
         );
 
         assert_eq!(
-            laden(&text, Tafel::Hell, &profile, None),
+            laden(&text, Tafel::Hell, &profile),
             Inhalt::Text("Erste Zeile\nZweite".to_owned()),
             "eine Textdatei bis 1 MB zeigt weiter ihren Inhalt"
         );
         assert!(
             matches!(
-                laden(&bild, Tafel::Hell, &profile, None),
+                laden(&bild, Tafel::Hell, &profile),
                 Inhalt::Bild {
                     metadaten: Some(_),
                     ..
@@ -5261,7 +5303,7 @@ pfad = 'werkbank'
         );
         assert!(
             matches!(
-                laden(&binaer, Tafel::Hell, &profile, None),
+                laden(&binaer, Tafel::Hell, &profile),
                 Inhalt::Metadaten { .. }
             ),
             "alles Uebrige zeigt weiter seine Metadaten"
@@ -5270,7 +5312,7 @@ pfad = 'werkbank'
         // sie sagte die Probe darueber nur, dass das Muster nirgends trifft.
         assert!(
             matches!(
-                laden(&werkbank, Tafel::Hell, &profile, None),
+                laden(&werkbank, Tafel::Hell, &profile),
                 Inhalt::Zusammenfassung(_)
             ),
             "dasselbe Muster trifft den Ordner sehr wohl"
@@ -5385,7 +5427,7 @@ pfad = 'werkbank'
         ordner.datei("Fotos/b.jpg", b"");
         let mut modell = Vorschaumodell::neu();
         modell.datumsleser = wartender_leser;
-        modell.datei_anzeigen(&fotos, Tafel::Hell, fotoprofil(), None);
+        modell.datei_anzeigen(&fotos, Tafel::Hell, fotoprofil());
         bis(&mut modell, |modell| !modell.laedt_noch());
 
         let folge = folge_des_aktiven(&modell);
@@ -5427,14 +5469,14 @@ pfad = 'werkbank'
         let anderes = ordner.datei("notiz.txt", "notiz\n");
         let mut modell = Vorschaumodell::neu();
         modell.datumsleser = haltender_leser;
-        modell.datei_anzeigen(&fotos, Tafel::Hell, fotoprofil(), None);
+        modell.datei_anzeigen(&fotos, Tafel::Hell, fotoprofil());
         let beginn = Instant::now();
         while GERUFEN_ABBRUCH.load(Ordering::SeqCst) == 0 {
             let _ = modell.einziehen();
             assert!(beginn.elapsed() < Duration::from_secs(5));
             std::thread::sleep(Duration::from_millis(1));
         }
-        modell.datei_anzeigen(&anderes, Tafel::Hell, fotoprofil(), None);
+        modell.datei_anzeigen(&anderes, Tafel::Hell, fotoprofil());
         FREI_ABBRUCH.store(true, Ordering::SeqCst);
         bis(&mut modell, |modell| !modell.wartet_noch());
         std::thread::sleep(Duration::from_millis(200));
@@ -5463,7 +5505,7 @@ pfad = 'werkbank'
         ordner.datei("Fotos/b.jpg", b"");
         let mut modell = Vorschaumodell::neu();
         modell.datumsleser = zaehlender_leser;
-        modell.datei_anzeigen(&fotos, Tafel::Hell, fotoprofil(), None);
+        modell.datei_anzeigen(&fotos, Tafel::Hell, fotoprofil());
         bis(&mut modell, |modell| {
             !modell.laedt_noch() && !modell.wartet_noch()
         });
@@ -5471,7 +5513,7 @@ pfad = 'werkbank'
         let gerufen = GERUFEN_GLEICH.load(Ordering::SeqCst);
         assert_eq!(gerufen, 2);
 
-        modell.datei_anzeigen(&fotos, Tafel::Hell, fotoprofil(), None);
+        modell.datei_anzeigen(&fotos, Tafel::Hell, fotoprofil());
         assert!(
             !modell.laedt_noch(),
             "es wurde kein neuer Auftrag gestartet"
@@ -5494,7 +5536,7 @@ pfad = 'werkbank'
             .expect("die Datei laesst sich luecken");
         let mut modell = Vorschaumodell::neu();
         modell.datumsleser = |_: &Path| None;
-        modell.datei_anzeigen(&fotos, Tafel::Hell, fotoprofil(), None);
+        modell.datei_anzeigen(&fotos, Tafel::Hell, fotoprofil());
         bis(&mut modell, |modell| {
             !modell.laedt_noch() && !modell.wartet_noch()
         });
@@ -5584,7 +5626,7 @@ pfad = 'werkbank'
         let jahr = jahr_mit_drei_monaten(&ordner);
         let mut modell = Vorschaumodell::neu();
         modell.datumsleser = |_: &Path| None;
-        modell.datei_anzeigen(&jahr, Tafel::Hell, jahresprofil(), None);
+        modell.datei_anzeigen(&jahr, Tafel::Hell, jahresprofil());
         bis(&mut modell, |modell| {
             !modell.laedt_noch() && !modell.wartet_noch()
         });
@@ -5628,7 +5670,7 @@ pfad = 'werkbank'
         let jahr = jahr_mit_drei_monaten(&ordner);
         let mut modell = Vorschaumodell::neu();
         modell.datumsleser = |_: &Path| None;
-        modell.datei_anzeigen(&jahr, Tafel::Hell, jahresprofil(), None);
+        modell.datei_anzeigen(&jahr, Tafel::Hell, jahresprofil());
         assert!(
             !modell.zeigt_bildfolge_von(&jahr),
             "vor der ersten Lieferung steht keine Folge"
@@ -5643,7 +5685,7 @@ pfad = 'werkbank'
         );
 
         let datei = jahr.join("01").join("a.jpg");
-        modell.datei_anzeigen(&datei, Tafel::Hell, jahresprofil(), None);
+        modell.datei_anzeigen(&datei, Tafel::Hell, jahresprofil());
         assert!(
             matches!(modell.aktiver_inhalt(), Inhalt::Bildfolge(_)),
             "die Probe setzt voraus, dass die alte Folge bis zur Lieferung steht"
@@ -5677,7 +5719,7 @@ pfad = 'werkbank'
         let jahr = jahr_mit_drei_monaten(&ordner);
         let mut modell = Vorschaumodell::neu();
         modell.datumsleser = maerz_wartet;
-        modell.datei_anzeigen(&jahr, Tafel::Hell, jahresprofil(), None);
+        modell.datei_anzeigen(&jahr, Tafel::Hell, jahresprofil());
         bis(&mut modell, |modell| {
             matches!(
                 folge_des_aktiven_oder_nichts(modell),
@@ -5789,7 +5831,7 @@ pfad = 'werkbank'
         let (mut modell, platz) = wolkenmodell(Duration::from_millis(50));
 
         for pfad in &pfade {
-            modell.datei_anzeigen(pfad, Tafel::Hell, Arc::default(), None);
+            modell.datei_anzeigen(pfad, Tafel::Hell, Arc::default());
             std::thread::sleep(Duration::from_millis(5));
         }
         bis_geliefert(&mut modell);
@@ -5823,11 +5865,11 @@ pfad = 'werkbank'
 
         // Jede Auswahl ruht laenger als die Wartezeit, ihr Faden steht also
         // vor dem belegten Platz, wenn die naechste kommt.
-        modell.datei_anzeigen(&erste, Tafel::Hell, Arc::default(), None);
+        modell.datei_anzeigen(&erste, Tafel::Hell, Arc::default());
         std::thread::sleep(Duration::from_millis(120));
-        modell.datei_anzeigen(&zweite, Tafel::Hell, Arc::default(), None);
+        modell.datei_anzeigen(&zweite, Tafel::Hell, Arc::default());
         std::thread::sleep(Duration::from_millis(120));
-        modell.datei_anzeigen(&dritte, Tafel::Hell, Arc::default(), None);
+        modell.datei_anzeigen(&dritte, Tafel::Hell, Arc::default());
         std::thread::sleep(Duration::from_millis(120));
         assert!(modell.laedt_noch(), "die dritte wartet auf den Platz");
         drop(gehalten);
@@ -5853,7 +5895,7 @@ pfad = 'werkbank'
         let (mut modell, platz) = wolkenmodell(Duration::from_secs(5));
 
         let beginn = std::time::Instant::now();
-        modell.datei_anzeigen(&pfad, Tafel::Hell, Arc::default(), None);
+        modell.datei_anzeigen(&pfad, Tafel::Hell, Arc::default());
         bis_geliefert(&mut modell);
 
         assert!(
@@ -5879,7 +5921,7 @@ pfad = 'werkbank'
             .belegen(&|| true)
             .expect("der freie Platz wird belegt");
 
-        modell.datei_anzeigen(&pfad, Tafel::Hell, Arc::default(), None);
+        modell.datei_anzeigen(&pfad, Tafel::Hell, Arc::default());
         bis_cloudhinweis_laedt(&mut modell);
         assert!(
             modell.laedt_noch(),
@@ -5906,7 +5948,7 @@ pfad = 'werkbank'
         let (mut modell, platz) = wolkenmodell(Duration::from_secs(5));
 
         let beginn = std::time::Instant::now();
-        modell.datei_anzeigen(&pfad, Tafel::Hell, Arc::default(), None);
+        modell.datei_anzeigen(&pfad, Tafel::Hell, Arc::default());
         bis_geliefert(&mut modell);
 
         assert!(
@@ -5941,13 +5983,8 @@ pfad = 'werkbank'
             weiter: &|| true,
             vorlaeufig: &|_| {},
         };
-        let wie = |pfad: &Path| match super::laden(
-            pfad,
-            Tafel::Hell,
-            &Profile::default(),
-            None,
-            &umstand,
-        ) {
+        let wie = |pfad: &Path| match super::laden(pfad, Tafel::Hell, &Profile::default(), &umstand)
+        {
             Some(Inhalt::Metadaten { cloud, .. }) => cloud,
             anderes => panic!("eine unlesbare Datei zeigt ihre Metadaten: {anderes:?}"),
         };
@@ -6024,7 +6061,7 @@ pfad = 'werkbank'
         };
         let beginn = std::time::Instant::now();
         assert_eq!(
-            super::laden(&pfad, Tafel::Hell, &Profile::default(), None, &umstand),
+            super::laden(&pfad, Tafel::Hell, &Profile::default(), &umstand),
             None
         );
         assert!(beginn.elapsed() < Duration::from_secs(2));

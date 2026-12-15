@@ -989,7 +989,7 @@ pub(in super::super) const fn text(schluessel: Text) -> &'static str {
             "The file has {spalten} columns, the table shows at most {hoechstens}; the file stays in the raw view."
         }
         Text::VorschauGeheimnishinweis => {
-            "This file is encrypted and opens with F4 and the PIN in the Editor."
+            "KRK does not show the content of secrets.txt here. F4 opens the file in the Editor with the PIN."
         }
         Text::VorschautabLeer => "Empty",
         Text::VorschautabZwischenablage => "Clipboard",

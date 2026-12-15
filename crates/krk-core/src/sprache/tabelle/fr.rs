@@ -1112,7 +1112,7 @@ pub(in super::super) const fn text(schluessel: Text) -> &'static str {
             "Le fichier compte {spalten} colonnes, le tableau en affiche au plus {hoechstens}\u{202f}; le fichier reste en vue brute."
         }
         Text::VorschauGeheimnishinweis => {
-            "Ce fichier est chiffré et s’ouvre avec F4 et le code PIN dans l’Éditeur."
+            "KRK n’affiche pas ici le contenu de secrets.txt. F4 ouvre le fichier dans l’Éditeur avec le code PIN."
         }
         Text::VorschautabLeer => "Vide",
         Text::VorschautabZwischenablage => "Presse-papiers",

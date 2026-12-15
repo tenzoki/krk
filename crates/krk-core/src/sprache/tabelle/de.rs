@@ -1041,7 +1041,7 @@ pub(in super::super) const fn text(schluessel: Text) -> &'static str {
             "Die Datei trägt {spalten} Spalten, die Tabelle zeigt höchstens {hoechstens}; die Datei bleibt in der Rohansicht."
         }
         Text::VorschauGeheimnishinweis => {
-            "Diese Datei ist verschlüsselt und öffnet sich mit F4 und der PIN im Editor."
+            "KRK zeigt den Inhalt von secrets.txt hier nicht. F4 öffnet die Datei im Editor mit der PIN."
         }
         Text::VorschautabLeer => "Leer",
         Text::VorschautabZwischenablage => "Zwischenablage",

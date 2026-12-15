@@ -24,10 +24,9 @@
 //! Wer auf einem Arbeitsfaden fragt, bekommt beim Auftrag eine Abschrift des
 //! Wertes ([`lesen`]) und nicht den Griff: ein `Rc<RefCell<…>>` gehoert dem
 //! Hauptfaden, und der Uebersetzer haelt das, weil `Rc` nicht `Send` ist.
-//! Solche Abschriften leben an drei Stellen ueber einen Aufruf hinaus: im
-//! Ladeauftrag der Vorschau, im Einfaerbelauf der Vorschau und im Dateityp, den
-//! das Editormodell beim Uebernehmen einer gelesenen Datei festlegt. Ein
-//! Wechsel des Orts erreicht sie erst mit dem naechsten Auftrag.
+//! Ein Wechsel des Orts erreicht sie erst mit dem naechsten Auftrag. Die
+//! Vorschau haelt seit dem 261215 keine mehr: was sie zeigt, haengt am Namen
+//! der Datei und an keinem Ort.
 //!
 //! # Zwei Fragen, zwei Leser
 //!

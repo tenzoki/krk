@@ -84,8 +84,8 @@
 //! eine Datei dieses Namens Geraet und Inode gegen die geschriebene Form
 //! (`260926-1119_*_bekommt-secrets-txt-unter-einer-dritten-schreibweise-eine-zusatzpruefung-und-gilt-ziehen-als-kopieren.md`,
 //! Moeglichkeit 1). Daran entscheidet sich beim Oeffnen, ob eine `secrets.txt`
-//! die des Notizordners ist; dieselbe Regel fragt die Vorschau auf ihrem
-//! Lesefaden. Alle uebrigen Frager bleiben beim Textvergleich ohne
+//! die des Notizordners ist; ob eine Datei ueberhaupt Geheimnisse haelt, sagt
+//! an jedem Ort ihr Name ([`ist_geheimnisname`]). Alle uebrigen Frager bleiben beim Textvergleich ohne
 //! Systemaufruf.
 //!
 //! Aus derselben Bauart folgt eine zweite, kleinere Eigenschaft: die leichte
@@ -251,8 +251,10 @@ pub fn eintragsdatei(pfad: &Path) -> Option<Sonderdatei> {
 /// mit anderem Namen auf eine `secrets.txt` nicht.
 ///
 /// Wer Dateiinhalt liest, ohne dass der Nutzer die PIN eingegeben hat, fragt
-/// sie **vor dem Oeffnen**; heute tun es der Editor, der Inhaltsfilter
-/// (`verzeichnis::durchlauf`) und die Leseprofile (`leseprofil::bausteine`).
+/// sie **vor dem Oeffnen**; heute tun es der Editor, die Vorschau samt den
+/// Eintraegen eines Archivs, der Inhaltsfilter (`verzeichnis::durchlauf`) und
+/// die Leseprofile (`leseprofil::bausteine`). Die Sitzung fragt sie, damit der
+/// Start keine solche Datei oeffnet.
 #[must_use]
 pub fn ist_geheimnisname(pfad: &Path) -> bool {
     pfad.file_name()

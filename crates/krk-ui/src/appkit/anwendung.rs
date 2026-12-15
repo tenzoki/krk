@@ -2453,7 +2453,7 @@ impl Anwendungsdelegierter {
             ),
         ];
         let leiste = Leiste::bauen(mtm);
-        let vorschau = Vorschaufenster::bauen(mtm, Rc::clone(&ivars.heim));
+        let vorschau = Vorschaufenster::bauen(mtm);
         // **Der Seitenmelder der Vorschau** (C4.2, C4.7 der Runde 20). Die
         // Vorschau meldet, dass ein Seitenwechsel, ein neuer Inhalt oder ein
         // Tabwechsel ansteht, und der eine Schreiber der Statuszeile fragt sie
@@ -7593,11 +7593,10 @@ impl Anwendungsdelegierter {
     /// Der Wechsel selbst, nachdem `settings.toml` den neuen Ort traegt oder
     /// schon trug: Griff, Einstellungen, Sitzung, Nachzug, Statuszeile.
     ///
-    /// **In dieser Reihenfolge, und die Stelle des Griffs ist tragend**: die
-    /// Vorschau fragt beim Nachziehen den Griff, also muss er vorher den neuen
-    /// Ort halten. `alt` ist der Ordner, an dem die Regeln bis eben galten
-    /// ([`heimgriff::lesen`], auch der Schutzort): Vorschau-Tabs dort tragen
-    /// noch die Abschrift des alten Werts. Der
+    /// **In dieser Reihenfolge, der Griff zuerst**: wer waehrend des
+    /// Nachziehens nach dem Ort fragt, sieht den neuen. `alt` ist der Ordner,
+    /// an dem die Regeln bis eben galten ([`heimgriff::lesen`], auch der
+    /// Schutzort); Dateifenster und Vorschau laden neu, was sie dort zeigen. Der
     /// Wechselsatz nennt als alten Ort den gemerkten vor der Uebernahme.
     fn ort_wechseln(
         &self,
@@ -12634,7 +12633,7 @@ impl Anwendungsdelegierter {
     /// Fokusbefehl aus C1 hervorholt, und ihn hier einzublenden hiesse, die
     /// gemerkte Sichtbarkeit zu uebergehen.
     ///
-    /// **`secrets.txt` im erkannten Ordner oeffnet sie nicht und zeigt kein
+    /// **Eine `secrets.txt` oeffnet sie an keinem Ort und zeigt kein
     /// Blatt** (C7 des Arbeitspakets
     /// `260925-2356-f2-oeffnet-krkhome-statt-notizfenster`, Schritt 5.3). Das
     /// Schreiben der Sitzung nennt die Datei nie; eine aeltere `session.toml`
@@ -12642,10 +12641,7 @@ impl Anwendungsdelegierter {
     /// ([`crate::fenstermodell::merkbare_editordatei`]). Der Editor bleibt dann
     /// ohne Datei, wie bei einer Sitzung, die keine nennt.
     fn editor_wiederherstellen(&self, sitzung: &Sitzung) {
-        let heim = heimgriff::lesen(&self.ivars().heim);
-        let Some(pfad) =
-            crate::fenstermodell::merkbare_editordatei(sitzung.editor.clone(), heim.as_ref())
-        else {
+        let Some(pfad) = crate::fenstermodell::merkbare_editordatei(sitzung.editor.clone()) else {
             return;
         };
         self.editor_oeffnen_lassen(&pfad, Oeffnungsherkunft::Sitzung);
@@ -14519,7 +14515,6 @@ impl Anwendungsdelegierter {
         ];
         let editor = self.editordatei();
         let gitanteil = self.gitanteil();
-        let heim = heimgriff::lesen(&self.ivars().heim);
         let notizordner = self.ivars().gemerkter_ort.borrow().clone();
         // Das Feld `terminrichtung` der Sitzung bleibt im Format von
         // `session.toml` stehen und wird seit dem 261111 nicht mehr gesetzt:
@@ -14551,7 +14546,6 @@ impl Anwendungsdelegierter {
             gitanteil,
             notizordner,
             terminrichtung,
-            heim.as_ref(),
         )
     }
 
