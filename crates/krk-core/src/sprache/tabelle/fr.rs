@@ -905,7 +905,7 @@ pub(in super::super) const fn text(schluessel: Text) -> &'static str {
             "Ce fichier est encore chiffré avec un autre code PIN. Saisissez celui avec lequel il a été ouvert en dernier. Ensuite, il s’ouvrira avec le code PIN commun, valable pour chaque secrets.txt."
         }
         Text::PinHinweisAendern => {
-            "Le nouveau code PIN vaut pour chaque secrets.txt. Les autres fichiers demanderont encore une fois l’ancien à la prochaine ouverture. {hinweis}"
+            "Le nouveau code PIN vaut pour chaque secrets.txt, et KRK y fait passer tous ceux qu’il connaît. Un fichier inaccessible pour le moment ou encore inconnu de KRK demandera une dernière fois l’ancien à sa prochaine ouverture. {hinweis}"
         }
         Text::PinFrageGemeinsame => "Saisir le code PIN commun",
         Text::PinFrageFruehere => "Saisir l’ancien code PIN de ce fichier",
@@ -999,6 +999,35 @@ pub(in super::super) const fn text(schluessel: Text) -> &'static str {
         Text::PinNichtAlsTextLesbar => "{pfad} n’est pas lisible comme texte\u{202f}; {bleibt}",
         Text::PinNichtGeschrieben => {
             "{pfad} n’a pas pu être écrit\u{a0}: {fehler}\u{202f}; {bleibt}"
+        }
+        Text::PinNichtZurueckgenommen => {
+            "{pfad} n’a pas pu être écrit ({fehler}) et s’ouvre toujours avec l’ancien code PIN, qui n’est toutefois plus le code commun\u{202f}; fermez le fichier et ouvrez-le à nouveau, KRK réunira alors les deux"
+        }
+        Text::PinWartetAufTresorgang => {
+            "KRK travaille en ce moment sur un secrets.txt\u{202f}; modifiez le code PIN dès que c’est terminé"
+        }
+        Text::PinUmstellungLaeuft => {
+            "KRK fait encore passer des fichiers au nouveau code PIN et attend {pfad}\u{202f}; d’ici là, le code PIN ne peut pas être modifié à nouveau"
+        }
+        Text::PinUmstellungWartet => "{umgestellt}\u{202f}; KRK attend encore {pfade}",
+        Text::PinNichtUmgestelltErlaeuterung => {
+            "{liste}\n\nKRK n’a rien modifié dans ces fichiers. À la prochaine ouverture, KRK demandera le code PIN avec lequel chaque fichier a été ouvert en dernier, puis le fera passer au nouveau."
+        }
+        Text::PinNotizdateiNichtUmgestellt => {
+            "Le fichier du dossier de notes en fait partie. Si KRK demande pour lui le code PIN commun, saisissez le nouveau\u{202f}; avec l’ancien, c’est celui-ci qui vaudrait de nouveau pour chaque secrets.txt."
+        }
+        Text::PinUmstellungOrdnerFehlt => {
+            "le dossier ou le volume n’est pas accessible pour le moment"
+        }
+        Text::PinUmstellungVeraendert => "un autre programme vient de modifier le fichier",
+        Text::PinUmstellungAnderePin => {
+            "le fichier est chiffré avec un autre code PIN ou il est endommagé"
+        }
+        Text::GeheimnisPinWechselt => {
+            "KRK est en train de modifier le code PIN\u{202f}; réessayez dans un instant avec {pfad}"
+        }
+        Text::GeheimnisInUmstellung => {
+            "KRK est en train de faire passer {pfad} au nouveau code PIN\u{202f}; réessayez dans un instant"
         }
         Text::EditorMarkeFuehrtAufZeile => "le signet mène à la ligne {zeile}",
         Text::EditorZeilenZaehlenAbEins => {
@@ -1538,6 +1567,14 @@ pub(in super::super) const fn zahlwort(schluessel: Zahlwort) -> (&'static str, &
         Zahlwort::SqliteBlob => ("[BLOB, {n} octet]", "[BLOB, {n} octets]"),
         Zahlwort::SqliteZeilen => ("{n} ligne", "{n} lignes"),
         Zahlwort::SqliteZeilenVon => ("{gezeigt} sur une ligne", "{gezeigt} sur {n} lignes"),
+        Zahlwort::PinDateienUmgestellt => (
+            "le nouveau code PIN est en vigueur et protège un secrets.txt",
+            "le nouveau code PIN est en vigueur et protège {n} fichiers de secrets",
+        ),
+        Zahlwort::PinDateienNichtUmgestellt => (
+            "Un fichier de secrets n’a pas le nouveau code PIN",
+            "{n} fichiers de secrets n’ont pas le nouveau code PIN",
+        ),
     }
 }
 

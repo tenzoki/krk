@@ -113,6 +113,7 @@ mod leistenmodell;
 mod markdown;
 mod menuemodell;
 mod messmodus;
+mod pinumstellung;
 mod plattenwarte;
 /// Der Pruefordner der Proben dieser Kiste. Nur im Probenbau uebersetzt, weil
 /// ihn kein ausgeliefertes Programm braucht; vier Probenmodule teilen ihn.

@@ -5189,6 +5189,13 @@ impl Editorbereich {
         self.ivars().modell.borrow().schreibgang_gesperrt()
     }
 
+    /// Ob „PIN ändern“ gerade die neue PIN ableitet; solange beginnt kein Gang
+    /// an einer `secrets.txt`.
+    #[must_use]
+    pub fn pin_wechselt(&self) -> bool {
+        self.ivars().modell.borrow().pin_wechselt()
+    }
+
     /// Ob sich die PIN der gehaltenen Datei aendern laesst (Schritt 5.4b,
     /// gelesen seit 5.5 von der Zulaessigkeit); die Antwort steht bei
     /// [`Editormodell::pin_aenderbar`].
@@ -5542,6 +5549,14 @@ impl Editorbereich {
         };
         // Der neue Schluessel ersetzt den gemerkten, bevor die Meldung geht.
         self.schluessel_weiterreichen();
+        // Danach die uebrigen Dateien, auf ihren eigenen Faeden. Die Ausleihe
+        // des Modells endet, bevor der Delegierte laeuft.
+        let umzustellen = self.ivars().modell.borrow_mut().umzustellendes_nehmen();
+        if let Some(schluessel) = umzustellen
+            && let Some(register) = self.ivars().pinregister.borrow().as_ref()
+        {
+            (register.umstellen)(schluessel);
+        }
         let meldung = match ausgang {
             None => return,
             Some(Pinwechselausgang::Geaendert(pfad)) => Editormeldung::PinGeaendert { pfad },
@@ -11672,14 +11687,27 @@ mod tests {
             // `.neu_laden()` hat seit dem 261016 einen dritten Rufer:
             // `anhaengen_einziehen` laedt `secrets.txt` nach „Verbinden…“
             // neu, und zwar allein ohne ungesicherten Stand, verwirft also
-            // nichts (Entscheidung 15 des Plans der sechs Felder).
+            // nichts (Entscheidung 15 des Plans der sechs Felder). Der vierte
+            // steht im Modell: nach „PIN ändern“ beginnt ein schon laufendes
+            // Neuladen mit dem neuen Schluessel von vorn, verwirft also nichts,
+            // was nicht schon verworfen war.
             let erwartet = if name_der_nadel(nadel) == "neu_laden" {
-                3
+                4
             } else {
                 2
             };
             assert_eq!(rufer.len(), erwartet, "{nadel}: {rufer:#?}");
-            if erwartet == 3 {
+            if erwartet == 4 {
+                let modell = datei("krk-ui/src/editormodell.rs");
+                let einziehen = modell
+                    .split_once(concat!("fn pinwechsel_einziehen_", "ueber("))
+                    .and_then(|(_, rest)| rest.split_once("\n    }\n"))
+                    .map(|(rumpf, _)| rumpf)
+                    .expect("der Wechsel steht im Modell");
+                let laeuft = einziehen
+                    .find(concat!("vorgang.", "geheimnisse)"))
+                    .expect("gefragt wird, ob ein Neuladen laeuft");
+                assert!(laeuft < einziehen.find(nadel).expect("es beginnt neu"));
                 let anhaengen = rumpf(&anwendung, "anhaengen_einziehen");
                 let frage = anhaengen
                     .find(concat!("!editor.hat_ungesicherten_", "stand()"))

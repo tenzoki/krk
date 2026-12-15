@@ -1007,7 +1007,14 @@ pub fn uebersprungenliste(uebersprungen: &[Uebersprungen]) -> Option<(String, St
             )
         })
         .collect();
-    Some((frage, gekuerzt(zeilen).join("\n")))
+    Some((frage, gekuerzte_liste(zeilen)))
+}
+
+/// Zeilen fuer ein Hinweisblatt, untereinander und so gekuerzt, dass das Blatt
+/// auf den Schirm passt. Der zweite Rufer ist `crate::pinumstellung`.
+#[must_use]
+pub fn gekuerzte_liste(zeilen: Vec<String>) -> String {
+    gekuerzt(zeilen).join("\n")
 }
 
 // ----------------------------------------------------------------------

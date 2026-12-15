@@ -224,11 +224,19 @@
 //! ```text
 //!  pin_aendern(alte, neue) ──> Faden „krk-pin“: alte mit Salz des gehaltenen
 //!                             ableiten, == gehaltener? ──> neuer_schluessel(neue)
-//!  pinwechsel_einziehen   ──> Stempel gleich? ──> Platte lesen ──> oeffnen_mit(gehaltener)
-//!                             ──> Chiffrat::verschliessen(neuer)
-//!                             ──> Pinregister::eintragen ──> Chiffrat::schreiben
-//!                             ──> Stempel neu, Schutz mit neuem Schluessel, zu merken
+//!  pinwechsel_einziehen   ──> pinwechsel_abholen ──> Pinschluessel (alt, alte PIN, neu)
+//!                         ──> umschluesselung_bauen: Stempel gleich? ──> Platte lesen
+//!                             ──> oeffnen_mit(gehaltener) ──> Chiffrat::verschliessen(neuer)
+//!                         ──> Pinregister::eintragen   (der Anwendungsdelegierte)
+//!                         ──> Chiffrat::schreiben, sonst Pinregister::zuruecknehmen
+//!                         ──> Stempel neu, Schutz mit neuem Schluessel, zu merken,
+//!                             umzustellen: die uebrigen Dateien (`crate::pinumstellung`)
 //! ```
+//!
+//! **Alles, was an der gehaltenen Datei scheitern kann, steht vor dem
+//! Register, bis auf das Schreiben selbst.** Ein Laden, das beim Wechsel noch
+//! mit dem bisherigen Schluessel liest, beginnt danach mit dem neuen von vorn;
+//! sonst braechte seine Lieferung den bisherigen zurueck in den Schutz.
 //!
 //! Umgeschluesselt wird der Stand der Platte und nicht der des Editors; was
 //! ungesichert ist, bleibt ungesichert. Der Klartext der Platte lebt dabei
@@ -321,6 +329,7 @@ use krk_core::trenntext;
 
 use crate::geheimnisgang::Geheimnisaufnahme;
 use crate::heimgriff::{self, Heimgriff};
+use crate::pinumstellung::Pinschluessel;
 use crate::tresorweg::{self, Chiffrat, GEHEIMNISGRENZE, gesperrt};
 
 /// Welche der beiden Ansichten aus C3 die Textflaeche zeigt.
@@ -737,7 +746,7 @@ enum Leseauftrag {
 /// halben Sekunde.
 #[derive(Debug)]
 struct Pinwechsel {
-    empfaenger: Receiver<Result<Schluessel, Pinwechselfehler>>,
+    empfaenger: Receiver<Result<Pinschluessel, Pinwechselfehler>>,
     /// Die Datei, deren PIN geaendert wird.
     pfad: PathBuf,
 }
@@ -787,13 +796,19 @@ fn pinwechsel_ableiten(
     gehalten: &Schluessel,
     alte: &Pin,
     neue: &Pin,
-) -> Result<Schluessel, Pinwechselfehler> {
+) -> Result<Pinschluessel, Pinwechselfehler> {
     let geprueft = tresor::schluessel_ableiten(alte, gehalten.salz(), gehalten.parameter())
         .map_err(Pinwechselfehler::Tresor)?;
     if geprueft != *gehalten {
         return Err(Pinwechselfehler::AlteStimmtNicht);
     }
-    tresor::neuer_schluessel(neue).map_err(Pinwechselfehler::Tresor)
+    tresor::neuer_schluessel(neue)
+        .map(|neuer| Pinschluessel {
+            bisheriger: gehalten.clone(),
+            bisherige_pin: *alte,
+            neuer,
+        })
+        .map_err(Pinwechselfehler::Tresor)
 }
 
 /// Ein Wechsel des Pruefstuecks im Register, zum Zuruecknehmen aufgehoben.
@@ -814,8 +829,13 @@ pub struct Pinregister {
     /// Setzt das Pruefstueck des neuen Schluessels, **wenn das im Register zum
     /// gehaltenen gehoert**; `Err` traegt den Satzteil, warum nicht.
     pub eintragen: Box<Pineintragung>,
-    /// Stellt das vorige wieder her, wenn das neue noch dasteht.
-    pub zuruecknehmen: Box<dyn Fn(Pinregistereintrag)>,
+    /// Stellt das vorige wieder her, wenn das neue noch dasteht. `false` heisst,
+    /// dass das vorige danach **nicht** gilt: das Register liess sich nicht
+    /// schreiben, oder es steht ein fremdes da.
+    pub zuruecknehmen: Box<dyn Fn(Pinregistereintrag) -> bool>,
+    /// Stellt jede andere bekannte `secrets.txt` um, nachdem die gehaltene unter
+    /// dem neuen Schluessel liegt (`crate::pinumstellung`).
+    pub umstellen: Box<dyn Fn(Pinschluessel)>,
 }
 
 /// Wie ein Wechsel der PIN ausgegangen ist (Schritt 5.5).
@@ -825,8 +845,8 @@ pub enum Pinwechselausgang {
     /// Der neue Kopf steht auf der Platte, und ab jetzt oeffnet allein die neue
     /// PIN die Datei.
     Geaendert(PathBuf),
-    /// Nichts ist geschrieben, und die alte PIN gilt weiter; der Satz sagt,
-    /// warum.
+    /// An der Datei ist nichts geschrieben, und sie oeffnet weiter mit der alten
+    /// PIN; der Satz sagt, warum, und was sonst gilt.
     Gescheitert(String),
 }
 
@@ -1268,6 +1288,10 @@ pub struct Editormodell {
     /// Editorbereich nach jedem Einzug; das Modell kennt den Merker nicht,
     /// denn ihn schreibt allein der Anwendungsdelegierte.
     zu_merken: Option<Schluessel>,
+    /// Die Schluessel eines gelungenen Wechsels der PIN, bis der Editorbereich
+    /// sie fuer die uebrigen Dateien abholt
+    /// ([`Editormodell::umzustellendes_nehmen`]).
+    umzustellen: Option<Pinschluessel>,
     /// Ob fuer das laufende Oeffnen einer `secrets.txt` gerade ein Arbeitsfaden
     /// liest, ableitet oder umstellt ([`crate::geheimnisgang`]).
     ///
@@ -2239,31 +2263,38 @@ impl Editormodell {
         self.zu_merken.take()
     }
 
+    /// Nimmt die Schluessel eines eben gelungenen Wechsels heraus, unter die jede
+    /// andere bekannte `secrets.txt` noch kommt; danach wartet keiner mehr.
+    #[must_use]
+    pub fn umzustellendes_nehmen(&mut self) -> Option<Pinschluessel> {
+        self.umzustellen.take()
+    }
+
     /// Holt den Ausgang eines Wechsels der PIN ab und schreibt den neuen Kopf
     /// (Schritt 5.5).
     ///
-    /// `None`, solange die Ableitung laeuft oder kein Wechsel laeuft. Mit dem
-    /// neuen Schluessel geschieht dann, in dieser Reihenfolge und auf dem
-    /// rufenden Faden: die Frage nach der fremden Aenderung wie vor jedem
-    /// Sichern, das Lesen der Datei, das Entschluesseln mit dem **gehaltenen**
-    /// Schluessel ohne Ableitung (`tresor::oeffnen_mit`), das Verschliessen mit
-    /// dem neuen ueber [`Chiffrat::verschliessen`] und das Schreiben ueber
-    /// [`Chiffrat::schreiben`], also `ablage::atomar::schreiben`. **Zu keinem
-    /// Zeitpunkt geht Klartext auf die Platte**: der entschluesselte Stand lebt
-    /// allein im Speicher, und der Schreibweg nimmt allein ein [`Chiffrat`].
+    /// `None`, solange die Ableitung laeuft oder kein Wechsel laeuft. Mit den
+    /// Schluesseln geschieht dann, in dieser Reihenfolge und auf dem rufenden
+    /// Faden:
     ///
-    /// **Vor dem Schreiben traegt `register` den neuen Schluessel ein**
-    /// ([`Pinregister`]), und scheitert das, bleibt die Datei, wie sie ist:
-    /// keine Datei liegt je unter einer PIN, die KRK nicht kennt. Scheitert
-    /// danach das Schreiben der Datei, geht der Eintrag zurueck. **Andere
-    /// Dateien bleiben bis zu ihrem naechsten Oeffnen unter der frueheren PIN**,
-    /// und der Gang fragt dann nach ihr.
+    /// 1. [`Self::umschluesselung_bauen`]: alles, was ohne einen Schreibzugriff
+    ///    zu entscheiden ist, bis zum fertigen [`Chiffrat`];
+    /// 2. `register` traegt den neuen Schluessel ein ([`Pinregister`]), und
+    ///    scheitert das, bleibt die Datei, wie sie ist: **keine Datei liegt je
+    ///    unter einer PIN, die KRK nicht kennt**;
+    /// 3. das Schreiben ueber [`Chiffrat::schreiben`], also
+    ///    `ablage::atomar::schreiben`. Scheitert es, geht der Eintrag zurueck,
+    ///    und gelingt auch das nicht, sagt der Satz des Ausgangs, was gilt.
+    ///
+    /// **Zu keinem Zeitpunkt geht Klartext auf die Platte**: der entschluesselte
+    /// Stand lebt allein im Speicher, und der Schreibweg nimmt allein ein
+    /// [`Chiffrat`].
     ///
     /// Danach steht der Stempel neu, damit das naechste Sichern keine fremde
     /// Aenderung meldet, der Schutz traegt den neuen Schluessel und
     /// `kopf_auf_platte`, und der neue Schluessel wartet auf
-    /// [`Self::eingegebenen_schluessel_nehmen`]. Scheitert ein Schritt, bleibt
-    /// alles, wie es war, Platte und Schutz.
+    /// [`Self::eingegebenen_schluessel_nehmen`]. **Die uebrigen Dateien** stellt
+    /// der Rufer um, mit [`Self::umzustellendes_nehmen`].
     #[must_use]
     pub fn pinwechsel_einziehen(
         &mut self,
@@ -2280,62 +2311,109 @@ impl Editormodell {
         register: Option<&Pinregister>,
         chiffrat_schreiben: impl FnOnce(&Path, &Chiffrat) -> io::Result<()>,
     ) -> Option<Pinwechselausgang> {
+        let (pfad, schluessel) = match self.pinwechsel_abholen()? {
+            Ok(abgeholt) => abgeholt,
+            Err(grund) => return Some(Pinwechselausgang::Gescheitert(grund)),
+        };
+        let chiffrat = match self.umschluesselung_bauen(&pfad, &schluessel) {
+            Ok(chiffrat) => chiffrat,
+            Err(grund) => return Some(Pinwechselausgang::Gescheitert(grund)),
+        };
+        // Erst das Register, dann die Datei. Ohne Register gibt es keinen Ort
+        // fuer die neue PIN, und dann bleibt die alte.
+        let eingetragen = match register {
+            Some(register) => (register.eintragen)(&schluessel.bisheriger, &schluessel.neuer)
+                .map(|eintrag| (register, eintrag)),
+            None => Err(text(Text::GeheimnisOhneAblageordner).to_owned()),
+        };
+        let (register, eintrag) = match eingetragen {
+            Ok(eingetragen) => eingetragen,
+            Err(grund) => {
+                return Some(Pinwechselausgang::Gescheitert(mit_pin_bleibt(
+                    Text::PinRegisterNichtGeschrieben,
+                    &[("grund", &grund)],
+                )));
+            }
+        };
+        if let Err(fehler) = chiffrat_schreiben(&pfad, &chiffrat) {
+            let name = pfad.display();
+            let grund = if (register.zuruecknehmen)(eintrag) {
+                mit_pin_bleibt(
+                    Text::PinNichtGeschrieben,
+                    &[("pfad", &name), ("fehler", &fehler)],
+                )
+            } else {
+                // Die fruehere PIN gilt nicht mehr, also darf auch ihr
+                // gemerkter Schluessel nicht weiter gelten.
+                self.zu_merken = Some(schluessel.neuer.clone());
+                satz(
+                    Text::PinNichtZurueckgenommen,
+                    &[("pfad", &name), ("fehler", &fehler)],
+                )
+            };
+            return Some(Pinwechselausgang::Gescheitert(grund));
+        }
+        self.stempel = Stempel::von_pfad(&pfad);
+        // Der neue Schluessel ersetzt den gemerkten (Entscheidung 3 des Plans
+        // der sechs Felder): eine gepruefte Eingabe.
+        self.zu_merken = Some(schluessel.neuer.clone());
+        self.schutz = Schutz::Verschluesselt {
+            schluessel: schluessel.neuer.clone(),
+            kopf_auf_platte: true,
+            // Eine andere PIN macht keine andere Datei.
+            notizdatei: self.schutz.ist_notizdatei(),
+        };
+        self.umzustellen = Some(schluessel);
+        if self
+            .ladevorgang
+            .as_ref()
+            .is_some_and(|vorgang| vorgang.geheimnisse)
+        {
+            // Siehe den Modulkopf. `None` ist hier der einzige Ausgang: die
+            // Sperre weist allein ohne Schluessel ab.
+            let _ = self.neu_laden();
+        }
+        Some(Pinwechselausgang::Geaendert(pfad))
+    }
+
+    /// Die abgeleiteten Schluessel des laufenden Wechsels samt der Datei, der er
+    /// gilt; `Err` traegt den Satz, warum es keine gibt. Ruehrt weder die Platte
+    /// noch das Register an.
+    fn pinwechsel_abholen(&mut self) -> Option<Result<(PathBuf, Pinschluessel), String>> {
         let geliefert = match self.pinwechsel.as_ref()?.empfaenger.try_recv() {
             Ok(geliefert) => geliefert,
             Err(std::sync::mpsc::TryRecvError::Empty) => return None,
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 self.pinwechsel = None;
-                return Some(Pinwechselausgang::Gescheitert(mit_pin_bleibt(
-                    Text::PinNichtAbleitbar,
-                    &[],
-                )));
+                return Some(Err(mit_pin_bleibt(Text::PinNichtAbleitbar, &[])));
             }
         };
         let Pinwechsel { pfad, .. } = self.pinwechsel.take()?;
-        let neuer = match geliefert {
-            Ok(neuer) => neuer,
+        Some(match geliefert {
+            Ok(schluessel) => Ok((pfad, schluessel)),
             Err(Pinwechselfehler::AlteStimmtNicht) => {
-                return Some(Pinwechselausgang::Gescheitert(mit_pin_bleibt(
-                    Text::PinAlteStimmtNicht,
-                    &[],
-                )));
+                Err(mit_pin_bleibt(Text::PinAlteStimmtNicht, &[]))
             }
-            Err(Pinwechselfehler::Tresor(fehler)) => {
-                return Some(Pinwechselausgang::Gescheitert(mit_pin_bleibt(
-                    Text::PinGrundBleibt,
-                    &[("grund", &fehler.meldung())],
-                )));
-            }
-        };
-        Some(
-            match self.umschluesseln(&pfad, &neuer, register, chiffrat_schreiben) {
-                Ok(()) => {
-                    self.stempel = Stempel::von_pfad(&pfad);
-                    // Der neue Schluessel ersetzt den gemerkten (Entscheidung
-                    // 3 des Plans der sechs Felder): eine gepruefte Eingabe.
-                    self.zu_merken = Some(neuer.clone());
-                    self.schutz = Schutz::Verschluesselt {
-                        schluessel: neuer,
-                        kopf_auf_platte: true,
-                        // Eine andere PIN macht keine andere Datei.
-                        notizdatei: self.schutz.ist_notizdatei(),
-                    };
-                    Pinwechselausgang::Geaendert(pfad)
-                }
-                Err(grund) => Pinwechselausgang::Gescheitert(grund),
-            },
-        )
+            Err(Pinwechselfehler::Tresor(fehler)) => Err(mit_pin_bleibt(
+                Text::PinGrundBleibt,
+                &[("grund", &fehler.meldung())],
+            )),
+        })
     }
 
     /// Der Stand auf der Platte, mit dem gehaltenen Schluessel entschluesselt
-    /// und mit dem neuen verschlossen geschrieben; fasst das Modell nicht an.
-    fn umschluesseln(
+    /// und mit dem neuen verschlossen. **Schreibt nichts** und fasst das Modell
+    /// nicht an.
+    ///
+    /// Entschluesselt wird ohne Ableitung (`tresor::oeffnen_mit`), und davor
+    /// steht die Frage nach der fremden Aenderung wie vor jedem Sichern. Haelt
+    /// der Editor inzwischen einen anderen Schluessel als den, gegen den die
+    /// alte PIN geprueft ist, gibt es nichts umzuschluesseln.
+    fn umschluesselung_bauen(
         &self,
         pfad: &Path,
-        neuer: &Schluessel,
-        register: Option<&Pinregister>,
-        chiffrat_schreiben: impl FnOnce(&Path, &Chiffrat) -> io::Result<()>,
-    ) -> Result<(), String> {
+        schluessel: &Pinschluessel,
+    ) -> Result<Chiffrat, String> {
         let name = pfad.display();
         let mit_name = |schluessel: Text| mit_pin_bleibt(schluessel, &[("pfad", &name)]);
         let mit_grund = |grund: String| {
@@ -2347,12 +2425,14 @@ impl Editormodell {
         if self.pfad.as_deref() != Some(pfad) {
             return Err(mit_name(Text::PinNichtMehrOffen));
         }
-        let Schutz::Verschluesselt {
-            schluessel: gehalten,
-            ..
-        } = &self.schutz
-        else {
-            return Err(mit_name(Text::PinNichtMehrEntsperrt));
+        let gehalten = match &self.schutz {
+            Schutz::Verschluesselt {
+                schluessel: gehalten,
+                ..
+            } if *gehalten == schluessel.bisheriger => gehalten,
+            Schutz::Verschluesselt { .. } | Schutz::Klartext => {
+                return Err(mit_name(Text::PinNichtMehrEntsperrt));
+            }
         };
         if self.fremd_geaendert() {
             return Err(mit_name(Text::PinFremdGeaendert));
@@ -2368,25 +2448,8 @@ impl Editormodell {
             tresor::oeffnen_mit(&bytes, gehalten).map_err(|fehler| mit_grund(fehler.meldung()))?;
         let stand =
             datei::einlesen(klartext).ok_or_else(|| mit_name(Text::PinNichtAlsTextLesbar))?;
-        let chiffrat =
-            Chiffrat::verschliessen(&stand, neuer).map_err(|fehler| mit_grund(fehler.meldung()))?;
-        // Erst das Register, dann die Datei. Ohne Register gibt es keinen Ort
-        // fuer die neue PIN, und dann bleibt die alte.
-        let nicht_eingetragen =
-            |grund: String| mit_pin_bleibt(Text::PinRegisterNichtGeschrieben, &[("grund", &grund)]);
-        let Some(register) = register else {
-            return Err(nicht_eingetragen(
-                text(Text::GeheimnisOhneAblageordner).to_owned(),
-            ));
-        };
-        let eintrag = (register.eintragen)(gehalten, neuer).map_err(nicht_eingetragen)?;
-        chiffrat_schreiben(pfad, &chiffrat).map_err(|fehler| {
-            (register.zuruecknehmen)(eintrag);
-            mit_pin_bleibt(
-                Text::PinNichtGeschrieben,
-                &[("pfad", &name), ("fehler", &fehler)],
-            )
-        })
+        Chiffrat::verschliessen(&stand, &schluessel.neuer)
+            .map_err(|fehler| mit_grund(fehler.meldung()))
     }
 
     /// Gibt die gehaltene Datei auf (C1, C4).
@@ -5234,7 +5297,9 @@ mod tests {
             zuruecknehmen: Box::new(move |eintrag| {
                 assert!(*zurueck.borrow() == eintrag.neu);
                 *zurueck.borrow_mut() = eintrag.frueher;
+                true
             }),
+            umstellen: Box::new(|_| panic!("das Modell stellt keine andere Datei um")),
         };
         (stand, weg)
     }
@@ -5299,7 +5364,70 @@ mod tests {
         assert!(matches!(ausgang, Pinwechselausgang::Gescheitert(_)));
         assert!(*stand.borrow() == frueher);
         assert_eq!(modell.eingegebenen_schluessel_nehmen(), None);
+        assert_eq!(modell.umzustellendes_nehmen(), None);
         assert_eq!(std::fs::read(&pfad).expect("lesen"), vorher);
+
+        // Auch das Zuruecknehmen scheitert: die Datei oeffnet weiter mit der
+        // alten PIN, der Satz sagt, dass diese nicht mehr die gemeinsame ist,
+        // und gemerkt wird hoechstens der neue Schluessel.
+        let (stand, mut weg) = register(true);
+        weg.zuruecknehmen = Box::new(|_| false);
+        assert_eq!(modell.pin_aendern(pin("0417"), pin("8642")), Ok(()));
+        let Pinwechselausgang::Gescheitert(grund) =
+            pinwechsel_abwarten_mit(&mut modell, Some(&weg), |_, _| {
+                Err(io::Error::other("Platte voll"))
+            })
+        else {
+            panic!("erwartet war eine Abweisung");
+        };
+        assert!(
+            grund.contains("als gemeinsame PIN aber nicht mehr gilt") && grund.contains("Platte"),
+            "{grund}"
+        );
+        assert!(!grund.contains("die PIN bleibt, wie sie war"), "{grund}");
+        assert_eq!(std::fs::read(&pfad).expect("lesen"), vorher);
+        assert_eq!(modell.umzustellendes_nehmen(), None);
+        let gemerkt = modell
+            .eingegebenen_schluessel_nehmen()
+            .expect("der neue Schluessel");
+        assert!(stand.borrow().oeffnet_mit(&gemerkt));
+        // Das naechste Sichern des offenen Stands bleibt unter der alten PIN,
+        // also unter der, nach der KRK beim neuen Oeffnen fragt.
+        let _ = modell.bearbeiten("## A\ny\n".to_owned());
+        assert_eq!(modell.sichern(), Sicherungsausgang::Gesichert(pfad.clone()));
+        assert!(
+            tresor::oeffnen(&std::fs::read(&pfad).expect("lesen"), &pin("0417")).is_ok(),
+            "die Datei wechselt nicht unbemerkt die PIN"
+        );
+    }
+
+    /// Ein Neuladen, das beim Wechsel noch mit dem bisherigen Schluessel liest,
+    /// bringt ihn nicht zurueck: es beginnt mit dem neuen von vorn, und das
+    /// naechste Sichern schreibt unter der neuen PIN.
+    #[test]
+    fn ein_neuladen_waehrend_des_aenderns_bringt_den_alten_schluessel_nicht_zurueck() {
+        let ordner = Pruefordner::neu("geheim-pin-neuladen");
+        let (mut modell, pfad) = entsperrt(&ordner, "## A\nx\n");
+        assert_eq!(modell.pin_aendern(pin("0417"), pin("8642")), Ok(()));
+        // Die Ableitung laeuft; gelesen ist das Neuladen lange davor, abgeholt
+        // wird es erst danach.
+        assert_eq!(modell.neu_laden(), None);
+        assert_eq!(
+            pinwechsel_abwarten(&mut modell, alltagsweg),
+            Pinwechselausgang::Geaendert(pfad.clone())
+        );
+        assert!(modell.laedt_noch(), "das Neuladen laeuft neu");
+        assert_eq!(abwarten(&mut modell), Ladeausgang::Geoeffnet);
+
+        let schluessel = modell.umzustellendes_nehmen().expect("die Schluessel");
+        assert_eq!(schluessel.bisheriger, abgelegter_schluessel("0417"));
+        assert_eq!(schluessel.bisherige_pin, pin("0417"));
+        assert_eq!(modell.umzustellendes_nehmen(), None);
+        let _ = modell.bearbeiten("## A\ny\n".to_owned());
+        assert_eq!(modell.sichern(), Sicherungsausgang::Gesichert(pfad.clone()));
+        assert!(
+            tresor::oeffnen_mit(&std::fs::read(&pfad).expect("lesen"), &schluessel.neuer).is_ok()
+        );
     }
 
     /// Der Alltagsweg des Schreibens, fuer [`pinwechsel_abwarten`].
@@ -5734,24 +5862,38 @@ mod tests {
             "auf dem rufenden Faden wird nicht abgeleitet"
         );
 
-        let umschluesseln = rumpf_von(&code, concat!("fn umschluesseln", "("));
-        assert!(umschluesseln.contains(concat!("tresor::oeffnen_", "mit(&bytes, gehalten)")));
-        assert!(umschluesseln.contains(concat!("Chiffrat::", "verschliessen(&stand, neuer)")));
-        assert!(umschluesseln.contains(concat!("chiffrat_", "schreiben(pfad, &chiffrat)")));
-        assert!(!umschluesseln.contains(concat!("datei::", "sichern(")));
-        let frage = umschluesseln
+        // Alles, was ohne Schreiben zu entscheiden ist, steht vor dem Register.
+        let bauen = rumpf_von(&code, concat!("fn umschluesselung_", "bauen("));
+        assert!(bauen.contains(concat!("tresor::oeffnen_", "mit(&bytes, gehalten)")));
+        assert!(bauen.contains(concat!(
+            "Chiffrat::",
+            "verschliessen(&stand, &schluessel.neuer)"
+        )));
+        for schreibend in [concat!("schrei", "ben("), concat!("datei::", "sichern(")] {
+            assert!(!bauen.contains(schreibend), "{schreibend}");
+        }
+        let frage = bauen
             .find(concat!("self.fremd_", "geaendert()"))
             .expect("die fremde Aenderung wird gefragt");
-        let lesen = umschluesseln
+        let lesen = bauen
             .find(concat!("bis_zur_grenze_", "lesen("))
             .expect("gelesen wird");
         assert!(frage < lesen);
-        let register = umschluesseln
-            .find(concat!("(register.ein", "tragen)("))
-            .expect("das Register wird geschrieben");
-        let datei = umschluesseln
-            .find(concat!("chiffrat_", "schreiben(pfad"))
-            .expect("die Datei wird geschrieben");
+
+        let einziehen = rumpf_von(&code, concat!("fn pinwechsel_einziehen_", "ueber("));
+        let stelle = |nadel: &str| {
+            assert_eq!(einziehen.matches(nadel).count(), 1, "{nadel}");
+            einziehen.find(nadel).unwrap_or_default()
+        };
+        let bau = stelle(concat!(
+            "self.umschluesselung_",
+            "bauen(&pfad, &schluessel)"
+        ));
+        let register = stelle(concat!("(register.ein", "tragen)("));
+        let datei = stelle(concat!("chiffrat_", "schreiben(&pfad, &chiffrat)"));
+        let zurueck = stelle(concat!("(register.zurueck", "nehmen)(eintrag)"));
+        assert!(bau < register, "gebaut wird vor dem Register");
+        assert!(datei < zurueck, "zurueck geht es nach dem Schreiben");
         assert!(register < datei, "das Register steht vor der Datei");
     }
 }

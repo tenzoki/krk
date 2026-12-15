@@ -374,6 +374,12 @@ impl Geheimnisgang {
         &self.pfad
     }
 
+    /// Ihr Pfad ohne Verknuepfungen, sobald der Befund ihn kennt.
+    #[must_use]
+    pub fn aufgeloest(&self) -> Option<&Path> {
+        self.befund().map(|befund| befund.aufgeloest.as_path())
+    }
+
     /// Ob der Notizordner noch der ist, mit dem der Gang begonnen hat.
     ///
     /// Verglichen wird die geschriebene Form: F2 erneuert die aufgeloeste, ohne

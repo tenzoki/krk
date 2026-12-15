@@ -454,8 +454,9 @@ mod tests {
         assert_eq!(
             hinweis(Pinform::Aendern),
             format!(
-                "Die neue PIN gilt für jede secrets.txt. Andere Dateien fragen beim nächsten \
-                 Öffnen noch einmal nach der alten. {schutz}"
+                "Die neue PIN gilt für jede secrets.txt, und KRK stellt alle um, die es kennt. \
+                 Eine Datei, die gerade nicht erreichbar oder KRK noch nicht bekannt ist, fragt \
+                 beim nächsten Öffnen noch einmal nach der alten. {schutz}"
             )
         );
         assert_eq!(

@@ -26,6 +26,7 @@
 //!
 //! - **die PIN.** [`Pin`] ist ein `Copy`-Typ; jede Uebergabe legt eine Kopie an,
 //!   die keiner faellen sieht, und ein `Drop` ist fuer `Copy` ausgeschlossen.
+//!   [`Pin::tilgen`] loescht allein den einen Wert, an dem es gerufen wird.
 //! - **der Klartext.** Der Editor haelt ihn in seiner Textflaeche und in seinem
 //!   Stand, solange die Datei offen ist, und ein Tilgen an dieser einen Stelle
 //!   erreichte die Textflaeche nicht (Spec, `## Constraints`). Dasselbe gilt
@@ -230,6 +231,16 @@ impl Pin {
             Ok(ziffern) if ziffern.iter().all(u8::is_ascii_digit) => Ok(Pin(ziffern)),
             _ => Err(Pinfehler::KeineVierZiffern),
         }
+    }
+
+    /// Ueberschreibt die vier Ziffern, so dass der Optimierer es nicht
+    /// streichen darf; danach ist der Wert keine PIN mehr.
+    ///
+    /// Erreicht allein diesen Wert und keine fruehere Kopie: `Pin` ist `Copy`.
+    /// Gerufen, wo eine PIN laenger lebt als ein Vorgang an einer Datei, also
+    /// waehrend „PIN ändern“ die uebrigen Dateien umstellt.
+    pub fn tilgen(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.0);
     }
 
     /// Die vier Ziffern als ASCII-Bytes; das ist das Kennwort der Ableitung.
@@ -787,6 +798,13 @@ mod proben {
             oeffnen_mit(b"", &schluessel),
             Err(Oeffnungsfehler::KopfBeschaedigt(Kopfschaden::Abgeschnitten))
         );
+    }
+
+    #[test]
+    fn eine_getilgte_pin_haelt_keine_ziffer_mehr() {
+        let mut pin = Pin::aus_eingabe("1357").expect("vier Ziffern");
+        pin.tilgen();
+        assert_eq!(pin.0, [0; 4]);
     }
 
     /// Die Tilgung, die `Drop` ruft, nullt die 32 Byte am lebenden Wert und

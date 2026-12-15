@@ -798,13 +798,6 @@ pub fn umstellen(
 ///
 /// Eine gescheiterte haelt die naechste nicht auf und bleibt unter der
 /// bisherigen PIN.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "gerufen ab Schritt 9 des Plans zur gemeinsamen PIN"
-    )
-)]
 pub fn umstellung_fahren(
     orte: &[PathBuf],
     bisheriger: &Schluessel,
@@ -2019,6 +2012,135 @@ mod tests {
         assert_eq!(geschrieben, 0);
         assert_eq!(wieder[0], Ok(Umstellerfolg::SchonNeu));
         assert_eq!(wieder[7], Ok(Umstellerfolg::SchonNeu));
+    }
+
+    /// Bricht der Vorgang an irgendeiner Stelle ab, oeffnet jede von drei
+    /// Dateien mit genau einer der zwei PINs, und ein zweiter Lauf bringt den
+    /// Rest unter die neue. Der Abbruch ist hier eine Panik am Schreibweg: vor
+    /// der Nachbardatei, zwischen ihr und dem `rename`, und nach ihm.
+    #[test]
+    fn nach_jedem_abbruch_oeffnet_jede_datei_mit_genau_einer_der_zwei_pins() {
+        use krk_core::ablage::atomar;
+        let alt = kleiner_schluessel("1111", 1);
+        let neu = kleiner_schluessel("0417", 2);
+        let alte_pin = pin("1111");
+        for abbruch_bei in 0..3 {
+            for stufe in 0..3 {
+                let ordner = Pruefordner::neu(&format!("abbruch-{abbruch_bei}-{stufe}"));
+                // Die dritte mit derselben PIN unter einem anderen Salz.
+                let orte: Vec<PathBuf> = [1, 1, 7]
+                    .iter()
+                    .enumerate()
+                    .map(|(nummer, salz)| {
+                        let unter = ordner.pfad().join(nummer.to_string());
+                        std::fs::create_dir(&unter).expect("Ordner");
+                        let pfad = unter.join("secrets.txt");
+                        let inhalt = format!("## {nummer}\n");
+                        let bytes =
+                            verschlossen(inhalt.as_bytes(), &kleiner_schluessel("1111", *salz));
+                        std::fs::write(&pfad, bytes).expect("schreiben");
+                        pfad
+                    })
+                    .collect();
+                let quelle = Umstellquelle::Pinwechsel {
+                    schluessel: &alt,
+                    pin: &alte_pin,
+                };
+                let mut nummer = 0;
+                let abgebrochen = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    umstellung_fahren_ueber(
+                        &orte,
+                        &quelle,
+                        &neu,
+                        |ziel, chiffrat| {
+                            let jetzt = nummer == abbruch_bei;
+                            nummer += 1;
+                            assert!(!jetzt || stufe != 0, "Abbruch vor der Nachbardatei");
+                            let nachbar = atomar::vorbereiten(ziel, &mut chiffrat.bytes())?;
+                            assert!(!jetzt || stufe != 1, "Abbruch vor dem Umbenennen");
+                            nachbar.umbenennen()?;
+                            assert!(!jetzt || stufe != 2, "Abbruch nach dem Umbenennen");
+                            Ok(())
+                        },
+                        |_, _| {},
+                    );
+                }));
+                assert!(abgebrochen.is_err());
+                for (nummer, ort) in orte.iter().enumerate() {
+                    let bytes = std::fs::read(ort).expect("lesen");
+                    let mit_neu = tresor::oeffnen_mit(&bytes, &neu).is_ok();
+                    let mit_alt = tresor::oeffnen(&bytes, &alte_pin).is_ok();
+                    let umgestellt = nummer < abbruch_bei || (nummer == abbruch_bei && stufe == 2);
+                    assert_eq!((mit_neu, mit_alt), (umgestellt, !umgestellt));
+                }
+
+                umstellung_fahren(&orte, &alt, &alte_pin, &neu, |ort, ergebnis| {
+                    assert!(ergebnis.is_ok(), "{}: {ergebnis:?}", ort.display());
+                });
+                for (nummer, ort) in orte.iter().enumerate() {
+                    assert_eq!(
+                        tresor::oeffnen_mit(&std::fs::read(ort).expect("lesen"), &neu),
+                        Ok(format!("## {nummer}\n").into_bytes())
+                    );
+                }
+            }
+        }
+    }
+
+    /// Das Schreiben der zweiten von drei Dateien scheitert, oder ein anderes
+    /// Programm ist an ihr: sie bleibt Byte fuer Byte, und die dritte kommt
+    /// trotzdem mit.
+    #[test]
+    fn eine_gescheiterte_datei_haelt_die_naechste_nicht_auf() {
+        let alt = kleiner_schluessel("1111", 1);
+        let neu = kleiner_schluessel("0417", 2);
+        let alte_pin = pin("1111");
+        let ordner = Pruefordner::neu("umstellung-zweite");
+        let orte: Vec<PathBuf> = ["a", "b", "c"]
+            .iter()
+            .map(|name| ordner.pfad().join(name))
+            .collect();
+        for ort in &orte {
+            std::fs::write(ort, verschlossen(b"## A\n", &alt)).expect("schreiben");
+        }
+        let vorher = std::fs::read(&orte[1]).expect("lesen");
+        let mut gemeldet = Vec::new();
+        umstellung_fahren_ueber(
+            &orte,
+            &Umstellquelle::Pinwechsel {
+                schluessel: &alt,
+                pin: &alte_pin,
+            },
+            &neu,
+            |ziel, chiffrat| {
+                if ziel.ends_with("b") {
+                    return Err(io::Error::other("Platte voll"));
+                }
+                chiffrat.schreiben(ziel)
+            },
+            |_, ergebnis| gemeldet.push(ergebnis),
+        );
+        assert_eq!(
+            gemeldet,
+            [
+                Ok(Umstellerfolg::Umgestellt),
+                Err(Umstellhindernis::NichtGeschrieben("Platte voll".to_owned())),
+                Ok(Umstellerfolg::Umgestellt),
+            ]
+        );
+        assert_eq!(std::fs::read(&orte[1]).expect("lesen"), vorher);
+
+        let quelle = Umstellquelle::Schluessel(&alt);
+        let umschluss = Umschluss::bauen(&orte[1], &quelle, &neu).expect("gebaut");
+        let fremd = verschlossen(b"## von aussen\n", &alt);
+        std::fs::write(&orte[1], &fremd).expect("schreiben");
+        assert_eq!(
+            umschluss
+                .vollziehen(|ziel, chiffrat| chiffrat.schreiben(ziel))
+                .map(|umgestellt| umgestellt.erfolg),
+            Err(Umstellhindernis::Veraendert)
+        );
+        assert_eq!(std::fs::read(&orte[1]).expect("lesen"), fremd);
     }
 
     /// Wann die Datei im Notizordner fehlt und wann sie nicht erreichbar ist.

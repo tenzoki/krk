@@ -800,7 +800,7 @@ pub(in super::super) const fn text(schluessel: Text) -> &'static str {
             "This file is still encrypted with a different PIN. Enter the PIN it was last opened with. After that it opens with the shared PIN that applies to every secrets.txt."
         }
         Text::PinHinweisAendern => {
-            "The new PIN applies to every secrets.txt. Other files ask once more for the old one the next time you open them. {hinweis}"
+            "The new PIN applies to every secrets.txt, and KRK moves all the ones it knows. A file that is not reachable right now or not yet known to KRK asks once more for the old one the next time you open it. {hinweis}"
         }
         Text::PinFrageGemeinsame => "Enter the shared PIN",
         Text::PinFrageFruehere => "Enter the previous PIN of this file",
@@ -889,6 +889,31 @@ pub(in super::super) const fn text(schluessel: Text) -> &'static str {
         Text::PinNichtLesbar => "{pfad} cannot be read; {bleibt}",
         Text::PinNichtAlsTextLesbar => "{pfad} is not readable as text; {bleibt}",
         Text::PinNichtGeschrieben => "{pfad} could not be written: {fehler}; {bleibt}",
+        Text::PinNichtZurueckgenommen => {
+            "{pfad} could not be written ({fehler}) and still opens with the old PIN, which is no longer the shared PIN; close the file and open it again, and KRK brings the two together"
+        }
+        Text::PinWartetAufTresorgang => {
+            "KRK is working on a secrets.txt right now; change the PIN once that is done"
+        }
+        Text::PinUmstellungLaeuft => {
+            "KRK is still moving files to the new PIN and is waiting for {pfad}; until then the PIN cannot be changed again"
+        }
+        Text::PinUmstellungWartet => "{umgestellt}; KRK is still waiting for {pfade}",
+        Text::PinNichtUmgestelltErlaeuterung => {
+            "{liste}\n\nKRK changed nothing in these files. The next time you open one, KRK asks for the PIN it was last opened with and then moves it to the new one."
+        }
+        Text::PinNotizdateiNichtUmgestellt => {
+            "The file in the notes folder is among them. If KRK asks for the shared PIN there, enter the new one; with the previous one, that one would apply to every secrets.txt again."
+        }
+        Text::PinUmstellungOrdnerFehlt => "the folder or volume is not reachable right now",
+        Text::PinUmstellungVeraendert => "another program has just changed the file",
+        Text::PinUmstellungAnderePin => "the file is encrypted with a different PIN or is damaged",
+        Text::GeheimnisPinWechselt => {
+            "KRK is changing the PIN right now; try again with {pfad} in a moment"
+        }
+        Text::GeheimnisInUmstellung => {
+            "KRK is moving {pfad} to the new PIN right now; try again in a moment"
+        }
         Text::EditorMarkeFuehrtAufZeile => "the bookmark leads to line {zeile}",
         Text::EditorZeilenZaehlenAbEins => {
             "lines count from 1; the cursor is at the start of the file"
@@ -1366,6 +1391,14 @@ pub(in super::super) const fn zahlwort(schluessel: Zahlwort) -> (&'static str, &
         Zahlwort::SqliteBlob => ("[BLOB, {n} byte]", "[BLOB, {n} bytes]"),
         Zahlwort::SqliteZeilen => ("{n} row", "{n} rows"),
         Zahlwort::SqliteZeilenVon => ("{gezeigt} of one row", "{gezeigt} of {n} rows"),
+        Zahlwort::PinDateienUmgestellt => (
+            "the new PIN is in effect and protects one secrets.txt",
+            "the new PIN is in effect and protects {n} secrets files",
+        ),
+        Zahlwort::PinDateienNichtUmgestellt => (
+            "One secrets file does not have the new PIN",
+            "{n} secrets files do not have the new PIN",
+        ),
     }
 }
 

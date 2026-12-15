@@ -54,6 +54,7 @@ mod leistenmodell;
 mod markdown;
 mod menuemodell;
 mod messmodus;
+mod pinumstellung;
 mod plattenwarte;
 #[cfg(test)]
 mod pruefordner;

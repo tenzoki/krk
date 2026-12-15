@@ -1385,7 +1385,7 @@ pub enum Text {
     PinNochNichtGesichert,
     /// `pin_aenderung_pruefen`: ein Wechsel laeuft schon.
     PinWirdSchonGeaendert,
-    /// `pin_aenderung_pruefen` und `umschluesseln`: die Datei hat sich von
+    /// `pin_aenderung_pruefen` und `umschluesselung_bauen`: die Datei hat sich von
     /// aussen geaendert; `{pfad}`, `{bleibt}`.
     PinFremdGeaendert,
     /// `Editormodell::pin_aendern`: die Datei ist nicht verschluesselt;
@@ -1398,23 +1398,53 @@ pub enum Text {
     /// `pinwechsel_einziehen`: ein Grund des Tresors mit dem Satzschluss;
     /// `{grund}`, `{bleibt}`.
     PinGrundBleibt,
-    /// `umschluesseln`: ein Grund des Tresors zu einer Datei; `{pfad}`,
+    /// `umschluesselung_bauen`: ein Grund des Tresors zu einer Datei; `{pfad}`,
     /// `{grund}`, `{bleibt}`.
     PinDateiGrundBleibt,
-    /// `umschluesseln`: der Editor haelt inzwischen eine andere Datei;
+    /// `umschluesselung_bauen`: der Editor haelt inzwischen eine andere Datei;
     /// `{pfad}`, `{bleibt}`.
     PinNichtMehrOffen,
-    /// `umschluesseln`: der Schutz ist inzwischen Klartext; `{pfad}`,
+    /// `umschluesselung_bauen`: der Schutz ist inzwischen Klartext; `{pfad}`,
     /// `{bleibt}`.
     PinNichtMehrEntsperrt,
-    /// `umschluesseln`: die Datei laesst sich nicht lesen; `{pfad}`,
+    /// `umschluesselung_bauen`: die Datei laesst sich nicht lesen; `{pfad}`,
     /// `{bleibt}`.
     PinNichtLesbar,
-    /// `umschluesseln`: der Klartext ist kein Text; `{pfad}`, `{bleibt}`.
+    /// `umschluesselung_bauen`: der Klartext ist kein Text; `{pfad}`, `{bleibt}`.
     PinNichtAlsTextLesbar,
-    /// `umschluesseln`: das Schreiben ist gescheitert; `{pfad}`, `{fehler}`,
+    /// `pinwechsel_einziehen`: das Schreiben ist gescheitert; `{pfad}`, `{fehler}`,
     /// `{bleibt}`.
     PinNichtGeschrieben,
+    /// `Editormodell::pinwechsel_einziehen`: die gehaltene Datei liess sich
+    /// nicht schreiben, und die fruehere gemeinsame PIN nicht wiederherstellen;
+    /// `{pfad}`, `{fehler}`.
+    PinNichtZurueckgenommen,
+    /// „PIN ändern“, waehrend KRK auf einem Arbeitsfaden an einer
+    /// `secrets.txt` arbeitet.
+    PinWartetAufTresorgang,
+    /// „PIN ändern“, waehrend die vorige Aenderung noch Dateien umstellt;
+    /// `{pfad}` ist die, auf die gewartet wird.
+    PinUmstellungLaeuft,
+    /// `pinumstellung::Bericht`: ein Laufwerk antwortet noch nicht;
+    /// `{umgestellt}` ist `Zahlwort::PinDateienUmgestellt`, `{pfade}`.
+    PinUmstellungWartet,
+    /// Das Blatt nach „PIN ändern“ ueber die Dateien, die unter ihrer
+    /// bisherigen PIN liegen; `{liste}`.
+    PinNichtUmgestelltErlaeuterung,
+    /// Der Zusatz dazu, wenn die Datei des Notizordners darunter ist.
+    PinNotizdateiNichtUmgestellt,
+    /// Der Grund in jener Liste: der Ordner oder das Laufwerk fehlt.
+    PinUmstellungOrdnerFehlt,
+    /// Der Grund in jener Liste: von aussen geaendert.
+    PinUmstellungVeraendert,
+    /// Der Grund in jener Liste: weder die alte noch die neue PIN passt.
+    PinUmstellungAnderePin,
+    /// F4 auf eine `secrets.txt` oder eine Verbindung, waehrend „PIN ändern“
+    /// ableitet; `{pfad}`.
+    GeheimnisPinWechselt,
+    /// Dasselbe, waehrend die Datei auf die neue PIN umgestellt wird;
+    /// `{pfad}`.
+    GeheimnisInUmstellung,
     /// `Editormeldung::MarkenstelleGeaendert` bei `Zeilenlage::Getroffen`:
     /// der Teilsatz `{wohin}`; `{zeile}`.
     EditorMarkeFuehrtAufZeile,
@@ -1985,7 +2015,7 @@ pub enum Text {
 
 impl Text {
     /// Alle Schluessel, in der Reihenfolge der Aufzaehlung.
-    pub const ALLE: [Text; 804] = [
+    pub const ALLE: [Text; 815] = [
         Text::WirkungsbereichDateifenster,
         Text::WirkungsbereichLeiste,
         Text::WirkungsbereichDateibereiche,
@@ -2565,6 +2595,17 @@ impl Text {
         Text::PinNichtLesbar,
         Text::PinNichtAlsTextLesbar,
         Text::PinNichtGeschrieben,
+        Text::PinNichtZurueckgenommen,
+        Text::PinWartetAufTresorgang,
+        Text::PinUmstellungLaeuft,
+        Text::PinUmstellungWartet,
+        Text::PinNichtUmgestelltErlaeuterung,
+        Text::PinNotizdateiNichtUmgestellt,
+        Text::PinUmstellungOrdnerFehlt,
+        Text::PinUmstellungVeraendert,
+        Text::PinUmstellungAnderePin,
+        Text::GeheimnisPinWechselt,
+        Text::GeheimnisInUmstellung,
         Text::EditorMarkeFuehrtAufZeile,
         Text::EditorZeilenZaehlenAbEins,
         Text::EditorKeineZeileMehr,
@@ -2935,11 +2976,17 @@ pub enum Zahlwort {
     /// Zeilen einer gekuerzten Tabelle in der Kopfzeile; `{n}` ist die
     /// gesamte Zahl aus dem Inhaltsverzeichnis, `{gezeigt}` die gezeigte.
     SqliteZeilenVon,
+    /// `pinumstellung::Bericht::satz`: so viele Dateien liegen unter der neuen
+    /// PIN, die gehaltene mitgezaehlt; die Einzahl laesst `{n}` aus.
+    PinDateienUmgestellt,
+    /// Die Kopfzeile des Blattes ueber die Dateien, die es nicht tun; ebenso
+    /// gebaut.
+    PinDateienNichtUmgestellt,
 }
 
 impl Zahlwort {
     /// Alle Zahlwoerter, in der Reihenfolge der Aufzaehlung.
-    pub const ALLE: [Zahlwort; 45] = [
+    pub const ALLE: [Zahlwort; 47] = [
         Zahlwort::Byte,
         Zahlwort::NeuerungenEintraegeIn,
         Zahlwort::MarkeGeaendert,
@@ -2985,5 +3032,7 @@ impl Zahlwort {
         Zahlwort::SqliteBlob,
         Zahlwort::SqliteZeilen,
         Zahlwort::SqliteZeilenVon,
+        Zahlwort::PinDateienUmgestellt,
+        Zahlwort::PinDateienNichtUmgestellt,
     ];
 }

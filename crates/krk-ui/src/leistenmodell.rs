@@ -194,7 +194,10 @@ impl Fragetakt {
 /// einen Einhaengepunkt anderswo. Haengt sie, bleiben die Marken aller
 /// gewoehnlichen Lesezeichen beim letzten Stand, bis sie antwortet. Die Auswahl
 /// eines jeden Lesezeichens wirkt trotzdem, denn sie fragt auf eigenem Faden.
-fn plattengruppe(pfad: &Path) -> PathBuf {
+///
+/// **Der zweite Rufer ist `crate::pinumstellung`**, aus demselben Grund: nach
+/// „PIN ändern“ stellt je Gruppe ein Faden die Geheimnisdateien um.
+pub(crate) fn plattengruppe(pfad: &Path) -> PathBuf {
     let mut glieder = pfad.components();
     match (glieder.next(), glieder.next(), glieder.next()) {
         (

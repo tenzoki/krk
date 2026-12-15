@@ -261,7 +261,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Instant, SystemTime};
 
-use dispatch2::{DispatchQueue, MainThreadBound};
+use dispatch2::{DispatchQueue, DispatchTime, MainThreadBound};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send, sel};
@@ -384,6 +384,7 @@ use super::verbinden::{self, Verbindungsausgang};
 use super::volumes::{self, Datentraeger, Datentraegerwache, Wechsel};
 use super::vorschau::Vorschaufenster;
 use super::weitereinstanz;
+use crate::pinumstellung::{self, Bericht as Umstellbericht, Pinschluessel, Pinumstellung};
 use crate::plattenwarte::Plattenbefehl;
 
 /// Der Rueckgabewert, mit dem ein Messlauf ohne Bildschirm endet.
@@ -1835,6 +1836,17 @@ pub struct AnwendungsIvars {
     /// ueberschriebe. Gesetzt beim Start eines Fadens, geloescht in seinem
     /// Ausgang auf dem Hauptfaden.
     tresorgang: Cell<bool>,
+    /// Die Umstellung der uebrigen Dateien nach „PIN ändern“, solange ein Faden
+    /// davon laeuft ([`crate::pinumstellung`]).
+    umstellung: RefCell<Option<Pinumstellung>>,
+    /// Wie oft diese Instanz die gemeinsame PIN geaendert hat. Ein Gang, der bei
+    /// einem frueheren Stand begann, faengt neu an: sein Schluessel ist
+    /// womoeglich der bisherige ([`Anwendungsdelegierter::gang_angehalten`]).
+    pinstand: Cell<u64>,
+    /// Wie viele Faeden eines Ganges gerade eine Datei unter die gemeinsame PIN
+    /// bringen. Solange aendert sich die PIN nicht: eine Datei kaeme sonst nach
+    /// dem Wechsel noch unter die bisherige.
+    umstellgaenge: Cell<u32>,
     /// Die Nummer des juengsten Loeschbefehls.
     ///
     /// Vergeben in [`Anwendungsdelegierter::loeschen_nach_rueckfrage`],
@@ -2247,6 +2259,8 @@ impl Registerstoerung {
 struct Geheimnislauf {
     gang: Geheimnisgang,
     ziel: Laufziel,
+    /// [`AnwendungsIvars::pinstand`] beim Beginn.
+    pinstand: u64,
 }
 
 /// Wohin ein Gang fuehrt.
@@ -2431,6 +2445,9 @@ impl Anwendungsdelegierter {
             merker: Rc::new(RefCell::new(Schluesselmerker::neu())),
             ablaufwecker: RefCell::new(None),
             tresorgang: Cell::new(false),
+            umstellung: RefCell::new(None),
+            pinstand: Cell::new(0),
+            umstellgaenge: Cell::new(0),
             loeschbefehle: Loeschbefehle::default(),
             geraetefrage: Fragetakt::default(),
             leistenauswahl: Cell::new(0),
@@ -2543,14 +2560,20 @@ impl Anwendungsdelegierter {
         // demselben Grund.
         let eintragend = objc2::rc::Weak::from_retained(&self.retain());
         let zuruecknehmend = objc2::rc::Weak::from_retained(&self.retain());
+        let umstellend = objc2::rc::Weak::from_retained(&self.retain());
         editor.pinregister_setzen(Pinregister {
             eintragen: Box::new(move |gehalten, neuer| match eintragend.load() {
                 Some(selbst) => selbst.pinwechsel_eintragen(gehalten, neuer),
                 None => Err(text(Text::GeheimnisOhneAblageordner).to_owned()),
             }),
             zuruecknehmen: Box::new(move |eintrag| {
-                if let Some(selbst) = zuruecknehmend.load() {
-                    selbst.pinwechsel_zuruecknehmen(&eintrag);
+                zuruecknehmend
+                    .load()
+                    .is_some_and(|selbst| selbst.pinwechsel_zuruecknehmen(&eintrag))
+            }),
+            umstellen: Box::new(move |schluessel| {
+                if let Some(selbst) = umstellend.load() {
+                    selbst.umstellung_beginnen(schluessel);
                 }
             }),
         });
@@ -11647,6 +11670,12 @@ impl Anwendungsdelegierter {
             self.antwort_zeigen(seite, sperre.meldung());
             return;
         }
+        if let Ok(pfad) = self.geheimnisdatei()
+            && let Some(grund) = self.pinwechsel_sperrt(&pfad, None)
+        {
+            self.antwort_zeigen(seite, &grund);
+            return;
+        }
         self.verbindungsblatt_zeigen(seite, &Verbindungsentwurf::default(), None);
     }
 
@@ -12873,7 +12902,13 @@ impl Anwendungsdelegierter {
         };
         let heim = heimgriff::lesen(&self.ivars().heim);
         let (gang, auftrag) = Geheimnisgang::beginnen(zweck, pfad, heim, register);
-        self.geheimnisarbeit(Geheimnislauf { gang, ziel }, auftrag);
+        let pinstand = self.ivars().pinstand.get();
+        let lauf = Geheimnislauf {
+            gang,
+            ziel,
+            pinstand,
+        };
+        self.geheimnisarbeit(lauf, auftrag);
     }
 
     /// Beginnt denselben Weg von vorn, weil die gemeinsame PIN inzwischen eine
@@ -12901,6 +12936,61 @@ impl Anwendungsdelegierter {
                     .is_some_and(|editor| editor.oeffnungsstand() == *stand),
                 Laufziel::Verbindung(_) => true,
             }
+    }
+
+    /// Warum „PIN ändern“ gerade niemanden an diese `secrets.txt` laesst; `None`,
+    /// wenn nichts dagegen spricht. Fragt allein den Stand und Pfadtexte.
+    ///
+    /// Solange die neue PIN abgeleitet wird, gilt das fuer jede: ein Gang, der
+    /// jetzt begaenne, kaeme mit dem bisherigen Schluessel zurueck. Danach gilt
+    /// es fuer die Dateien, die noch umzustellen sind.
+    fn pinwechsel_sperrt(&self, pfad: &Path, aufgeloest: Option<&Path>) -> Option<String> {
+        let mit_pfad = |schluessel: Text| satz(schluessel, &[("pfad", &pfad.display())]);
+        let leitet_ab = self
+            .ivars()
+            .editor
+            .get()
+            .is_some_and(|editor| editor.pin_wechselt());
+        if leitet_ab {
+            return Some(mit_pfad(Text::GeheimnisPinWechselt));
+        }
+        let umstellung = self.ivars().umstellung.borrow();
+        let umstellung = umstellung.as_ref()?;
+        let ist_notizdatei = heimgriff::lesen(&self.ivars().heim)
+            .and_then(|heim| heim.sonderdatei(pfad))
+            .is_some_and(|sonderdatei| sonderdatei == Sonderdatei::Geheimnisse);
+        let in_arbeit = umstellung.in_arbeit(pfad)
+            || aufgeloest.is_some_and(|aufgeloest| umstellung.in_arbeit(aufgeloest))
+            || (ist_notizdatei && umstellung.notizdatei_in_arbeit());
+        in_arbeit.then(|| mit_pfad(Text::GeheimnisInUmstellung))
+    }
+
+    /// Ob ein Lauf wegen eines Wechsels der PIN nicht weitergeht; `true` heisst,
+    /// der Satz dazu steht da, oder der Lauf hat neu begonnen.
+    ///
+    /// Gefragt vor jedem Faden und vor jedem Schritt. **Ein Lauf aus der Zeit vor
+    /// dem Wechsel bringt seinen Schluessel nirgends mehr hin**, weder in den
+    /// Merker noch in den Editor noch an eine Datei.
+    fn gang_angehalten(&self, lauf: &Geheimnislauf) -> bool {
+        if let Some(grund) = self.pinwechsel_sperrt(lauf.gang.pfad(), lauf.gang.aufgeloest()) {
+            match &lauf.ziel {
+                Laufziel::Editor(_) => {
+                    let aktiv = self.ivars().modell.borrow().aktiv();
+                    self.antwort_zeigen(aktiv, &grund);
+                }
+                // Einen Durchlauf spaeter, wie bei einem ueberholten Lauf.
+                Laufziel::Verbindung(vorhaben) => {
+                    let vorhaben = vorhaben.clone();
+                    spaeter(move |selbst| selbst.verbindung_abweisen(&vorhaben, &grund));
+                }
+            }
+            return true;
+        }
+        if lauf.pinstand != self.ivars().pinstand.get() {
+            self.geheimnislauf_neu_beginnen(lauf.clone());
+            return true;
+        }
+        false
     }
 
     /// Laesst einen ueberholten Lauf fallen.
@@ -12967,7 +13057,12 @@ impl Anwendungsdelegierter {
     /// ([`Self::tresorgang_haelt_auf`]): „Verbinden…“ schreibt dieselbe Datei.
     /// **Und allein, wenn das Register den Schluessel jetzt noch kennt**
     /// ([`Self::umstellen_erlaubt`]).
+    ///
+    /// **Und nichts davon gegen einen Wechsel der PIN** ([`Self::gang_angehalten`]).
     fn geheimnisarbeit(&self, lauf: Geheimnislauf, auftrag: Geheimnisauftrag) {
+        if self.gang_angehalten(&lauf) {
+            return;
+        }
         if let Geheimnisauftrag::Umstellen { gemeinsamer, .. } = &auftrag
             && (self.tresorgang_haelt_auf() || !self.umstellen_erlaubt(&lauf, gemeinsamer))
         {
@@ -12980,6 +13075,11 @@ impl Anwendungsdelegierter {
             auftrag,
             Geheimnisauftrag::Befund(_) | Geheimnisauftrag::BefundOhneRegister
         );
+        let stellt_um = matches!(auftrag, Geheimnisauftrag::Umstellen { .. });
+        if stellt_um {
+            let gaenge = &self.ivars().umstellgaenge;
+            gaenge.set(gaenge.get() + 1);
+        }
         let gang = lauf.gang.clone();
         let arbeit = move || gang.erledigen(auftrag);
         let startfehler = |fehler: std::io::Error| Ergebnis::Gescheitert(fehler.to_string());
@@ -12988,6 +13088,10 @@ impl Anwendungsdelegierter {
             MainThreadBound::new(objc2::rc::Weak::from_retained(&self.retain()), self.mtm());
         let fertig = move |mtm: MainThreadMarker, ergebnis| {
             if let Some(selbst) = rueckweg.get(mtm).load() {
+                if stellt_um {
+                    let gaenge = &selbst.ivars().umstellgaenge;
+                    gaenge.set(gaenge.get().saturating_sub(1));
+                }
                 selbst.geheimnisergebnis(lauf, ergebnis);
             }
         };
@@ -13058,6 +13162,9 @@ impl Anwendungsdelegierter {
     /// danach kommt, und es kommt allein, wenn das Pruefstueck gesetzt ist.
     /// Steht inzwischen ein fremdes da, gilt es, und der Gang beginnt neu.
     fn geheimnisschritt(&self, lauf: Geheimnislauf, schritt: Schritt) {
+        if self.gang_angehalten(&lauf) {
+            return;
+        }
         let mut schritt = schritt;
         loop {
             schritt = match schritt {
@@ -13359,25 +13466,208 @@ impl Anwendungsdelegierter {
             })
             .map_err(|stoerung| stoerung.grund())?;
         match frueher {
-            Some(frueher) => Ok(Pinregistereintrag { neu, frueher }),
+            Some(frueher) => {
+                let stand = &self.ivars().pinstand;
+                stand.set(stand.get() + 1);
+                Ok(Pinregistereintrag { neu, frueher })
+            }
             None => Err(text(Text::PinErstNeuOeffnen).to_owned()),
         }
     }
 
     /// Nimmt den Eintrag zurueck, nachdem die Datei sich nicht schreiben liess.
     ///
-    /// Scheitert auch das, steht im Register die neue PIN und die Datei unter der
-    /// alten; beim naechsten Oeffnen fragt der Gang nach beiden.
-    fn pinwechsel_zuruecknehmen(&self, eintrag: &Pinregistereintrag) {
-        let zurueck = self.im_register(|register| {
+    /// `false` heisst, dass die fruehere PIN danach nicht gilt: das Register
+    /// liess sich nicht schreiben, oder eine andere Instanz hat eben ihre
+    /// gesetzt. Die Datei liegt dann unter der alten, der Satz dazu steht in der
+    /// Meldung des Wechsels, und beim naechsten Oeffnen fragt der Gang nach
+    /// beiden.
+    fn pinwechsel_zuruecknehmen(&self, eintrag: &Pinregistereintrag) -> bool {
+        match self.im_register(|register| {
             register.pruefstueck_zuruecksetzen(&eintrag.neu, Some(&eintrag.frueher))
+        }) {
+            Ok((zurueckgesetzt, _)) => zurueckgesetzt,
+            Err(stoerung) => {
+                eprintln!(
+                    "krk: das Register liess sich nach einem gescheiterten PIN-Wechsel nicht zuruecksetzen: {}",
+                    stoerung.systemgrund()
+                );
+                false
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Die uebrigen Dateien nach „PIN ändern“ (`crate::pinumstellung`)
+    // ------------------------------------------------------------------
+
+    /// Warum sich die PIN gerade nicht aendern laesst, obwohl die gehaltene
+    /// Datei es zuliesse; gefragt vor dem Blatt und nach ihm.
+    ///
+    /// Eine Umstellung, deren Freigabe nie antwortet, sperrt bis zum Neustart
+    /// von KRK; die Datei dort liegt dann unter der frueheren PIN und meldet
+    /// sich beim naechsten Oeffnen.
+    fn pinaenderung_gesperrt(&self) -> Option<String> {
+        if let Some(umstellung) = self.ivars().umstellung.borrow().as_ref()
+            && let Some(pfad) = umstellung.wartet_auf()
+        {
+            return Some(satz(
+                Text::PinUmstellungLaeuft,
+                &[("pfad", &pfad.display())],
+            ));
+        }
+        (self.ivars().tresorgang.get() || self.ivars().umstellgaenge.get() > 0)
+            .then(|| text(Text::PinWartetAufTresorgang).to_owned())
+    }
+
+    /// Stellt jede andere bekannte `secrets.txt` auf die neue PIN um, je
+    /// Laufwerk auf einem eigenen Faden ([`crate::pinumstellung`]).
+    ///
+    /// Gerufen vom Editorbereich, sobald die gehaltene Datei unter dem neuen
+    /// Schluessel liegt. Laesst sich das Register jetzt nicht lesen, bleiben die
+    /// Dateien darin unter der frueheren PIN, und ein Satz nennt den Grund.
+    ///
+    /// **Ein Beenden von KRK wartet auf diese Faeden nicht.** Jede Datei liegt
+    /// dann ganz unter der alten oder ganz unter der neuen PIN, weil sie allein
+    /// durch ein `rename` ersetzt wird; liegen bleiben kann die Nachbardatei mit
+    /// Chiffrat, und das naechste Schreiben raeumt sie ab.
+    fn umstellung_beginnen(&self, schluessel: Pinschluessel) {
+        let orte: Vec<PathBuf> =
+            match self.im_register(|register| register.orte().map(Path::to_path_buf).collect()) {
+                Ok((orte, meldung)) => {
+                    self.registermeldung_zeigen(meldung);
+                    orte
+                }
+                Err(stoerung) => {
+                    self.registermeldung_zeigen(Some(stoerung.grund()));
+                    Vec::new()
+                }
+            };
+        let heim = heimgriff::lesen(&self.ivars().heim);
+        let umstellung = Pinumstellung::neu(&orte, heim.as_ref());
+        let auftraege: Vec<(usize, Vec<PathBuf>)> = umstellung
+            .gruppen()
+            .map(|(stelle, orte)| (stelle, orte.to_vec()))
+            .collect();
+        if auftraege.is_empty() {
+            return;
+        }
+        let notizdatei = umstellung.notizdatei().map(Path::to_path_buf);
+        *self.ivars().umstellung.borrow_mut() = Some(umstellung);
+        let schluessel = Arc::new(schluessel);
+        for (stelle, eigene) in auftraege {
+            let (schluessel, alle, notizdatei) =
+                (Arc::clone(&schluessel), orte.clone(), notizdatei.clone());
+            nebenfaden::fragen_lassen(
+                "krk-umstellen",
+                move || {
+                    pinumstellung::gruppe_fahren(
+                        &eigene,
+                        notizdatei.as_deref(),
+                        &alle,
+                        &schluessel,
+                        |pfad, ergebnis| {
+                            let pfad = pfad.to_path_buf();
+                            spaeter(move |selbst| {
+                                if let Some(umstellung) =
+                                    selbst.ivars().umstellung.borrow_mut().as_mut()
+                                {
+                                    umstellung.entschieden(stelle, &pfad, ergebnis);
+                                }
+                            });
+                        },
+                    );
+                    None
+                },
+                |fehler| Some(fehler.to_string()),
+                move |mtm, abbruch: Option<String>| {
+                    if let Some(selbst) = Self::delegierter(mtm) {
+                        selbst.umstellungsgruppe_geendet(stelle, abbruch.as_deref());
+                    }
+                },
+            );
+        }
+        // Scheitert die Frist, fehlt allein der fruehe Bericht.
+        let pinstand = self.ivars().pinstand.get();
+        spaeter_nach(pinumstellung::WARTEFRIST, move |selbst| {
+            if selbst.ivars().pinstand.get() != pinstand {
+                return;
+            }
+            let bericht = selbst
+                .ivars()
+                .umstellung
+                .borrow_mut()
+                .as_mut()
+                .and_then(Pinumstellung::frist_um);
+            if let Some(bericht) = bericht {
+                selbst.umstellungsbericht_zeigen(&bericht);
+            }
         });
-        if let Err(stoerung) = zurueck {
+    }
+
+    /// Der Faden eines Laufwerks ist fertig: verschwundene Dateien fallen aus
+    /// dem Register, und der Bericht kommt, wenn er faellig ist.
+    ///
+    /// Laesst sich das Register nicht schreiben, bleibt ein verschwundener Ort
+    /// darin stehen, und die naechste Aenderung der PIN traegt ihn aus.
+    fn umstellungsgruppe_geendet(&self, stelle: usize, abbruch: Option<&str>) {
+        let ende = {
+            let mut umstellung = self.ivars().umstellung.borrow_mut();
+            let Some(laufende) = umstellung.as_mut() else {
+                return;
+            };
+            let ende = laufende.gruppe_geendet(stelle, abbruch);
+            if !laufende.laeuft() {
+                *umstellung = None;
+            }
+            ende
+        };
+        if !ende.auszutragen.is_empty()
+            && let Err(stoerung) =
+                self.im_register(|register| register.orte_austragen(&ende.auszutragen))
+        {
             eprintln!(
-                "krk: das Register liess sich nach einem gescheiterten PIN-Wechsel nicht zuruecksetzen: {}",
+                "krk: verschwundene Geheimnisdateien liessen sich nicht austragen: {}",
                 stoerung.systemgrund()
             );
         }
+        if let Some(bericht) = ende.bericht {
+            self.umstellungsbericht_zeigen(&bericht);
+        }
+    }
+
+    /// Sagt, was aus den uebrigen Dateien wurde: ein Satz in der Statuszeile,
+    /// und ein Blatt, wenn welche unter ihrer bisherigen PIN liegen.
+    fn umstellungsbericht_zeigen(&self, bericht: &Umstellbericht) {
+        let aktiv = self.ivars().modell.borrow().aktiv();
+        self.antwort_zeigen(aktiv, &bericht.satz());
+        if let Some((frage, liste)) = bericht.blatt() {
+            self.umstellungsblatt_zeigen(frage, liste);
+        }
+    }
+
+    /// Zeigt das Blatt, sobald keines mehr steht.
+    ///
+    /// Der Bericht kommt ohne Zutun des Nutzers, also womoeglich waehrend er ein
+    /// Blatt ausfuellt. Gefragt wird dann jede Sekunde wieder, weil nicht jedes
+    /// Blatt sein Schliessen meldet ([`Self::blatt_oeffnet`]).
+    fn umstellungsblatt_zeigen(&self, frage: String, liste: String) {
+        if self.blatt_steht() {
+            spaeter_nach(std::time::Duration::from_secs(1), move |selbst| {
+                selbst.umstellungsblatt_zeigen(frage, liste);
+            });
+            return;
+        }
+        let Some(fenster) = self.ivars().fenster.get() else {
+            return;
+        };
+        let schwach = objc2::rc::Weak::from_retained(&self.retain());
+        let griff = uebersprungen::zeigen(self.mtm(), fenster, &frage, &liste, move || {
+            if let Some(selbst) = schwach.load() {
+                selbst.blatt_geschlossen();
+            }
+        });
+        self.blatt_oeffnet(griff);
     }
 
     /// „PIN ändern": uebernimmt die laufende Zelle, zeigt das PIN-Blatt in
@@ -13405,6 +13695,10 @@ impl Anwendungsdelegierter {
             self.editormeldung_zeigen(&meldung);
             return true;
         }
+        if let Some(grund) = self.pinaenderung_gesperrt() {
+            self.editormeldung_zeigen(&Editormeldung::PinNichtGeaendert { grund });
+            return true;
+        }
         let Some(fenster) = self.ivars().fenster.get() else {
             return true;
         };
@@ -13418,6 +13712,12 @@ impl Anwendungsdelegierter {
             let Some(alte) = eingabe.alte else {
                 return;
             };
+            // Noch einmal: waehrend das Blatt stand, kann ein Faden fertig
+            // geworden sein und der naechste begonnen haben.
+            if let Some(grund) = selbst.pinaenderung_gesperrt() {
+                selbst.editormeldung_zeigen(&Editormeldung::PinNichtGeaendert { grund });
+                return;
+            }
             if let Some(editor) = selbst.ivars().editor.get()
                 && let Some(meldung) = editor.pin_wechsel_starten(alte, eingabe.pin)
             {
@@ -15133,6 +15433,23 @@ fn spaeter(weiter: impl FnOnce(&Anwendungsdelegierter) + Send + 'static) {
             return;
         };
         if let Some(selbst) = Anwendungsdelegierter::delegierter(mtm) {
+            weiter(&selbst);
+        }
+    });
+}
+
+/// Wie [`spaeter`], fruehestens nach `frist`.
+fn spaeter_nach(
+    frist: std::time::Duration,
+    weiter: impl FnOnce(&Anwendungsdelegierter) + Send + 'static,
+) {
+    // Beides scheitert bei einer Frist von Sekunden nicht; siehe
+    // `nebenfaden::frist_stellen`.
+    let Ok(zeitpunkt) = DispatchTime::try_from(frist) else {
+        return;
+    };
+    let _ = DispatchQueue::main().after(zeitpunkt, move || {
+        if let Some(selbst) = MainThreadMarker::new().and_then(Anwendungsdelegierter::delegierter) {
             weiter(&selbst);
         }
     });
@@ -20250,6 +20567,90 @@ mod merkerproben {
             .find(concat!("gang.", "erledigen(auftrag)"))
             .expect("der Faden arbeitet den Auftrag ab");
         assert!(frage < faden);
+    }
+
+    /// „PIN ändern“ und ein Gang an einer `secrets.txt` kommen sich nicht in die
+    /// Quere: jeder Faden und jeder Schritt eines Ganges fragt zuerst, ob er
+    /// weiterdarf, und „PIN ändern“ fragt vor dem Blatt und nach ihm, ob einer
+    /// laeuft.
+    #[test]
+    fn pin_aendern_und_ein_gang_halten_sich_gegenseitig_auf() {
+        let quelle = diese_datei();
+        let vor = |name: &str, erst: &str, dann: &str| {
+            let rumpf = rumpf(&quelle, name);
+            let stelle = |nadel: &str| {
+                rumpf
+                    .find(nadel)
+                    .unwrap_or_else(|| panic!("{nadel} steht nicht in {name}"))
+            };
+            assert!(stelle(erst) < stelle(dann), "{name}: {erst} vor {dann}");
+        };
+        let angehalten = concat!("self.gang_", "angehalten(&lauf)");
+        vor(
+            "geheimnisarbeit",
+            angehalten,
+            concat!("self.gang_", "begonnen("),
+        );
+        vor(
+            "geheimnisschritt",
+            angehalten,
+            concat!("self.schluessel_", "merken("),
+        );
+        vor(
+            "verbindung_erfragen",
+            concat!("self.pinwechsel_", "sperrt("),
+            concat!("self.verbindungsblatt_", "zeigen("),
+        );
+        let gesperrt = concat!("self.pinaenderung_", "gesperrt()");
+        vor(
+            "pin_aendern_erfragen",
+            gesperrt,
+            concat!("pin::", "zeigen("),
+        );
+        vor(
+            "pin_aendern_erfragen",
+            concat!("selbst.pinaenderung_", "gesperrt()"),
+            concat!("editor.pin_wechsel_", "starten("),
+        );
+        // Gefragt ist alles, was sperrt.
+        let sperrt = rumpf(&quelle, "pinwechsel_sperrt");
+        for nadel in [
+            concat!("editor.pin_", "wechselt()"),
+            concat!("umstellung.in_", "arbeit(pfad)"),
+            concat!("umstellung.in_", "arbeit(aufgeloest)"),
+            concat!("umstellung.notizdatei_in_", "arbeit()"),
+        ] {
+            assert!(sperrt.contains(nadel), "{nadel}");
+        }
+        let gesperrt = rumpf(&quelle, "pinaenderung_gesperrt");
+        for nadel in [
+            "umstellung.wartet_auf()",
+            "tresorgang.get()",
+            "umstellgaenge.get()",
+        ] {
+            assert!(gesperrt.contains(nadel), "{nadel}");
+        }
+        // Ein Lauf aus der Zeit vor dem Wechsel beginnt neu.
+        assert!(rumpf(&quelle, "pinwechsel_eintragen").contains("stand.set(stand.get() + 1)"));
+        vor(
+            "gang_angehalten",
+            "lauf.pinstand != self.ivars().pinstand.get()",
+            concat!("self.geheimnislauf_neu_", "beginnen("),
+        );
+        // Auf dem Hauptfaden fragt die Umstellung keine Platte.
+        for name in [
+            "pinwechsel_sperrt",
+            "gang_angehalten",
+            "umstellung_beginnen",
+            "umstellungsgruppe_geendet",
+            "umstellungsbericht_zeigen",
+            "umstellungsblatt_zeigen",
+        ] {
+            let rumpf = rumpf(&quelle, name);
+            for nadel in ["fs::", "metadata(", "canonicalize(", "exists("] {
+                assert!(!rumpf.contains(nadel), "{name} enthaelt {nadel}");
+            }
+        }
     }
 
     /// Ein ueberholter Gang oeffnet nichts: jede Rueckkehr vom Faden und jede
