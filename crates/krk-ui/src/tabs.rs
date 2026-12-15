@@ -34,17 +34,6 @@
 //! [`Tabliste::waehlen`] ihn nach. Der Fall ist die Ausnahme, und C8 deckt ihn:
 //! L5 deckt den Wechsel, die erste Bildschirmseite faellt unter L2.
 //!
-//! # Die Eigenschaft „ohne Inhaltsauftrag“ je Lesevorgang
-//!
-//! In `~/krkhome/` bekommt `secrets.txt` vom Inhaltsfilter keinen Auftrag; die
-//! Regel steht im Pruefschritt von [`Ordnermodell`], und welcher Name gilt,
-//! sagt [`krk_core::heimordner::Heimordner::ohne_inhaltsauftrag`].
-//! **Gefragt wird einmal je Lesevorgang in [`Tabliste::lesen_starten`]** und
-//! beim Bau eines Tabs, nie je Eintrag, und die Frage ist ein Textvergleich
-//! ueber den einen geteilten Wert aus [`crate::heimgriff`]:
-//! `lesen_starten` laeuft auf dem Hauptfaden und stellt weiter keinen einzigen
-//! Dateisystemaufruf.
-//!
 //! # Ein Tab kann einen Ordner auf einem Server zeigen
 //!
 //! Was ein Tab zeigt, ist ein [`Tabort`]: ein lokaler Ordner oder ein ferner
@@ -59,10 +48,10 @@
 //! steht [`Lesevorgang::starten`] in [`Tabliste::lesen_starten`] woertlich da.
 //!
 //! Was ein ferner Tab **nicht** bekommt, faellt am Wert und ohne Systemaufruf:
-//! keinen Durchlauf ueber den Unterbaum, keinen Gitlauf (der Git-Bereich nennt
-//! den Grund), keine Eigenschaft „ohne Inhaltsauftrag“. Die Sitzung nennt ihn
-//! nicht: `session.toml` bekommt seinen Rueckkehrordner, ein Neustart verbindet
-//! also nicht und fragt nach keiner PIN.
+//! keinen Durchlauf ueber den Unterbaum und keinen Gitlauf (der Git-Bereich
+//! nennt den Grund). Die Sitzung nennt ihn nicht: `session.toml` bekommt seinen
+//! Rueckkehrordner, ein Neustart verbindet also nicht und fragt nach keiner
+//! PIN.
 //!
 //! # Ein Tab kann einen Ordner in einem Archiv zeigen
 //!
@@ -70,10 +59,9 @@
 //! Plans `261017-1036-plan-zip-und-gz-wie-ordner-im-dateifenster.md`): der Ort
 //! samt dem Ordner der Archivdatei als Rueckkehrordner. Gelesen wird ueber
 //! [`Lesevorgang::archiv_starten`] auf einem Faden mit Pfand; ein Archivtab
-//! bekommt keinen Durchlauf, keinen Gitlauf und keine Eigenschaft „ohne
-//! Inhaltsauftrag“, und die Sitzung schreibt seinen Rueckkehrordner. Wer an
-//! der Wurzel des Archivs aufsteigt, kommt in den Rueckkehrordner und waehlt
-//! dort die Archivdatei.
+//! bekommt keinen Durchlauf und keinen Gitlauf, und die Sitzung schreibt seinen
+//! Rueckkehrordner. Wer an der Wurzel des Archivs aufsteigt, kommt in den
+//! Rueckkehrordner und waehlt dort die Archivdatei.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -94,7 +82,6 @@ use krk_core::verzeichnis::{
 };
 
 use crate::gitmodell::Gitmodell;
-use crate::heimgriff::{self, Heimgriff};
 
 /// Die Generation, mit der ein noch nicht gelesener Tab anfaengt.
 const GENERATION_LEER: u64 = 0;
@@ -388,22 +375,15 @@ pub struct Tabinhalt {
 impl Tabinhalt {
     /// Ein ungelesener Tab aus seinem gespeicherten Zustand.
     ///
-    /// `ohne_inhaltsauftrag` ist die Eigenschaft „ohne Inhaltsauftrag“ seines
-    /// Ordners, die der Rufer ueber [`ohne_inhaltsauftrag_fuer`] erfragt; der Tab kennt den
-    /// Heimordner nicht. [`Tabliste::lesen_starten`] setzt sie je Lesevorgang
-    /// ein weiteres Mal, und das ist die Stelle, die zaehlt; hier steht sie,
-    /// damit auch ein ungelesenes Modell die Eigenschaft seines Ordners traegt.
-    ///
     /// **`zustand.sortierung` wird hier nicht angewendet** (Nutzerentscheid vom
     /// 261119): jeder Ordner, den ein Tab betritt, beginnt nach Name
     /// aufsteigend, auch der wiederhergestellte nach einem Neustart. Die
     /// Vorbelegung dafuer ist die von [`Ordnermodell::neu`]. Allein
     /// [`Tabliste::ort_setzen_an`] traegt eine gewaehlte Sortierung in den neuen
     /// Tab, und nur, wenn er denselben Ordner zeigt.
-    fn aus_zustand(zustand: &Tabzustand, ohne_inhaltsauftrag: Option<&'static str>) -> Self {
+    fn aus_zustand(zustand: &Tabzustand) -> Self {
         let mut modell = Ordnermodell::neu(GENERATION_LEER);
         modell.verstecke_ausblenden_setzen(zustand.verstecke_ausgeblendet);
-        modell.ohne_inhaltsauftrag_setzen(ohne_inhaltsauftrag);
         Self {
             stand: Tabstand(NAECHSTER_TABSTAND.fetch_add(1, Ordering::Relaxed)),
             ort: Tabort::Lokal(zustand.ordner.clone()),
@@ -430,10 +410,9 @@ impl Tabinhalt {
     }
 
     /// Ein ungelesener Tab in einem Archiv; `zustand.ordner` ist sein
-    /// Rueckkehrordner, und der Rest des Zustands gilt wie lokal. Ohne
-    /// Eigenschaft „ohne Inhaltsauftrag“, wie fern.
+    /// Rueckkehrordner, und der Rest des Zustands gilt wie lokal.
     fn archiv_aus_zustand(zustand: &Tabzustand, ort: Archivort) -> Self {
-        let mut tab = Self::aus_zustand(zustand, None);
+        let mut tab = Self::aus_zustand(zustand);
         tab.ort = Tabort::Archiv {
             ort,
             rueckkehr: zustand.ordner.clone(),
@@ -443,11 +422,8 @@ impl Tabinhalt {
 
     /// Ein ungelesener Tab auf einem fernen Ort; `zustand.ordner` ist sein
     /// Rueckkehrordner, und der Rest des Zustands gilt wie lokal.
-    ///
-    /// Ohne Eigenschaft „ohne Inhaltsauftrag“: sie gehoert dem Heimordner,
-    /// und der liegt nie auf einem Server.
     fn fern_aus_zustand(zustand: &Tabzustand, ort: FernerOrt) -> Self {
-        let mut tab = Self::aus_zustand(zustand, None);
+        let mut tab = Self::aus_zustand(zustand);
         tab.ort = Tabort::Fern {
             ort,
             rueckkehr: zustand.ordner.clone(),
@@ -1016,23 +992,6 @@ pub struct Tabliste {
     /// Bestand haelt, ist die **Generation** und nicht diese Nummer; sie steht
     /// am Tab in `gitgeneration`.
     letzter_gitlauf: u64,
-    /// Der eine geteilte Wert der Erkennung von `~/krkhome/`.
-    ///
-    /// Gefragt allein ueber [`ohne_inhaltsauftrag_fuer`], je Lesevorgang und je
-    /// gebautem Tab; der Modulkopf sagt, warum das keinen Systemaufruf kostet.
-    heim: Heimgriff,
-}
-
-/// Die Eigenschaft „ohne Inhaltsauftrag“ fuer diesen Ordner.
-///
-/// **Ein Textvergleich und kein Systemaufruf**
-/// ([`krk_core::heimordner::Heimordner::ohne_inhaltsauftrag`]). Gefragt wird ueber
-/// eine Abschrift des Wertes und nicht ueber eine Leihe, wie
-/// [`crate::heimgriff`] es fuer jeden Frager verlangt. Gilt kein Notizordner,
-/// gilt sie am Schutzort, den [`crate::heimgriff::lesen`] dann liefert; ohne
-/// auch den gibt es sie nirgends.
-fn ohne_inhaltsauftrag_fuer(heim: &Heimgriff, ordner: &Path) -> Option<&'static str> {
-    heimgriff::lesen(heim)?.ohne_inhaltsauftrag(ordner)
 }
 
 impl Tabliste {
@@ -1041,20 +1000,14 @@ impl Tabliste {
     /// Liest nichts. Den ersten Lesevorgang stoesst
     /// [`Tabliste::sichtbaren_lesen`] an, die verdeckten folgen ueber
     /// [`Tabliste::nachzuegler_starten`].
-    ///
-    /// `heim` ist eine Abschrift des einen geteilten Griffs; die Tabliste
-    /// fragt ihn je Lesevorgang nach der Eigenschaft „ohne Inhaltsauftrag“.
     #[must_use]
-    pub fn aus_zustand(zustand: &Fensterzustand, heim: Heimgriff) -> Self {
-        let bauen = |zustand: &Tabzustand| {
-            Tabinhalt::aus_zustand(zustand, ohne_inhaltsauftrag_fuer(&heim, &zustand.ordner))
-        };
-        let mut tabs: Vec<Tabinhalt> = zustand.tabs.iter().map(bauen).collect();
+    pub fn aus_zustand(zustand: &Fensterzustand) -> Self {
+        let mut tabs: Vec<Tabinhalt> = zustand.tabs.iter().map(Tabinhalt::aus_zustand).collect();
         if tabs.is_empty() {
             // C1 verlangt mindestens einen Tab je Dateifenster. Eine
             // `session.toml` von Hand geleert zu bekommen ist moeglich, und ein
             // Dateifenster ohne Tab waere danach unbedienbar.
-            tabs.push(bauen(&Tabzustand::default()));
+            tabs.push(Tabinhalt::aus_zustand(&Tabzustand::default()));
         }
         let aktiv = zustand.aktiver_tab.min(tabs.len() - 1);
         Self {
@@ -1065,19 +1018,7 @@ impl Tabliste {
             nachzuegler_offen: true,
             git_gefragt: false,
             letzter_gitlauf: 0,
-            heim,
         }
-    }
-
-    /// Baut einen ungelesenen Tab mit der Eigenschaft seines Ordners.
-    ///
-    /// Der eine Weg, auf dem die Tabliste nach ihrem Bau einen [`Tabinhalt`]
-    /// entstehen laesst; er fragt den Heimordner, damit kein Rufer es vergisst.
-    fn tab_bauen(&self, zustand: &Tabzustand) -> Tabinhalt {
-        Tabinhalt::aus_zustand(
-            zustand,
-            ohne_inhaltsauftrag_fuer(&self.heim, &zustand.ordner),
-        )
     }
 
     /// Der gespeicherte Zustand dieses Dateifensters.
@@ -1157,7 +1098,7 @@ impl Tabliste {
         let verstecke = self.tabs[stelle].modell.verstecke_ausgeblendet();
         let mut zustand = Tabzustand::auf(ordner);
         zustand.verstecke_ausgeblendet = verstecke;
-        self.tabs[stelle] = self.tab_bauen(&zustand);
+        self.tabs[stelle] = Tabinhalt::aus_zustand(&zustand);
     }
 
     /// Was die Lesereihenfolge von diesem Dateifenster wissen muss.
@@ -1228,7 +1169,7 @@ impl Tabliste {
     pub fn oeffnen(&mut self, ordner: impl Into<PathBuf>) {
         let zustand = Tabzustand::auf(ordner);
         let stelle = self.aktiv + 1;
-        let tab = self.tab_bauen(&zustand);
+        let tab = Tabinhalt::aus_zustand(&zustand);
         self.tabs.insert(stelle, tab);
         self.aktiv = stelle;
         self.lesen_starten(stelle);
@@ -1275,7 +1216,7 @@ impl Tabliste {
                 // Arbeit ohne sichtbare Wirkung.
                 return false;
             }
-            self.tabs[0] = self.tab_bauen(&standard);
+            self.tabs[0] = Tabinhalt::aus_zustand(&standard);
             self.lesen_starten(0);
             return true;
         }
@@ -1482,7 +1423,7 @@ impl Tabliste {
             .is_some_and(|vormerkung| vormerkung.meldung == Wunschmeldung::Melden);
         zustand.auswahl = auswahl.map(|vormerkung| vormerkung.name);
         self.tabs[stelle] = match ort {
-            Tabort::Lokal(_) => self.tab_bauen(&zustand),
+            Tabort::Lokal(_) => Tabinhalt::aus_zustand(&zustand),
             Tabort::Fern { ort, .. } => Tabinhalt::fern_aus_zustand(&zustand, ort),
             Tabort::Archiv { ort, .. } => Tabinhalt::archiv_aus_zustand(&zustand, ort),
         };
@@ -1549,12 +1490,10 @@ impl Tabliste {
     /// ist, der sichtbare wie jeder verdeckte (Schritt 3.4 des Plans
     /// `260926-1506_*_plan-home-menue-und-einstellbarer-ort.md`, H3 des Spec).
     ///
-    /// **Ueber [`Tabliste::lesen_starten`], die eine Stelle, die die
-    /// Eigenschaft „ohne Inhaltsauftrag“ setzt**: sie ist eine Abschrift des
-    /// Werts beim letzten Lesevorgang, und ein Wechsel des Orts erreicht sie
-    /// erst mit dem naechsten. Dieselbe Stelle laesst einen laufenden
-    /// Inhaltsdurchlauf fallen, der unter der alten Eigenschaft Auftraege
-    /// vergeben hat. Auswahl und Bildlauf werden vorgemerkt wie in
+    /// **Seit dem 261215 haengt am Bestand eines Tabs keine Regel des
+    /// Notizordners mehr**: der Inhaltsfilter nimmt `secrets.txt` am Namen aus
+    /// und nicht am Ort. Neu gelesen wird weiter, weil das Abnahmekriterium aus
+    /// H3 es zusagt. Auswahl und Bildlauf werden vorgemerkt wie in
     /// [`Tabliste::aktiven_neu_lesen`]. Ein Tab auf einem anderen Ordner wird
     /// nicht beruehrt.
     ///
@@ -2114,22 +2053,9 @@ impl Tabliste {
     /// Aenderungsmeldung waehrend eines Stapel-Umbenennens den Lesevorgang neu
     /// auf, bevor sein erster Stapel angehaengt war, und die Liste kam fuer die
     /// ganze Laufzeit nicht mehr zum Fuellen.
-    ///
-    /// **Hier, und einmal je Lesevorgang, entsteht die Eigenschaft „ohne
-    /// Inhaltsauftrag“** des gelesenen Ordners (C7.12 des Arbeitspakets
-    /// `260925-2356-f2-oeffnet-krkhome-statt-notizfenster`): nach
-    /// `lesevorgang_beginnen` und damit vor dem ersten Stapel, so dass jeder
-    /// Eintrag des neuen Bestands schon unter ihr gefragt wird. Die Frage ist
-    /// ein Textvergleich; der Modulkopf sagt, warum das zaehlt.
     fn lesen_starten(&mut self, stelle: usize) {
         self.letzte_generation += 1;
         let generation = self.letzte_generation;
-        let ohne_inhaltsauftrag = match &self.tabs[stelle].ort {
-            Tabort::Lokal(ordner) => ohne_inhaltsauftrag_fuer(&self.heim, ordner),
-            // Der Heimordner liegt nie auf einem Server und nie in einem
-            // Archiv.
-            Tabort::Fern { .. } | Tabort::Archiv { .. } => None,
-        };
         let tab = &mut self.tabs[stelle];
         // Der bisherige Lesevorgang faellt hier. Sein Arbeitsfaden bemerkt den
         // Abbruch und endet von selbst; auf ihn zu warten hiesse, eine
@@ -2148,9 +2074,6 @@ impl Tabliste {
         tab.zu_gross = 0;
         tab.nur_in_der_cloud = 0;
         tab.modell.lesevorgang_beginnen(generation);
-        // Nach dem Beginn und nicht davor: mit vorgemerktem Ersatz rechnet der
-        // Setzer den alten Bestand nicht nach, der dem vorigen Ordner gehoert.
-        tab.modell.ohne_inhaltsauftrag_setzen(ohne_inhaltsauftrag);
         tab.meldung = None;
         tab.gelesen = false;
         tab.lesevorgang = Some(match &tab.ort {
@@ -2675,12 +2598,6 @@ mod tests {
         }
     }
 
-    /// Ein Griff ohne Heimordner: fuer jede Probe, die die Eigenschaft
-    /// „ohne Inhaltsauftrag“ nicht misst.
-    fn ohne_heim() -> Heimgriff {
-        crate::heimgriff::ungelesen()
-    }
-
     /// Eine Tabliste auf den genannten Ordnern, ohne selbst zu lesen.
     ///
     /// **Der Helfer startet keinen Lesevorgang; die Probe darauf kann es
@@ -2700,7 +2617,7 @@ mod tests {
     /// einen Ordner, den es nicht gibt, laeuft ins Leere und wird von `Drop`
     /// abgebrochen.
     fn liste(ordner: &[&str]) -> Tabliste {
-        Tabliste::aus_zustand(&zustand(ordner), ohne_heim())
+        Tabliste::aus_zustand(&zustand(ordner))
     }
 
     /// Der [`Tabstand`] haelt beim Schliessen eines Tabs davor und bei einer
@@ -2756,7 +2673,7 @@ mod tests {
             aktiver_tab: 7,
             tabs: Vec::new(),
         };
-        let liste = Tabliste::aus_zustand(&leer, ohne_heim());
+        let liste = Tabliste::aus_zustand(&leer);
         assert_eq!(liste.zahl(), 1, "C1 verlangt mindestens einen Tab");
         assert_eq!(liste.aktive_stelle(), 0);
     }
@@ -2765,7 +2682,7 @@ mod tests {
     fn eine_stelle_jenseits_der_liste_faellt_auf_den_letzten_tab() {
         let mut zustand = zustand(&["/a", "/b"]);
         zustand.aktiver_tab = 9;
-        let liste = Tabliste::aus_zustand(&zustand, ohne_heim());
+        let liste = Tabliste::aus_zustand(&zustand);
         assert_eq!(liste.aktive_stelle(), 1);
     }
 
@@ -2834,7 +2751,7 @@ mod tests {
         vorher.tabs[1].bildlauf = 240.0;
         vorher.tabs[0].verstecke_ausgeblendet = false;
 
-        let liste = Tabliste::aus_zustand(&vorher, ohne_heim());
+        let liste = Tabliste::aus_zustand(&vorher);
         let nachher = liste.zustand();
 
         assert_eq!(nachher, vorher);
@@ -2846,7 +2763,7 @@ mod tests {
     fn ein_ungelesener_tab_behaelt_seinen_auswahlnamen() {
         let mut vorher = zustand(&["/a"]);
         vorher.tabs[0].auswahl = Some("urlaub.jpg".to_owned());
-        let liste = Tabliste::aus_zustand(&vorher, ohne_heim());
+        let liste = Tabliste::aus_zustand(&vorher);
         assert_eq!(
             liste.zustand().tabs[0].auswahl,
             Some("urlaub.jpg".to_owned())
@@ -4524,109 +4441,9 @@ mod tests {
         );
     }
 
-    /// C7.12, C7.13: die Tabliste setzt die Eigenschaft „ohne Inhaltsauftrag“ fuer
-    /// einen Tab auf das Pruef-krkhome ueber die geschriebene und ueber die
-    /// aufgeloeste Form, beim Bau und je Lesevorgang, und fuer einen Tab
-    /// daneben nicht.
-    #[test]
-    fn die_eigenschaft_steht_fuer_den_heimordner_in_beiden_formen_und_sonst_nicht() {
-        let ordner = Pruefordner::neu("tabs-heim");
-        let zuhause = ordner.ordner("zuhause");
-        let ziel = ordner.ordner("ziel");
-        let daneben = ordner.ordner("daneben");
-        std::os::unix::fs::symlink(&ziel, zuhause.join(krk_core::heimordner::ORDNERNAME))
-            .expect("der Verweis laesst sich anlegen");
-        let heim = krk_core::heimordner::Heimordner::im_benutzerverzeichnis(&zuhause);
-        let geschrieben = heim.geschrieben().to_path_buf();
-        let griff: Heimgriff = crate::heimgriff::mit(heim);
-
-        let erwartet = [
-            (geschrieben.clone(), Some("secrets.txt")),
-            (ziel.clone(), Some("secrets.txt")),
-            (daneben.clone(), None),
-        ];
-        let pfade: Vec<String> = erwartet
-            .iter()
-            .map(|(pfad, _)| pfad.display().to_string())
-            .collect();
-        let namen: Vec<&str> = pfade.iter().map(String::as_str).collect();
-        let mut liste = Tabliste::aus_zustand(&zustand(&namen), std::rc::Rc::clone(&griff));
-
-        // Beim Bau, fuer jeden Tab und ohne zu lesen.
-        for (tab, (pfad, soll)) in liste.tabs.iter().zip(&erwartet) {
-            assert_eq!(
-                tab.modell.ohne_inhaltsauftrag(),
-                *soll,
-                "{}",
-                pfad.display()
-            );
-        }
-
-        // Je Lesevorgang: derselbe sichtbare Tab wandert ueber die drei Ordner,
-        // und `lesen_starten` setzt die Eigenschaft jedes Mal neu.
-        for (pfad, soll) in erwartet.iter().rev().chain(erwartet.iter()) {
-            liste.ordner_setzen(pfad, None);
-            assert_eq!(
-                liste.aktiver().modell().ohne_inhaltsauftrag(),
-                *soll,
-                "nach dem Lesebeginn auf {}",
-                pfad.display()
-            );
-        }
-
-        // Ohne Heimordner gibt es die Eigenschaft nirgends.
-        let mut ohne = Tabliste::aus_zustand(&zustand(&namen), ohne_heim());
-        ohne.ordner_setzen(&geschrieben, None);
-        assert_eq!(ohne.aktiver().modell().ohne_inhaltsauftrag(), None);
-    }
-
-    /// H2.12: mit dem Griff auf einen eingestellten Ort traegt ein Tab dort
-    /// die Eigenschaft, ein Tab auf dem alten Vorgabeort nicht; nach dem
-    /// Ersetzen des Griffs zieht der naechste Lesevorgang nach.
-    #[test]
-    fn die_eigenschaft_folgt_dem_eingestellten_ort() {
-        let ordner = Pruefordner::neu("tabs-heim-anderswo");
-        let zuhause = ordner.ordner("zuhause");
-        let anderswo = ordner.ordner("anderswo");
-        let vorgabe = ordner.ordner("zuhause/krkhome");
-        let griff = crate::heimgriff::mit(krk_core::heimordner::Heimordner::am_ort(
-            anderswo.clone(),
-            Some(&zuhause),
-        ));
-        let pfade = [
-            anderswo.display().to_string(),
-            vorgabe.display().to_string(),
-        ];
-        let namen: Vec<&str> = pfade.iter().map(String::as_str).collect();
-        let mut liste = Tabliste::aus_zustand(&zustand(&namen), std::rc::Rc::clone(&griff));
-
-        liste.ordner_setzen(&anderswo, None);
-        assert_eq!(
-            liste.aktiver().modell().ohne_inhaltsauftrag(),
-            Some("secrets.txt")
-        );
-        liste.ordner_setzen(&vorgabe, None);
-        assert_eq!(liste.aktiver().modell().ohne_inhaltsauftrag(), None);
-
-        crate::heimgriff::ersetzen(
-            &griff,
-            crate::heimgriff::Notizlage::gilt(
-                krk_core::heimordner::Heimordner::im_benutzerverzeichnis(&zuhause),
-            ),
-        );
-        liste.ordner_setzen(&vorgabe, None);
-        assert_eq!(
-            liste.aktiver().modell().ohne_inhaltsauftrag(),
-            Some("secrets.txt")
-        );
-        liste.ordner_setzen(&anderswo, None);
-        assert_eq!(liste.aktiver().modell().ohne_inhaltsauftrag(), None);
-    }
-
     /// H3.11, Schritt 3.4: nach einem Wechsel lesen der Tab auf dem alten und
-    /// der auf dem neuen Ort neu, auch verdeckt, und tragen danach die
-    /// Eigenschaft des neuen Orts; der Tab auf einem dritten Ordner bekommt
-    /// keinen Lesevorgang.
+    /// der auf dem neuen Ort neu, auch verdeckt; der Tab auf einem dritten
+    /// Ordner bekommt keinen Lesevorgang.
     #[test]
     fn ein_ortswechsel_liest_die_tabs_auf_altem_und_neuem_ort_neu_und_sonst_keinen() {
         let ordner = Pruefordner::neu("tabs-heim-wechsel");
@@ -4636,27 +4453,20 @@ mod tests {
         let dritter = ordner.ordner("dritter");
         let alt = krk_core::heimordner::Heimordner::im_benutzerverzeichnis(&zuhause);
         let neu = krk_core::heimordner::Heimordner::am_ort(neu_ort.clone(), Some(&zuhause));
-        let griff = crate::heimgriff::mit(alt.clone());
         let pfade = [
             alt_ort.display().to_string(),
             neu_ort.display().to_string(),
             dritter.display().to_string(),
         ];
         let namen: Vec<&str> = pfade.iter().map(String::as_str).collect();
-        let mut liste = Tabliste::aus_zustand(&zustand(&namen), std::rc::Rc::clone(&griff));
+        let mut liste = Tabliste::aus_zustand(&zustand(&namen));
         // Der dritte Tab wird der sichtbare; die zwei Tabs auf den Orten sind
         // damit verdeckt. `abbrechen` beendet jeden Lesevorgang, so dass danach
         // jeder neue einer des Wechsels ist.
         let _ = liste.waehlen(2);
         liste.abbrechen();
         assert!(liste.tabs.iter().all(|tab| tab.lesevorgang.is_none()));
-        assert_eq!(
-            liste.tabs[0].modell.ohne_inhaltsauftrag(),
-            Some("secrets.txt")
-        );
-        assert_eq!(liste.tabs[1].modell.ohne_inhaltsauftrag(), None);
 
-        crate::heimgriff::ersetzen(&griff, crate::heimgriff::Notizlage::gilt(neu.clone()));
         let sichtbarer = liste.heimordner_gewechselt(Some(&alt), &neu);
 
         assert!(!sichtbarer, "der sichtbare Tab steht auf keinem der Orte");
@@ -4670,12 +4480,6 @@ mod tests {
             liste.tabs[2].lesevorgang.is_none(),
             "der Tab auf dem dritten Ordner liest neu"
         );
-        assert_eq!(liste.tabs[0].modell.ohne_inhaltsauftrag(), None);
-        assert_eq!(
-            liste.tabs[1].modell.ohne_inhaltsauftrag(),
-            Some("secrets.txt")
-        );
-        assert_eq!(liste.tabs[2].modell.ohne_inhaltsauftrag(), None);
 
         // Steht der sichtbare Tab auf einem der Orte, sagt die Antwort es.
         let _ = liste.waehlen(1);
@@ -4808,7 +4612,7 @@ mod tests {
         use krk_core::verzeichnis::{Richtung, Schluessel, Sortierung};
         let mut vorher = zustand(&["/a"]);
         vorher.tabs[0].sortierung = Sortierung::neu(Schluessel::Geaendert, Richtung::Absteigend);
-        let liste = Tabliste::aus_zustand(&vorher, ohne_heim());
+        let liste = Tabliste::aus_zustand(&vorher);
         assert_eq!(liste.aktiver().modell().sortierung(), Sortierung::default());
     }
 

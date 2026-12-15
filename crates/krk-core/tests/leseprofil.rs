@@ -3900,6 +3900,47 @@ fn eine_datei_wird_bis_zur_grenze_gelesen_und_nicht_weiter() {
     );
 }
 
+/// Eine `secrets.txt` gibt keinem Baustein ihren Text, gleich in welcher
+/// Schreibung: das Feld zeigt den Platzhalter, und unter den juengsten steht
+/// der Dateiname statt der ersten Zeile. Dieselbe Datei unter einem anderen
+/// Namen liefert beides.
+#[test]
+fn eine_secrets_txt_zeigt_in_keiner_zusammenfassung_ihren_inhalt() {
+    const INHALT: &str = "## Bank\npassword: Xq7\n";
+    for (name, feld, titel) in [
+        ("secrets.txt", Wert::Nicht, "secrets.txt"),
+        ("Secrets.TXT", Wert::Nicht, "Secrets.TXT"),
+        ("notes.txt", Wert::Text("Xq7".to_owned()), "Bank"),
+    ] {
+        let ordner = werkbankgestalt("geheimnis");
+        ordner.datei(name, INHALT);
+        schreiben(&ordner.ordner("ablage"), name, INHALT);
+
+        let zusammenfassung = zusammengefasst(
+            &circleprofil(
+                r#"
+  [[profil.zeile]]
+  beschriftung = "Passwort"
+  feld = { datei = '(?i)^(secrets|notes)\.txt$', feldmuster = 'password: (.+)' }
+
+  [[profil.zeile]]
+  beschriftung = "Die juengste"
+  juengste = { ordner = "ablage", anzahl = 1 }
+"#,
+            ),
+            ordner.pfad(),
+        );
+        assert_eq!(
+            werte(&zusammenfassung),
+            [
+                ("Passwort", &feld),
+                ("Die juengste", &Wert::Titel(vec![titel.to_owned()])),
+            ],
+            "{name}"
+        );
+    }
+}
+
 /// Das mitgelieferte Profil dieses Namens.
 ///
 /// **Der Name ist der Ausweis, unter dem die Probe ein Profil aus der

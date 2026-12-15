@@ -24,6 +24,8 @@
 //!
 //! abgebrochen?              ─ ja ──> kein Befund
 //!            │ nein
+//! heisst sie `secrets.txt`? ─ ja ──> kein Treffer, kein Zaehler
+//!            │ nein
 //! traegt der Inhalt?        ─ Traegt ───────> Treffer
 //!                           ├ TraegtNicht ──> kein Treffer
 //!                           ├ ZuGross ──────> kein Treffer, der Zaehler steigt
@@ -58,6 +60,17 @@
 //! Runde 11**: es wird keine Datei geoeffnet, weder flach noch im Unterbaum.
 //! Zwei getrennte Argumente waeren zwei Gelegenheiten, sie widerspruechlich zu
 //! setzen.
+//!
+//! # Eine `secrets.txt` wird an keinem Ort geoeffnet
+//!
+//! Ob eine Datei namens `secrets.txt` den Filtertext traegt, beantwortet der
+//! Durchlauf mit „traegt nicht", ohne sie zu oeffnen, flach wie im Unterbaum
+//! und gleich ob sie verschluesselt ist: ein Treffer verriete sonst ohne PIN,
+//! was in ihr steht. Die Frage stellt [`ist_geheimnisname`] an einer Stelle, in
+//! `datei_entscheiden`, durch die beide Auftragsarten gehen. Sie zaehlt auch
+//! nicht als ungelesen, denn der Zaehler meinte eine Datei, die KRK unter
+//! anderen Umstaenden gelesen haette. Ihr **Name** traegt den Filter wie jeder
+//! andere; der ist hier schon entschieden.
 //!
 //! # Die ungelesenen Dateien sind ein Zustand des Laufs und kein zweiter Kanal
 //!
@@ -169,6 +182,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::thread;
+
+use crate::heimordner::ist_geheimnisname;
 
 use super::eintrag::{Eintrag, Typ};
 use super::filter::{Muster, traegt_die_folge};
@@ -480,6 +495,9 @@ fn durchlauffaden(
 /// `Some(false)`, mit ihrem eigenen Zaehler; die Uebersetzung steht in
 /// [`befund_verbuchen`].
 ///
+/// **Eine `secrets.txt` ist ein `Some(false)`, ohne Oeffnen und ohne Zaehler**;
+/// der Modulkopf sagt, warum.
+///
 /// **Die Abbruchgrenze steht nicht hier, sondern bei jedem Rufer davor.** Beide
 /// Rufer pruefen unmittelbar vor dem Aufruf; sie hier hereinzuziehen naehme dem
 /// Modulkopf seine Aussage, dass die Pruefung vor jeder Einheit steht, die
@@ -490,6 +508,9 @@ fn datei_entscheiden(
     grenze: u64,
     ungelesen: &Ungelesen,
 ) -> Option<bool> {
+    if ist_geheimnisname(pfad) {
+        return Some(false);
+    }
     befund_verbuchen(traegt_der_inhalt(pfad, muster, grenze), ungelesen)
 }
 

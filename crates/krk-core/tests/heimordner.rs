@@ -54,7 +54,7 @@ use krk_core::heimordner::verbindung::{
 use krk_core::heimordner::{
     ALTE_QUICKNOTEDATEI, ALTER_GEHEIMNISNAME, Bereitstellung, Heimordner, Hindernis, ORDNERNAME,
     PROTOKOLLORDNER, QUICKNOTEDATEI, Sonderdatei, Umbenennung, bereitstellen, eintragsdatei,
-    ohne_ersetzen_umbenennen, protokollname,
+    ist_geheimnisname, ohne_ersetzen_umbenennen, protokollname,
 };
 use krk_core::verzeichnis::sys::Ortszeit;
 
@@ -279,43 +279,37 @@ fn allein_die_aufgaben_gelten_ueberall() {
     assert_eq!(ueberall, vec![Sonderdatei::Aufgaben]);
 }
 
-/// C7.13: `ohne_inhaltsauftrag` nennt `secrets.txt` fuer den erkannten
-/// Ordner, in beiden Formen, und fuer jeden anderen Ordner nichts.
+/// Die Namensregel der Geheimnisdateien: der letzte Pfadteil, an jedem Ort und
+/// ASCII-gefaltet; `.secrets.txt` und jeder verwandte Name treffen nicht.
 #[test]
-fn ohne_inhaltsauftrag_nennt_die_geheimnisse_allein_im_erkannten_ordner() {
-    let ordner = Pruefordner::neu("heim-immer");
-    let zuhause = kanonisch(&ordner);
-    let ziel = zuhause.join("ablage-ziel");
-    fs::create_dir(&ziel).expect("Zielordner laesst sich nicht anlegen");
-    std::os::unix::fs::symlink(&ziel, zuhause.join(ORDNERNAME))
-        .expect("Verweis laesst sich nicht anlegen");
-    let heim = Heimordner::im_benutzerverzeichnis(&zuhause);
-
-    for erkannt in [zuhause.join(ORDNERNAME), ziel.clone()] {
-        assert_eq!(
-            heim.ohne_inhaltsauftrag(&erkannt),
-            Some("secrets.txt"),
-            "{}",
-            erkannt.display()
-        );
-    }
-    assert_eq!(
-        Sonderdatei::Geheimnisse.dateiname(),
+fn ist_geheimnisname_fragt_den_letzten_pfadteil_an_jedem_ort() {
+    for pfad in [
+        "/Users/probe/krkhome/secrets.txt",
+        "/irgendwo/secrets.txt",
+        "/irgendwo/Secrets.txt",
+        "/irgendwo/SECRETS.TXT",
         "secrets.txt",
-        "der Name, den die Ausnahme nennt, ist der der Sonderdatei"
-    );
-    for anderer in [
-        zuhause.clone(),
-        ziel.join("unter"),
-        zuhause.join("krkhome-alt"),
+        "/irgendwo/secrets.txt/",
     ] {
-        assert_eq!(
-            heim.ohne_inhaltsauftrag(&anderer),
-            None,
-            "{}",
-            anderer.display()
-        );
+        assert!(ist_geheimnisname(Path::new(pfad)), "{pfad}");
     }
+    for pfad in [
+        "/irgendwo/.secrets.txt",
+        "/irgendwo/secrets.txt.bak",
+        "/irgendwo/mysecrets.txt",
+        "/irgendwo/secrets.md",
+        "/irgendwo/secrets",
+        "/irgendwo/secrets.txt/notes.txt",
+        "/irgendwo/tasks.txt",
+        "/",
+        "",
+    ] {
+        assert!(!ist_geheimnisname(Path::new(pfad)), "{pfad}");
+    }
+    assert!(
+        ist_geheimnisname(Path::new(Sonderdatei::Geheimnisse.dateiname())),
+        "der Name, den die Regel trifft, ist der der Sonderdatei"
+    );
 }
 
 /// Ein Schlussstrich und doppelte Trennstriche aendern die Antwort nicht.
@@ -647,22 +641,22 @@ fn rumpf(inhalt: &str, name: &str) -> String {
 }
 
 /// `ist` und `sonderdatei` stellen keinen Systemaufruf, und
-/// `ohne_inhaltsauftrag`, `ist_protokollordner` und `eintragsdatei` ebenso
+/// `ist_geheimnisname`, `ist_protokollordner` und `eintragsdatei` ebenso
 /// wenig.
 ///
-/// Gefragt werden sie je Lesevorgang eines Tabs auf dem Hauptfaden; ein
-/// Dateisystemaufruf dort blockierte an einem haengenden Netzlaufwerk die
-/// Ereignisschleife und traefe die Zeitzusagen. Das haelt kein Uebersetzer,
-/// deshalb liest diese Probe die beiden Ruempfe.
+/// Gefragt werden sie auf dem Hauptfaden; ein Dateisystemaufruf dort blockierte
+/// an einem haengenden Netzlaufwerk die Ereignisschleife und traefe die
+/// Zeitzusagen. Das haelt kein Uebersetzer, deshalb liest diese Probe die
+/// Ruempfe.
 ///
 /// **Was sie nicht sieht:** einen Systemaufruf in einer Hilfsfunktion, die
-/// einer der Ruempfe ruft. Heute rufen `sonderdatei` und `ohne_inhaltsauftrag`
-/// allein `ist`, und `ist` keine Funktion dieses Moduls; wer eine
-/// Hilfsfunktion einzieht, nimmt ihren Namen hier auf. `ohne_inhaltsauftrag`
-/// (bis zum 260926 `immer_gelistet`) steht seit Schritt 5.2 dabei, weil
-/// `Tabliste::lesen_starten` es je Lesevorgang auf dem Hauptfaden fragt.
+/// einer der Ruempfe ruft. Heute ruft `sonderdatei` allein `ist`, und `ist`
+/// keine Funktion dieses Moduls; wer eine Hilfsfunktion einzieht, nimmt ihren
+/// Namen hier auf. `ist_geheimnisname` steht seit dem 261215 dabei: der
+/// Inhaltsfilter und die Leseprofile fragen es vor dem Oeffnen, und es
+/// vergleicht allein den letzten Pfadteil.
 /// `ist_protokollordner` steht seit dem 261111 dabei: „Leere Datei anlegen“
-/// fragt es auf dem Hauptfaden, und es ruft wie die zwei anderen allein `ist`.
+/// fragt es auf dem Hauptfaden, und es ruft wie `sonderdatei` allein `ist`.
 /// `ist_protokolldatei` steht seit dem Protokollknopf-Paket dabei: das
 /// Editormodell fragt es beim Uebernehmen einer Datei, und es ruft allein
 /// `ist_protokollordner`, dessen Rumpf diese Probe ebenfalls liest.
@@ -690,23 +684,25 @@ fn ist_und_sonderdatei_stellen_keinen_systemaufruf() {
     for name in [
         "ist",
         "sonderdatei",
-        "ohne_inhaltsauftrag",
+        "ist_geheimnisname",
         "ist_protokollordner",
         "ist_protokolldatei",
         "eintragsdatei",
     ] {
         let rumpf = rumpf(&inhalt, name);
         // Ein leer geschnittener Rumpf bestuende jede Nadel; er muss mindestens
-        // den Wert befragen, den er pruefen soll. Die freie Funktion
-        // `eintragsdatei` befragt den hereingereichten Heimordner.
+        // den Wert befragen, den er pruefen soll. Die freien Funktionen
+        // befragen den hereingereichten Heimordner oder den Pfad.
         assert!(
-            rumpf.contains("self.") || rumpf.contains("heim.sonderdatei("),
-            "der Rumpf von Heimordner::{name} ist nicht gelesen:\n{rumpf}"
+            rumpf.contains("self.")
+                || rumpf.contains("heim.sonderdatei(")
+                || rumpf.contains("pfad.file_name()"),
+            "der Rumpf von {name} ist nicht gelesen:\n{rumpf}"
         );
         for nadel in nadeln {
             assert!(
                 !rumpf.contains(nadel),
-                "der Rumpf von Heimordner::{name} nennt `{nadel}`:\n{rumpf}"
+                "der Rumpf von {name} nennt `{nadel}`:\n{rumpf}"
             );
         }
     }

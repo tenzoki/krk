@@ -74,8 +74,6 @@
 //!            │ nein
 //! ist es ein Ordner?          ── nein ─> wirkt "Content"? ── nein ─> faellt weg
 //!            │ ja                            │ ja
-//!            │                        "ohne Inhaltsauftrag"? ─ ja ─> faellt weg
-//!            │                               │ nein
 //!            │                        traegt der Inhalt? ── Treffer ──> steht
 //!            │                                           └ sonst ────> faellt weg
 //! wirkt "Deep"?               ── nein ─> steht in der Liste
@@ -89,34 +87,11 @@
 //! [`Ordnermodell::sichtbar`]; alles davor rechnet `zeilengrund_von` und legt
 //! es als `Zeilengrund` ab.
 //!
-//! # Die Ausnahme „ohne Inhaltsauftrag“ sitzt im Inhaltszweig
-//!
-//! In `~/krkhome/` bekommt `secrets.txt` vom Inhaltsfilter nie einen Auftrag
-//! (C7 des Arbeitspakets `260925-2356-f2-oeffnet-krkhome-statt-notizfenster`,
-//! `260926-0050_*_wie-weit-reicht-der-inhaltsfilter-liest-secrets-txt-nicht-wenn-das-kennzeichen-versteckt-ihn-nicht-haelt.md`,
-//! Moeglichkeit 1). **Die Ausnahme ist eine Eigenschaft des Ordners** und
-//! keine des Eintrags: wer den Lesevorgang beginnt, setzt sie einmal ueber
-//! [`Ordnermodell::ohne_inhaltsauftrag_setzen`]. Dieses Modell kennt den
-//! Heimordner nicht; es bekommt allein den Namen.
-//!
-//! **Die Regel steht im Inhaltszweig hinter der Frage, ob „Content“ wirkt, und
-//! nirgends sonst**, und daran haengen L3 und L10: ohne Filtertext, bei einem
-//! Namenstreffer, bei einem Ordner und bei ausgeschaltetem Inhaltsfilter kommt
-//! kein Eintrag an ihr vorbei; im Inhaltszweig fragt sie zuerst die
-//! Eigenschaft und erst bei gesetzter den Namen. In jedem anderen Ordner
-//! kostet sie damit eine Frage nach `None` je Inhaltskandidat, und der wird
-//! danach ohnehin gelesen. Fuer den getroffenen Eintrag gilt dann **allein der
-//! Name**: traegt er den Filter, steht die Zeile schon davor, sonst faellt sie.
-//! **Die tiefe Suche aus einem uebergeordneten Ordner ist davon unberuehrt**
-//! und liest das Chiffrat wie jede andere Datei darunter; Klartext erreicht sie
-//! nie. Die Probe `die_ausnahme_steht_im_inhaltszweig` im Pruefmodul haelt die
-//! Lage des Vergleichs.
-//!
-//! **Bis zum 260926 stand sie im Zweig der Verstecke** und hielt dort zugleich
-//! eine versteckte `.secrets.txt` gleich wie der Umschalter in der Liste. Seit
-//! die Datei `secrets.txt` ohne Punkt heisst, steht sie in jeder Liste wie jede
-//! andere, und dieser Teil ist entfallen
-//! (`260926-1308_*_heisst-die-geheimnisdatei-secrets-txt-ohne-punkt.md`).
+//! **`secrets.txt` ist hier keine Ausnahme.** Sie bekommt einen Inhaltsauftrag
+//! wie jede andere Datei, und dass ihr Inhalt nie gelesen wird, entscheidet der
+//! Durchlauf am Namen (`datei_entscheiden` in [`super::durchlauf`]), flach wie
+//! im Unterbaum. Der Pruefschritt stellt die Namensfrage nicht, denn er laeuft
+//! je Eintrag auf dem Hauptfaden, und an ihm haengen L3 und L10.
 //!
 //! **Bis zur Runde 10 stand die Regel zweimal wortgleich da**, einmal in
 //! `anhaengen` und einmal in `sicht_neu_aufbauen`, und trug damals nur ihren
@@ -139,13 +114,6 @@
 //! sechzigmal in der Sekunde ein. Der Zeilengrund haelt das Ergebnis der fuenf
 //! fest, und ein eintreffender Befund baut damit die Sicht neu auf, ohne die
 //! Namensfrage noch einmal an 100.000 Eintraege zu stellen.
-//!
-//! **Seit Schritt 5.2 des Arbeitspakets
-//! `260925-2356-f2-oeffnet-krkhome-statt-notizfenster` steht eine weitere
-//! Eingabe daneben, und sie gehoert zur Seite der fuenf:** die Eigenschaft
-//! „ohne Inhaltsauftrag“ des gelesenen Ordners. Sie kommt zwar von aussen, aber einmal
-//! je Lesevorgang und nicht je Befund, und der Zeilengrund haelt ihr Ergebnis
-//! wie das der fuenf. Der Abschnitt darueber sagt, wo sie wirkt.
 //!
 //! # Ein Befund gilt nur zu der Frage, die ihn erzeugt hat
 //!
@@ -441,16 +409,6 @@ pub struct Ordnermodell {
     /// Inhalt noch dem vorigen Lauf, die Generation aber schon dem neuen; der
     /// Modulkopf schreibt aus, warum das die richtige Reihenfolge ist.
     ersatz_ausstehend: bool,
-    /// Der Name des Eintrags, dem der Inhaltsfilter in diesem Ordner nie einen
-    /// Auftrag gibt, oder `None`.
-    ///
-    /// **Eine Eigenschaft des gelesenen Ordners**, einmal je Lesevorgang
-    /// gesetzt von dem, der den Ordner kennt ([`Ordnermodell::ohne_inhaltsauftrag_setzen`]).
-    /// Gelesen wird sie allein im Inhaltszweig von `zeilengrund_von`; der
-    /// Modulkopf sagt unter `# Die Ausnahme „ohne Inhaltsauftrag“ sitzt im
-    /// Inhaltszweig`, warum dort. `&'static str`, weil der Name eine Konstante
-    /// des Kerns ist und kein Text, den ein Lesevorgang mitbringt.
-    ohne_inhaltsauftrag: Option<&'static str>,
 }
 
 impl Ordnermodell {
@@ -497,7 +455,6 @@ impl Ordnermodell {
             grund: Vec::new(),
             gitmarke: Vec::new(),
             ersatz_ausstehend: false,
-            ohne_inhaltsauftrag: None,
         }
     }
 
@@ -682,41 +639,6 @@ impl Ordnermodell {
     /// Kehrt die Sichtbarkeit versteckter Eintraege um.
     pub fn verstecke_umschalten(&mut self) {
         self.verstecke_ausblenden_setzen(!self.verstecke_ausblenden);
-    }
-
-    /// Der Name des Eintrags, dem der Inhaltsfilter in diesem Ordner nie einen
-    /// Auftrag gibt.
-    #[must_use]
-    pub fn ohne_inhaltsauftrag(&self) -> Option<&'static str> {
-        self.ohne_inhaltsauftrag
-    }
-
-    /// Setzt die Eigenschaft „ohne Inhaltsauftrag“ des gelesenen Ordners.
-    ///
-    /// **Einmal je Lesevorgang, bevor sein erster Stapel eintrifft**; der
-    /// Rufer ist `krk-ui`s `Tabliste::lesen_starten`, der den Ordner kennt und
-    /// den Heimordner fragt. Der Modulkopf sagt, was die Eigenschaft im
-    /// Pruefschritt bewirkt.
-    ///
-    /// **Steht ein Ersatz aus, rechnet der Setzer nichts nach.** Der bisherige
-    /// Bestand gehoert dann dem vorigen Ordner, und sein Zeilengrund ist unter
-    /// dessen Eigenschaft richtig gerechnet; der neue Bestand beginnt mit dem
-    /// ersten Stapel und fragt dort schon den neuen Wert. Ein Nachrechnen hier
-    /// liefe beim Wechsel aus einem grossen Ordner nach `~/krkhome/` einmal
-    /// ueber den ganzen alten Bestand, um ihn gleich darauf zu verwerfen. Ohne
-    /// ausstehenden Ersatz und bei einem neuen Wert rechnet er nach wie jeder
-    /// andere Setzer einer Eingabe des Pruefschritts; bei gleichem Wert tut er
-    /// nichts.
-    pub fn ohne_inhaltsauftrag_setzen(&mut self, name: Option<&'static str>) {
-        if self.ohne_inhaltsauftrag == name {
-            return;
-        }
-        self.ohne_inhaltsauftrag = name;
-        if self.ersatz_ausstehend {
-            return;
-        }
-        self.grund_neu_rechnen();
-        self.sicht_neu_aufbauen();
     }
 
     /// Alle gelesenen Eintraege in Lesereihenfolge, auch die ausgeblendeten.
@@ -944,14 +866,6 @@ impl Ordnermodell {
             if !self.inhalt_wirkt() {
                 return Zeilengrund::FaelltWeg;
             }
-            // Die Ausnahme „ohne Inhaltsauftrag“: erst die Eigenschaft des
-            // Ordners, dann der Name. In jedem anderen Ordner endet die Frage
-            // an `None`; der Modulkopf schreibt aus, warum sie hier steht.
-            if let Some(name) = self.ohne_inhaltsauftrag
-                && eintrag.name == name
-            {
-                return Zeilengrund::FaelltWeg;
-            }
             return Zeilengrund::UnterVorbehalt(Auftragsart::Inhalt);
         }
 
@@ -983,9 +897,8 @@ impl Ordnermodell {
     /// Rechnet den Zeilengrund jedes Eintrags neu.
     ///
     /// **Zu rufen, wann immer sich eine Eingabe des Pruefschritts aendert**,
-    /// und das sind genau vier Anlaesse: der Filtertext, einer der beiden
-    /// Schalter, das Aus- und Einblenden der versteckten Eintraege und die
-    /// Eigenschaft „ohne Inhaltsauftrag“ ausserhalb eines ausstehenden Ersatzes. Ein
+    /// und das sind genau drei Anlaesse: der Filtertext, einer der beiden
+    /// Schalter und das Aus- und Einblenden der versteckten Eintraege. Ein
     /// eintreffender Befund gehoert ausdruecklich **nicht** dazu — er ist die
     /// Antwort und nicht die Frage —, und ein Sortierwechsel ebenso wenig.
     fn grund_neu_rechnen(&mut self) {
@@ -2114,146 +2027,5 @@ mod tests {
             Some("aaa.txt"),
             "befunde_setzen baut die Sicht neu auf und sortiert dabei"
         );
-    }
-
-    /// Die Lage der Ausnahme „ohne Inhaltsauftrag“ im Pruefschritt (C7.13 des
-    /// Arbeitspakets `260925-2356-f2-oeffnet-krkhome-statt-notizfenster`).
-    ///
-    /// **Das haelt kein Uebersetzer, und daran haengen L3 und L10**: stuende der
-    /// Namensvergleich vor dem Inhaltszweig, zahlte jeder Eintrag jedes Ordners
-    /// einen Vergleich mehr. Die Probe liest den Rumpf von `zeilengrund_von`,
-    /// schneidet den Inhaltszweig bis zu seiner schliessenden Klammer auf
-    /// derselben Einrueckung heraus und verlangt, dass `ohne_inhaltsauftrag`
-    /// im Rumpf vorkommt, allein in diesem Zweig und erst nach der Frage, ob
-    /// „Content“ wirkt, und dass der Name ausserhalb des Zweiges nicht
-    /// verglichen wird. Kommentarzeilen zaehlen nicht.
-    #[test]
-    fn die_ausnahme_steht_im_inhaltszweig() {
-        let quelle = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src/verzeichnis/modell.rs"
-        ))
-        .expect("modell.rs ist nicht lesbar");
-        let kopf = "    fn zeilengrund_von(";
-        let beginn = quelle.find(kopf).expect("zeilengrund_von steht nicht da");
-        let rest = &quelle[beginn..];
-        let ende = rest.find("\n    }\n").expect("der Rumpf endet nicht");
-        let zeilen: Vec<&str> = rest[..ende]
-            .lines()
-            .filter(|zeile| !zeile.trim_start().starts_with("//"))
-            .collect();
-
-        let zweigkopf = "        if !(eintrag.ist_ordner() || eintrag.ist_verknuepfung()) {";
-        let anfang = zeilen
-            .iter()
-            .position(|zeile| *zeile == zweigkopf)
-            .expect("der Inhaltszweig steht nicht im Rumpf");
-        let schluss = anfang
-            + zeilen[anfang..]
-                .iter()
-                .position(|zeile| *zeile == "        }")
-                .expect("der Inhaltszweig endet nicht");
-        let wirkt = anfang
-            + zeilen[anfang..schluss]
-                .iter()
-                .position(|zeile| zeile.contains("self.inhalt_wirkt()"))
-                .expect("der Inhaltszweig fragt nicht, ob \"Content\" wirkt");
-
-        let fundstellen: Vec<usize> = zeilen
-            .iter()
-            .enumerate()
-            .filter(|(_, zeile)| zeile.contains("ohne_inhaltsauftrag"))
-            .map(|(stelle, _)| stelle)
-            .collect();
-        assert!(
-            !fundstellen.is_empty(),
-            "zeilengrund_von fragt die Eigenschaft nicht"
-        );
-        for stelle in fundstellen {
-            assert!(
-                wirkt < stelle && stelle < schluss,
-                "`ohne_inhaltsauftrag` steht ausserhalb des Inhaltszweiges oder vor der Frage nach \"Content\": {}",
-                zeilen[stelle]
-            );
-        }
-        // Ausserhalb des Zweiges steht keine Frage an den Namen: der
-        // Namensfilter geht ueber den Index und nicht ueber das Feld.
-        for (stelle, zeile) in zeilen.iter().enumerate() {
-            if zeile.contains("eintrag.name") {
-                assert!(
-                    wirkt < stelle && stelle < schluss,
-                    "ausserhalb des Inhaltszweiges wird der Name gefragt: {zeile}"
-                );
-            }
-        }
-    }
-
-    /// Ein Modell mit Filtertext ueber der Schwelle und „Content“ ein, damit
-    /// jede Datei im Inhaltszweig ankommt.
-    fn mit_inhaltsfilter(modell: &mut Ordnermodell) {
-        modell.inhalt_setzen(true);
-        modell.filtertext_setzen("geheimnis");
-        assert!(modell.inhalt_wirkt(), "die Probe liegt ueber der Schwelle");
-    }
-
-    /// Setzt die Eigenschaft nach dem Lesen, ohne ausstehenden Ersatz, rechnet
-    /// das Modell nach; mit ausstehendem Ersatz behaelt der alte Bestand den
-    /// Zeilengrund seines Ordners.
-    #[test]
-    fn die_eigenschaft_rechnet_allein_ohne_ausstehenden_ersatz_nach() {
-        let mut modell = Ordnermodell::neu(1);
-        modell.anhaengen([
-            eintrag("secrets.txt", Typ::Datei),
-            eintrag("notes.txt", Typ::Datei),
-        ]);
-        modell.abschliessen();
-        mit_inhaltsfilter(&mut modell);
-        assert_eq!(
-            modell.auftraege().len(),
-            2,
-            "ohne Eigenschaft zwei Auftraege"
-        );
-
-        modell.ohne_inhaltsauftrag_setzen(Some("secrets.txt"));
-        assert_eq!(modell.auftraege().len(), 1, "nachgerechnet mit Eigenschaft");
-
-        modell.lesevorgang_beginnen(2);
-        modell.ohne_inhaltsauftrag_setzen(None);
-        assert_eq!(
-            modell.auftraege().len(),
-            1,
-            "der alte Bestand gehoert dem alten Ordner und bleibt, wie er war"
-        );
-        modell.anhaengen([eintrag("secrets.txt", Typ::Datei)]);
-        assert_eq!(
-            modell.auftraege().len(),
-            1,
-            "der neue Bestand fragt schon den neuen Wert"
-        );
-    }
-    /// T8.2 des Spec der Termine: im erkannten Notizordner mit „Content“ ein
-    /// bekommt `appointments.md` einen Inhaltsauftrag wie jede andere Datei,
-    /// und ein Treffer allein im Inhalt zeigt sie. Die Ausnahme bleibt allein
-    /// bei `secrets.txt`.
-    #[test]
-    fn im_notizordner_findet_der_inhaltsfilter_die_termine() {
-        let mut modell = Ordnermodell::neu(1);
-        modell.anhaengen([
-            eintrag("secrets.txt", Typ::Datei),
-            eintrag("appointments.md", Typ::Datei),
-        ]);
-        modell.abschliessen();
-        modell.ohne_inhaltsauftrag_setzen(Some("secrets.txt"));
-        mit_inhaltsfilter(&mut modell);
-
-        let auftraege = modell.auftraege();
-        assert_eq!(auftraege.len(), 1, "allein appointments.md wird gelesen");
-        let index = auftraege[0].index;
-        assert_eq!(modell.eintraege()[index as usize].name, "appointments.md");
-        assert_eq!(modell.zeilenzahl(), 0, "vor dem Befund steht nichts");
-
-        modell.befunde_setzen([(index, Befund::Treffer)]);
-        assert_eq!(name_in_zeile(&modell, 0), Some("appointments.md"));
-        assert_eq!(modell.zeilenzahl(), 1);
     }
 }

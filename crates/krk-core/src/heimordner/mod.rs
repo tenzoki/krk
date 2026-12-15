@@ -2,10 +2,12 @@
 //!
 //! F2 fuehrt in einen Dateilisten-Tab auf den Notizordner, und an diesem Ordner
 //! haengen mehrere Regeln: der Editor zeigt `secrets.txt` dort in der
-//! Formatansicht als Tabelle hinter der PIN, `secrets.txt` bekommt dort vom
-//! Inhaltsfilter keinen Auftrag, und F2 legt `tasks.txt` und `secrets.txt`
-//! dort an. **`tasks.txt` haengt seit dem 261202 nicht mehr am Ort**: jede
-//! Datei dieses Namens, an jedem Ort, zeigt die Vorschau mit
+//! Formatansicht als Tabelle hinter der PIN, und F2 legt `tasks.txt` und
+//! `secrets.txt` dort an. **Fuer den Inhaltsfilter und die Leseprofile zaehlt
+//! seit dem 261215 allein der Name**: was an irgendeinem Ort `secrets.txt`
+//! heisst, oeffnen sie nicht, und die Frage dafuer ist [`ist_geheimnisname`].
+//! **`tasks.txt` haengt seit dem 261202 nicht mehr am Ort**: jede Datei
+//! dieses Namens, an jedem Ort, zeigt die Vorschau mit
 //! Aufgabenkaestchen und der Editor in der Formatansicht als Tabelle; gefragt
 //! wird dafuer [`eintragsdatei`], und die Eigenschaft, die den Unterschied
 //! traegt, ist [`Sonderdatei::gilt_ueberall`]. **`notes.txt` und `appointments.md` waren bis zum 261111
@@ -70,8 +72,8 @@
 //! zweiter Verweis an anderer Stelle, der auf denselben Ordner zeigt, oder ein
 //! Pfad, dessen Bestandteile selbst Verweise sind, die die aufgeloeste Form
 //! aufloest und der gefragte Pfad nicht. Dort fehlt, was am Ort haengt (der
-//! Schutz von `secrets.txt` bis auf die Ausnahme darunter, der Inhaltsfilter),
-//! und KRK verliert nichts; `tasks.txt` zeigt er dort wie an jedem Ort als
+//! Schutz von `secrets.txt` bis auf die Ausnahme darunter), und KRK verliert
+//! nichts; `tasks.txt` zeigt er dort wie an jedem Ort als
 //! Aufgabenliste, weil deren Darstellung am Namen haengt. So entschieden vom
 //! Nutzer am 260926
 //! (`260926-0115_*_erkennt-krk-den-heimordner-an-zwei-pfadformen-oder-an-jeder-schreibweise.md`,
@@ -199,9 +201,8 @@ pub enum Sonderdatei {
     /// Ihr Name traegt keinen Punkt vorn, sie steht also in jeder Liste wie
     /// jede andere Datei
     /// (`260926-1308_*_heisst-die-geheimnisdatei-secrets-txt-ohne-punkt.md`);
-    /// eine `.secrets.txt` aus der Zeit davor benennt [`bereitstellen`] um. Im
-    /// erkannten Ordner bekommt sie vom Inhaltsfilter keinen Auftrag; die Regel
-    /// steht bei [`Heimordner::ohne_inhaltsauftrag`].
+    /// eine `.secrets.txt` aus der Zeit davor benennt [`bereitstellen`] um.
+    /// Welcher Name an jedem Ort als ihrer zaehlt, sagt [`ist_geheimnisname`].
     Geheimnisse,
 }
 
@@ -263,6 +264,27 @@ pub fn eintragsdatei(pfad: &Path, heim: Option<&Heimordner>) -> Option<Sonderdat
     Sonderdatei::ALLE
         .into_iter()
         .find(|sorte| sorte.gilt_ueberall() && name == sorte.dateiname())
+}
+
+/// Ob der letzte Bestandteil des Pfads `secrets.txt` lautet, **an jedem Ort**
+/// und ohne Ruecksicht auf ASCII-Gross- und Kleinschreibung.
+///
+/// Die eine Namensregel der Geheimnisdateien. Gefaltet wird, weil
+/// `Secrets.txt` auf einem Volume ohne diese Unterscheidung dieselbe Datei ist;
+/// auf einem Volume mit ihr trifft die Regel eine Datei mehr, und das ist die
+/// sichere Seite des Irrtums. `.secrets.txt` trifft sie nicht.
+///
+/// **Kein Systemaufruf**, aus dem Grund des Modulkopfs. Deshalb sieht sie auch
+/// nicht, wohin ein Verweis fuehrt: einer namens `secrets.txt` trifft sie, einer
+/// mit anderem Namen auf eine `secrets.txt` nicht.
+///
+/// Wer Dateiinhalt liest, ohne dass der Nutzer die PIN eingegeben hat, fragt
+/// sie **vor dem Oeffnen**; heute tun es der Inhaltsfilter
+/// (`verzeichnis::durchlauf`) und die Leseprofile (`leseprofil::bausteine`).
+#[must_use]
+pub fn ist_geheimnisname(pfad: &Path) -> bool {
+    pfad.file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case(Sonderdatei::Geheimnisse.dateiname()))
 }
 
 /// Der Heimordner in seiner geschriebenen und, wenn es eine gibt, seiner
@@ -518,9 +540,9 @@ impl Heimordner {
     /// bleiben, wie sie sind: an ihr haengt kein Klartext.
     ///
     /// **Der Name wird ohne Ruecksicht auf Gross- und Kleinschreibung
-    /// verglichen**, weil `Secrets.txt` auf einem Volume ohne diese
-    /// Unterscheidung dieselbe Inode ist; ueber die Gleichheit entscheidet dann
-    /// die Inode und nicht der Name.
+    /// verglichen** ([`ist_geheimnisname`]), weil `Secrets.txt` auf einem
+    /// Volume ohne diese Unterscheidung dieselbe Inode ist; ueber die Gleichheit
+    /// entscheidet dann die Inode und nicht der Name.
     ///
     /// **Im Zweifel ist es die Geheimnisdatei.** Fehlt `secrets.txt` im
     /// Heimordner oder der gefragte Pfad, kann er sie nicht sein; laesst sich
@@ -532,34 +554,11 @@ impl Heimordner {
         if let Some(sorte) = self.sonderdatei(pfad) {
             return Some(sorte);
         }
-        let geheimnisse = Sonderdatei::Geheimnisse.dateiname();
-        let traegt_den_namen = pfad
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.eq_ignore_ascii_case(geheimnisse));
-        if !traegt_den_namen {
+        if !ist_geheimnisname(pfad) {
             return None;
         }
-        let bezug = self.geschrieben.join(geheimnisse);
+        let bezug = self.geschrieben.join(Sonderdatei::Geheimnisse.dateiname());
         dieselbe_datei(pfad, &bezug).then_some(Sonderdatei::Geheimnisse)
-    }
-
-    /// Der Name des Eintrags, dem der Inhaltsfilter im gefragten Ordner nie
-    /// einen Auftrag gibt, oder `None`.
-    ///
-    /// **Eine Eigenschaft des Ordners und keine des Eintrags**: gefragt wird
-    /// einmal je Lesevorgang und nicht je Eintrag, und das Ordnermodell haelt
-    /// die Antwort (`Ordnermodell::ohne_inhaltsauftrag_setzen`). Im erkannten
-    /// Ordner ist es `secrets.txt`, in jedem anderen nichts
-    /// (`260926-0050_*_wie-weit-reicht-der-inhaltsfilter-liest-secrets-txt-nicht-wenn-das-kennzeichen-versteckt-ihn-nicht-haelt.md`,
-    /// Moeglichkeit 1). Bis zum 260926 hiess sie `immer_gelistet` und hielt
-    /// zugleich eine versteckte `.secrets.txt` in der Liste; mit dem Namen ohne
-    /// Punkt ist dieser Teil entfallen
-    /// (`260926-1308_*_heisst-die-geheimnisdatei-secrets-txt-ohne-punkt.md`).
-    /// **Kein Systemaufruf**, denn gefragt wird allein [`Heimordner::ist`].
-    pub fn ohne_inhaltsauftrag(&self, ordner: &Path) -> Option<&'static str> {
-        self.ist(ordner)
-            .then_some(Sonderdatei::Geheimnisse.dateiname())
     }
 }
 

@@ -1615,115 +1615,34 @@ fn inhaltsmodell() -> Ordnermodell {
     ])
 }
 
-// ---------------------------------------------------------------------------
-// Die Ausnahme „ohne Inhaltsauftrag“ (C7.13 des Arbeitspakets
-// `260925-2356-f2-oeffnet-krkhome-statt-notizfenster`)
-// ---------------------------------------------------------------------------
-
-/// Der Name, den der Heimordner fuer `~/krkhome/` als „ohne Inhaltsauftrag“
-/// nennt.
-const GEHEIMNISSE: &str = "secrets.txt";
-
-/// Ein Modell auf dem Weg, den ein Lesevorgang geht: die Eigenschaft wird
-/// **vor** dem ersten Stapel gesetzt, wie `Tabliste::lesen_starten` es tut.
-fn heimmodell(ohne: Option<&'static str>, ausblenden: bool) -> Ordnermodell {
-    let mut modell = Ordnermodell::neu(1);
-    modell.tief_setzen(false);
-    modell.verstecke_ausblenden_setzen(ausblenden);
-    modell.lesevorgang_beginnen(2);
-    modell.ohne_inhaltsauftrag_setzen(ohne);
-    modell.anhaengen([
-        handeintrag(GEHEIMNISSE, Typ::Datei),
-        handeintrag(".DS_Store", Typ::Datei),
-        handeintrag("notes.txt", Typ::Datei),
-    ]);
-    modell.abschliessen();
-    modell
-}
-
-/// `secrets.txt` traegt keinen Punkt vorn und steht mit und ohne die
-/// Eigenschaft wie jede Datei, gleich wie der Umschalter steht; `.DS_Store`
-/// folgt dem Umschalter
+/// `secrets.txt` traegt keinen Punkt vorn und steht wie jede Datei, gleich wie
+/// der Umschalter steht; `.DS_Store` folgt dem Umschalter
 /// (`260926-1308_*_heisst-die-geheimnisdatei-secrets-txt-ohne-punkt.md`).
 #[test]
 fn die_geheimnisse_stehen_wie_jede_datei_gleich_wie_der_umschalter_steht() {
-    for ohne in [Some(GEHEIMNISSE), None] {
-        for ausblenden in [true, false] {
-            let modell = heimmodell(ohne, ausblenden);
-            let gezeigt = namen(&modell);
-            assert!(
-                gezeigt.contains(&GEHEIMNISSE),
-                "ohne={ohne:?} ausblenden={ausblenden}: {gezeigt:?}"
-            );
-            assert_eq!(
-                gezeigt.contains(&".DS_Store"),
-                !ausblenden,
-                "ohne={ohne:?} ausblenden={ausblenden}: .DS_Store folgt dem Umschalter"
-            );
-            let eintrag = &modell.eintraege()[index_von(&modell, GEHEIMNISSE) as usize];
-            assert!(
-                !eintrag.versteckt,
-                "secrets.txt ist kein versteckter Eintrag"
-            );
-        }
-    }
-}
-
-/// C7.13: mit Filtertext ab der Schwelle und „Content“ bekommt `secrets.txt`
-/// unter der Eigenschaft keinen Inhaltsauftrag, bei aus- und bei
-/// eingeblendeten Verstecken; eine gewoehnliche Datei daneben bekommt ihn.
-/// Ueber `secrets.txt` entscheidet dann allein der Name.
-#[test]
-fn die_geheimnisse_bekommen_im_erkannten_ordner_keinen_inhaltsauftrag() {
     for ausblenden in [true, false] {
-        let mut modell = heimmodell(Some(GEHEIMNISSE), ausblenden);
-        modell.inhalt_setzen(true);
-        modell.filtertext_setzen("geheimnis");
-        assert!(modell.inhalt_wirkt(), "die Probe liegt ueber der Schwelle");
-
-        let auftraege = modell.auftraege();
-        let geheim = index_von(&modell, GEHEIMNISSE);
-        let notizen = index_von(&modell, "notes.txt");
+        let mut modell = handmodell([
+            handeintrag("secrets.txt", Typ::Datei),
+            handeintrag(".DS_Store", Typ::Datei),
+            handeintrag("notes.txt", Typ::Datei),
+        ]);
+        modell.verstecke_ausblenden_setzen(ausblenden);
+        let gezeigt = namen(&modell);
         assert!(
-            auftraege.iter().all(|auftrag| auftrag.index != geheim),
-            "ausblenden={ausblenden}: secrets.txt hat einen Auftrag: {auftraege:?}"
+            gezeigt.contains(&"secrets.txt"),
+            "ausblenden={ausblenden}: {gezeigt:?}"
         );
-        assert!(
-            auftraege
-                .iter()
-                .any(|auftrag| auftrag.index == notizen && auftrag.art == Auftragsart::Inhalt),
-            "ausblenden={ausblenden}: die gewoehnliche Datei hat keinen: {auftraege:?}"
+        assert_eq!(
+            gezeigt.contains(&".DS_Store"),
+            !ausblenden,
+            "ausblenden={ausblenden}: .DS_Store folgt dem Umschalter"
         );
+        let eintrag = &modell.eintraege()[index_von(&modell, "secrets.txt") as usize];
         assert!(
-            !namen(&modell).contains(&GEHEIMNISSE),
-            "ausblenden={ausblenden}: ihr Name traegt den Filter nicht, also faellt sie"
-        );
-        // Ein Befund, der sie dennoch erreichte, stellte sie nicht hin: sie
-        // steht unter keinem Vorbehalt.
-        modell.befunde_setzen([(geheim, Befund::Treffer)]);
-        assert!(!namen(&modell).contains(&GEHEIMNISSE));
-
-        // Traegt ihr Name den Filter, steht sie.
-        modell.filtertext_setzen("secret");
-        assert!(
-            namen(&modell).contains(&GEHEIMNISSE),
-            "ausblenden={ausblenden}: der Name traegt den Filter"
+            !eintrag.versteckt,
+            "secrets.txt ist kein versteckter Eintrag"
         );
     }
-
-    // Die Gegenprobe ohne Eigenschaft: dort bekommt `secrets.txt` den Auftrag
-    // wie jede gelistete Datei.
-    let mut anderswo = heimmodell(None, true);
-    anderswo.inhalt_setzen(true);
-    anderswo.filtertext_setzen("geheimnis");
-    let geheim = index_von(&anderswo, GEHEIMNISSE);
-    assert!(
-        anderswo
-            .auftraege()
-            .iter()
-            .any(|auftrag| auftrag.index == geheim),
-        "ausserhalb des erkannten Ordners liest der Inhaltsfilter sie wie jede Datei"
-    );
 }
 
 /// C1.1, C1.2, C1.10: die Schwelle von drei Zeichen ohne tiefe Suche, und was
@@ -3190,6 +3109,149 @@ fn eine_verknuepfung_im_unterbaum_wird_nicht_gelesen() {
             treffer: true
         }],
         "derselbe Text ueber seinen echten Ort"
+    );
+}
+
+/// Die drei Staende, in denen eine Datei mit dem gesuchten Wort liegen kann:
+/// lesbarer Klartext, derselbe ohne Leserecht und einer ueber der Grenze.
+///
+/// Der dritte ist der Beleg, dass nicht geoeffnet wird: wer die Datei anfasst,
+/// erfaehrt ihre Groesse und zaehlt sie.
+#[derive(Debug, Clone, Copy)]
+enum Geheimnisstand {
+    Lesbar,
+    OhneLeserecht,
+    UeberDerGrenze,
+}
+
+/// Legt im Ordner eine Datei dieses Namens in diesem Stand an.
+fn geheimnis_ablegen(ordner: &Path, name: &str, stand: Geheimnisstand) {
+    let pfad = ordner.join(name);
+    let mut inhalt = b"## Bank\npassword: gesuchtes\n".to_vec();
+    if matches!(stand, Geheimnisstand::UeberDerGrenze) {
+        let zuviel = usize::try_from(PROBENGRENZE).expect("die Grenze passt in usize") + 1;
+        inhalt.resize(zuviel, b'x');
+    }
+    fs::write(&pfad, inhalt).expect("Datei laesst sich nicht schreiben");
+    if matches!(stand, Geheimnisstand::OhneLeserecht) {
+        fs::set_permissions(&pfad, fs::Permissions::from_mode(0o000))
+            .expect("Rechte lassen sich nicht entziehen");
+    }
+}
+
+/// Der Befund zu einem Auftrag und die Summe beider Zaehler der ungelesenen
+/// Dateien.
+fn mit_beiden_zaehlern(wurzel: &Path, name: &str, art: Auftragsart) -> (Vec<bool>, u64) {
+    let durchlauf = Durchlauf::starten(
+        bestand_aus(&[(7, name)]),
+        vec![Auftrag { index: 7, art }],
+        wurzel.to_path_buf(),
+        Muster::aus("gesuchtes"),
+        Some(PROBENGRENZE),
+        1,
+    );
+    let befunde = befunde_einsammeln(&durchlauf)
+        .into_iter()
+        .map(|meldung| meldung.treffer)
+        .collect();
+    (befunde, durchlauf.zu_gross() + durchlauf.nur_in_der_cloud())
+}
+
+/// Flach bleibt eine `secrets.txt` an jedem Ort ungelesen: kein Treffer und
+/// kein Zaehler, in jedem Stand und in jeder Schreibung; dieselbe Datei unter
+/// einem anderen Namen trifft oder zaehlt.
+#[test]
+fn eine_secrets_txt_bleibt_dem_flachen_inhaltsfilter_verschlossen() {
+    for stand in [
+        Geheimnisstand::Lesbar,
+        Geheimnisstand::OhneLeserecht,
+        Geheimnisstand::UeberDerGrenze,
+    ] {
+        for name in ["secrets.txt", "Secrets.TXT"] {
+            let ordner = Pruefordner::neu("inhalt-geheimnis-flach");
+            geheimnis_ablegen(ordner.pfad(), name, stand);
+            assert_eq!(
+                mit_beiden_zaehlern(ordner.pfad(), name, Auftragsart::Inhalt),
+                (vec![false], 0),
+                "{name} {stand:?}"
+            );
+        }
+        // Die Gegenprobe: am Namen liegt es und nicht am Stand.
+        let ordner = Pruefordner::neu("inhalt-geheimnis-flach-gegenprobe");
+        geheimnis_ablegen(ordner.pfad(), "notes.txt", stand);
+        let soll = match stand {
+            Geheimnisstand::Lesbar => (vec![true], 0),
+            // Unlesbar ist auch sonst ein Nichttreffer ohne Zaehler.
+            Geheimnisstand::OhneLeserecht => {
+                rechtesperre_haelt_oder_abbruch(
+                    "eine Datei ohne Leserecht traegt nichts bei",
+                    fs::read(ordner.pfad().join("notes.txt")).is_err(),
+                );
+                (vec![false], 0)
+            }
+            Geheimnisstand::UeberDerGrenze => (vec![false], 1),
+        };
+        assert_eq!(
+            mit_beiden_zaehlern(ordner.pfad(), "notes.txt", Auftragsart::Inhalt),
+            soll,
+            "notes.txt {stand:?}"
+        );
+    }
+}
+
+/// Dasselbe im Unterbaum: eine `secrets.txt` entscheidet den Ordner nicht und
+/// zaehlt nicht, und sie haelt den Abstieg nicht an, eine andere Datei daneben
+/// wird weiter gelesen.
+#[test]
+fn eine_secrets_txt_bleibt_der_tiefen_suche_verschlossen() {
+    for stand in [
+        Geheimnisstand::Lesbar,
+        Geheimnisstand::OhneLeserecht,
+        Geheimnisstand::UeberDerGrenze,
+    ] {
+        for name in ["secrets.txt", "Secrets.TXT"] {
+            let ordner = Pruefordner::neu("inhalt-geheimnis-tief");
+            let tief = ordner.unter("aussen").join("a").join("b");
+            fs::create_dir_all(&tief).expect("Kette laesst sich nicht anlegen");
+            geheimnis_ablegen(&tief, name, stand);
+            geheimnis_ablegen(&ordner.unter("aussen"), name, stand);
+            assert_eq!(
+                mit_beiden_zaehlern(ordner.pfad(), "aussen", Auftragsart::Unterbaum),
+                (vec![false], 0),
+                "{name} {stand:?}"
+            );
+
+            geheimnis_ablegen(&tief, "notes.txt", Geheimnisstand::Lesbar);
+            assert_eq!(
+                mit_beiden_zaehlern(ordner.pfad(), "aussen", Auftragsart::Unterbaum),
+                (vec![true], 0),
+                "{name} {stand:?}: die Datei daneben traegt das Wort"
+            );
+        }
+    }
+}
+
+/// Der Filter nach Namen gilt fuer `secrets.txt` unveraendert, flach am
+/// Ordnermodell und im Unterbaum auch bei wirkendem Inhaltsfilter.
+#[test]
+fn der_name_secrets_txt_traegt_den_filter_weiter() {
+    let mut modell = handmodell([
+        handeintrag("secrets.txt", Typ::Datei),
+        handeintrag("notes.txt", Typ::Datei),
+    ]);
+    modell.inhalt_setzen(true);
+    modell.filtertext_setzen("secret");
+    assert_eq!(namen(&modell), ["secrets.txt"]);
+
+    let ordner = Pruefordner::neu("inhalt-geheimnis-name");
+    let aussen = ordner.ordner("aussen");
+    geheimnis_ablegen(&aussen, "secrets.txt", Geheimnisstand::OhneLeserecht);
+    assert_eq!(
+        einen_ordner_mit_inhalt_entscheiden(ordner.pfad(), "aussen", "secret", PROBENGRENZE),
+        vec![Befundmeldung {
+            index: 7,
+            treffer: true
+        }]
     );
 }
 

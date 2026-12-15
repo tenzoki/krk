@@ -14,7 +14,7 @@
 //! [`ersetzen`] ist der eine Schreiber, und er wird an drei Stellen gerufen:
 //!
 //! - **beim Start**, in `oberflaeche_aufbauen` unmittelbar nach
-//!   `sitzung_laden` und vor der ersten Tabliste. Bis dahin haelt der Griff
+//!   `sitzung_laden` und vor Vorschau und Editor. Bis dahin haelt der Griff
 //!   den Platzhalter aus [`ungelesen`], den kein Frager zu sehen bekommt;
 //! - **bei F2**, mit der ueber `canonicalize` erneuerten aufgeloesten Form;
 //! - ab Stufe 3 **bei „Ort waehlen…“**.
@@ -24,12 +24,10 @@
 //! Wer auf einem Arbeitsfaden fragt, bekommt beim Auftrag eine Abschrift des
 //! Wertes ([`lesen`]) und nicht den Griff: ein `Rc<RefCell<…>>` gehoert dem
 //! Hauptfaden, und der Uebersetzer haelt das, weil `Rc` nicht `Send` ist.
-//! Solche Abschriften leben an vier Stellen ueber einen Aufruf hinaus: im
-//! Ladeauftrag der Vorschau, im Einfaerbelauf der Vorschau, in der Eigenschaft
-//! „ohne Inhaltsauftrag“ jedes Ordnermodells (gesetzt je Lesevorgang in
-//! `Tabliste::lesen_starten`) und im Dateityp, den das Editormodell beim
-//! Uebernehmen einer gelesenen Datei festlegt. Ein Wechsel des Orts erreicht
-//! sie erst mit dem naechsten Auftrag.
+//! Solche Abschriften leben an drei Stellen ueber einen Aufruf hinaus: im
+//! Ladeauftrag der Vorschau, im Einfaerbelauf der Vorschau und im Dateityp, den
+//! das Editormodell beim Uebernehmen einer gelesenen Datei festlegt. Ein
+//! Wechsel des Orts erreicht sie erst mit dem naechsten Auftrag.
 //!
 //! # Zwei Fragen, zwei Leser
 //!
@@ -109,13 +107,6 @@ pub type Heimgriff = Rc<RefCell<Notizlage>>;
 #[must_use]
 pub fn ungelesen() -> Heimgriff {
     Rc::new(RefCell::new(Notizlage::default()))
-}
-
-/// Ein Griff auf einen geltenden Ort; fuer Pruefmodule.
-#[cfg(test)]
-#[must_use]
-pub fn mit(heim: Heimordner) -> Heimgriff {
-    Rc::new(RefCell::new(Notizlage::gilt(heim)))
 }
 
 /// Eine Abschrift des Ordners, an dem die Regeln des Notizordners gelten: der

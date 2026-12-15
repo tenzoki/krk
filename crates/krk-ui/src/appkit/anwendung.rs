@@ -2356,12 +2356,10 @@ impl Anwendungsdelegierter {
 
         let (sitzung, mut meldungen, notizort) = self.sitzung_laden();
         // **Der Ort geht hier in den Griff, und die Stelle ist tragend**: vor
-        // der ersten Tabliste, weil jede ihn je Lesevorgang nach der
-        // Eigenschaft „ohne Inhaltsauftrag“ fragt, und vor Vorschau und
-        // Editor, die ihn beim ersten Auftrag abschreiben. Bis zu dieser Zeile
-        // haelt der Griff den Platzhalter aus `neu`, den niemand gefragt hat.
-        // Die Quelltextprobe `der_griff_steht_vor_der_ersten_tabliste` haelt
-        // die Reihenfolge.
+        // Vorschau und Editor, die ihn beim ersten Auftrag abschreiben. Bis zu
+        // dieser Zeile haelt der Griff den Platzhalter aus `neu`, den niemand
+        // gefragt hat. Die Quelltextprobe
+        // `der_griff_steht_vor_vorschau_und_editor` haelt die Reihenfolge.
         let zuhause = pfade::benutzerverzeichnis();
         let gemerkt = sitzung.notizordner.as_deref();
         if let Some(zeile) = ort::startzeile(&notizort, gemerkt, zuhause.as_deref()) {
@@ -2378,17 +2376,15 @@ impl Anwendungsdelegierter {
         *ivars.modell.borrow_mut() = Fenstermodell::aus_sitzung(&sitzung);
 
         let dateifenster = [
-            // Jede Tabliste bekommt eine Abschrift des einen Griffs und fragt
-            // ihn je Lesevorgang nach der Eigenschaft „ohne Inhaltsauftrag“ (5.2).
             Dateifenster::bauen(
                 mtm,
                 Fensterseite::Links,
-                Tabliste::aus_zustand(&sitzung.fenster[0], Rc::clone(&ivars.heim)),
+                Tabliste::aus_zustand(&sitzung.fenster[0]),
             ),
             Dateifenster::bauen(
                 mtm,
                 Fensterseite::Rechts,
-                Tabliste::aus_zustand(&sitzung.fenster[1], Rc::clone(&ivars.heim)),
+                Tabliste::aus_zustand(&sitzung.fenster[1]),
             ),
         ];
         let leiste = Leiste::bauen(mtm);
@@ -7507,10 +7503,10 @@ impl Anwendungsdelegierter {
     /// schon trug: Griff, Einstellungen, Sitzung, Nachzug, Statuszeile.
     ///
     /// **In dieser Reihenfolge, und die Stelle des Griffs ist tragend**: die
-    /// Tablisten und die Vorschau fragen beim Nachziehen den Griff, also muss
-    /// er vorher den neuen Ort halten. `alt` ist der Ordner, an dem die Regeln
-    /// bis eben galten ([`heimgriff::lesen`], auch der Schutzort): Tabs und
-    /// Vorschau-Tabs dort tragen noch die Abschrift des alten Werts. Der
+    /// Vorschau fragt beim Nachziehen den Griff, also muss er vorher den neuen
+    /// Ort halten. `alt` ist der Ordner, an dem die Regeln bis eben galten
+    /// ([`heimgriff::lesen`], auch der Schutzort): Vorschau-Tabs dort tragen
+    /// noch die Abschrift des alten Werts. Der
     /// Wechselsatz nennt als alten Ort den gemerkten vor der Uebernahme.
     fn ort_wechseln(
         &self,
@@ -15781,9 +15777,7 @@ mod notizordnerproben {
             aktiver_tab: 0,
             tabs: vec![krk_core::ablage::Tab::auf("/krk-probe/eins")],
         };
-        Tabliste::aus_zustand(&zustand, crate::heimgriff::ungelesen())
-            .aktiver()
-            .stand()
+        Tabliste::aus_zustand(&zustand).aktiver().stand()
     }
 
     /// Der ausgelieferte Code jeder Datei: ohne Probenziele und ohne die
@@ -16372,10 +16366,10 @@ mod notizordnerproben {
         );
     }
 
-    /// Der Griff bekommt den Ort unmittelbar nach `sitzung_laden` und vor der
-    /// ersten Tabliste, die ihn je Lesevorgang fragt.
+    /// Der Griff bekommt den Ort unmittelbar nach `sitzung_laden` und vor
+    /// Vorschau und Editor, die ihn beim ersten Auftrag abschreiben.
     #[test]
-    fn der_griff_steht_vor_der_ersten_tabliste() {
+    fn der_griff_steht_vor_vorschau_und_editor() {
         let aufbau = rumpf(&diese_datei(), "oberflaeche_aufbauen");
         let stelle = |nadel: &str| {
             aufbau
@@ -16384,12 +16378,16 @@ mod notizordnerproben {
         };
         let laden = stelle(concat!("self.sitzung_", "laden()"));
         let setzen = stelle(concat!("heimgriff::", "ersetzen("));
-        let tabliste = stelle(concat!("Tabliste::aus_", "zustand("));
         assert!(laden < setzen, "der Griff wird vor dem Laden gesetzt");
-        assert!(
-            setzen < tabliste,
-            "die erste Tabliste entsteht vor dem gesetzten Griff"
-        );
+        for frager in [
+            concat!("Vorschaufenster::", "bauen("),
+            concat!("Editorbereich::", "bauen("),
+        ] {
+            assert!(
+                setzen < stelle(frager),
+                "{frager} steht vor dem gesetzten Griff"
+            );
+        }
     }
 
     /// „Ort waehlen…“ hat eine Rufkette ohne Start: `ort_uebernehmen` allein

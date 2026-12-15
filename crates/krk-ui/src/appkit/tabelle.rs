@@ -7822,7 +7822,7 @@ mod tests {
             aktiver_tab: 0,
             tabs: vec![krk_core::ablage::Tab::auf(&unten)],
         };
-        let tabs = Tabliste::aus_zustand(&zustand, crate::heimgriff::ungelesen());
+        let tabs = Tabliste::aus_zustand(&zustand);
         // Allein die Datenquelle mit ihrer Tabelle und nicht das ganze
         // Dateifenster: `Dateifenster::bauen` wartet ohne laufenden
         // Hauptfaden zehn Sekunden, und die Tableiste, der Delegierte und der
@@ -7866,7 +7866,7 @@ mod tests {
             aktiver_tab: 0,
             tabs: vec![krk_core::ablage::Tab::auf(ordner)],
         };
-        let tabs = Tabliste::aus_zustand(&zustand, crate::heimgriff::ungelesen());
+        let tabs = Tabliste::aus_zustand(&zustand);
         let rahmen = NSRect::new(NSPoint::ZERO, NSSize::ZERO);
         let tabelle = Dateiliste::neu(mtm, rahmen);
         let sicht = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), rahmen);
@@ -8615,7 +8615,7 @@ mod tests {
                 .map(krk_core::ablage::Tab::auf)
                 .collect(),
         };
-        Tabliste::aus_zustand(&zustand, crate::heimgriff::ungelesen())
+        Tabliste::aus_zustand(&zustand)
     }
 
     fn frage(sprung: u64, tabs: &Tabliste) -> Pfadfrage {

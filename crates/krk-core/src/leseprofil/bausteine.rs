@@ -145,6 +145,11 @@
 //! Kosten eines Profils nach oben begrenzt wie bisher, und eine Pfadfrage
 //! vor dem Buchen kostete jede lokale Datei einen Systemaufruf mehr.
 //!
+//! **Eine `secrets.txt` wird an keinem Ort geoeffnet.** `angelesener_text` fragt
+//! [`ist_geheimnisname`] vor der Schleuse und liefert fuer sie keinen Text,
+//! gleich ob sie verschluesselt ist: eine Feldzeile oder ein Titel zeigte sonst
+//! ohne PIN, was in ihr steht. Auch sie ist im Haushalt gebucht.
+//!
 //! **Beide Merker leben genau so lange wie ein [`Lauf`]**, also fuer eine
 //! Zusammenfassung. Zwei Zusammenfassungen desselben Ordners nacheinander lesen
 //! zweimal; alles andere zeigte dem Nutzer einen Stand von vorhin.
@@ -257,6 +262,7 @@ use std::time::SystemTime;
 
 use regex::Regex;
 
+use crate::heimordner::ist_geheimnisname;
 use crate::text::datei::{Platzhalterregel, anlesen};
 use crate::verzeichnis::leser::{self, Lesestand};
 use crate::verzeichnis::sys::ortszeit;
@@ -1120,10 +1126,10 @@ pub fn kalendertext(zeitpunkt: SystemTime) -> Option<String> {
 /// Werkbank, an der die Runde gemessen hat, traegt keiner von 82 Datensaetzen
 /// im gemeinsamen Speicher eine Markdown-Ueberschrift.
 ///
-/// Auf den Dateinamen faellt die Regel in drei Lagen zurueck, und in allen
-/// dreien ist er die einzige Auskunft, die es gibt: die Datei ist leer, sie
-/// laesst sich nicht lesen, oder sie ist kein Text. Die letzten zwei kommen
-/// hier schon als `None` an; lesen tut allein [`Lauf::angelesen`].
+/// Auf den Dateinamen faellt die Regel zurueck, wenn die Datei leer ist oder
+/// keinen Text hergibt; in jeder dieser Lagen ist er die einzige Auskunft, die
+/// es gibt. Ohne Text kommt sie hier schon als `None` an; welche Lagen das
+/// sind, sagt `angelesener_text`, und lesen tut allein [`Lauf::angelesen`].
 fn titel(text: Option<&str>, name: &str) -> String {
     text.and_then(titelzeile).unwrap_or_else(|| name.to_owned())
 }
@@ -1138,13 +1144,17 @@ fn titelzeile(text: &str) -> Option<String> {
 
 /// Die ersten [`HOECHSTENS_BYTES`] Bytes einer Datei als Text (C6.6).
 ///
-/// `None` heisst: nicht lesbar, kein Text, oder die Datei liegt nur in der
-/// Cloud. Eine solche Datei wird nicht geoeffnet, denn [`Platzhalterregel::Meiden`]
-/// laesst die Schleuse vor dem Oeffnen mit `Lesehindernis::Platzhalter`
-/// antworten; ein Download findet nicht statt. Gebucht ist sie im Haushalt
-/// trotzdem, weil [`Lauf::angelesen`] vor diesem Aufruf bucht (Modulkopf,
-/// „Eine Datei wird je Zusammenfassung hoechstens einmal angelesen").
+/// `None` heisst: nicht lesbar, kein Text, die Datei heisst `secrets.txt`, oder
+/// sie liegt nur in der Cloud. Die letzten zwei werden nicht geoeffnet: die eine
+/// faellt am Namen, fuer die andere laesst [`Platzhalterregel::Meiden`] die
+/// Schleuse vor dem Oeffnen mit `Lesehindernis::Platzhalter` antworten; ein
+/// Download findet nicht statt. Gebucht sind beide im Haushalt trotzdem, weil
+/// [`Lauf::angelesen`] vor diesem Aufruf bucht (Modulkopf, „Eine Datei wird je
+/// Zusammenfassung hoechstens einmal angelesen").
 fn angelesener_text(pfad: &Path) -> Option<String> {
+    if ist_geheimnisname(pfad) {
+        return None;
+    }
     let bytes = anlesen(pfad, HOECHSTENS_BYTES, Platzhalterregel::Meiden, &|| true).ok()?;
     lesbarer_anfang(&bytes).map(str::to_owned)
 }
