@@ -1,0 +1,23 @@
+{
+  "schema": "fusion.record/v1",
+  "id": "b8b78c3c-ad18-487b-bc34-d02669becad5",
+  "workbench_id": "c7696ae5-2068-4e85-968d-64a4d8f23845",
+  "kind": "issue",
+  "narrative": {
+    "path": "work-packages/261215-1927-jede-secrets-txt-passwortgeschuetzt-mit-einer-pin/issues/261215-2345-pin-aendern-meldet-ohne-angelegten-notizordner-jedes-mal-eine-nicht-umgestellte-datei-die-es-nie-gab.md"
+  },
+  "filed_by": {
+    "actor": "reviewer",
+    "person": "Kai Stalmann <ks@qantr.com>"
+  },
+  "references": [],
+  "provenance": {
+    "source": "created",
+    "legacy_fields": {}
+  },
+  "extensions": {},
+  "control": {
+    "state": "in_progress",
+    "disposition": null
+  }
+}

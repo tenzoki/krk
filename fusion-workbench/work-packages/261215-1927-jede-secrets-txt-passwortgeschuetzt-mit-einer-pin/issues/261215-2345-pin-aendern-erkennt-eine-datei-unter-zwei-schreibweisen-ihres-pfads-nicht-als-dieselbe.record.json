@@ -1,0 +1,23 @@
+{
+  "schema": "fusion.record/v1",
+  "id": "3b50282d-28c7-440f-ba3e-59ab42bd08c8",
+  "workbench_id": "c7696ae5-2068-4e85-968d-64a4d8f23845",
+  "kind": "issue",
+  "narrative": {
+    "path": "work-packages/261215-1927-jede-secrets-txt-passwortgeschuetzt-mit-einer-pin/issues/261215-2345-pin-aendern-erkennt-eine-datei-unter-zwei-schreibweisen-ihres-pfads-nicht-als-dieselbe.md"
+  },
+  "filed_by": {
+    "actor": "reviewer",
+    "person": "Kai Stalmann <ks@qantr.com>"
+  },
+  "references": [],
+  "provenance": {
+    "source": "created",
+    "legacy_fields": {}
+  },
+  "extensions": {},
+  "control": {
+    "state": "in_progress",
+    "disposition": null
+  }
+}

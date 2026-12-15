@@ -1,0 +1,23 @@
+{
+  "schema": "fusion.record/v1",
+  "id": "30341110-1779-483f-b655-3d70b18a38c3",
+  "workbench_id": "c7696ae5-2068-4e85-968d-64a4d8f23845",
+  "kind": "issue",
+  "narrative": {
+    "path": "work-packages/261215-1927-jede-secrets-txt-passwortgeschuetzt-mit-einer-pin/issues/261215-2345-verbinden-verliert-alle-eingaben-wenn-das-schreiben-scheitert-oder-ein-anderer-gang-laeuft.md"
+  },
+  "filed_by": {
+    "actor": "reviewer",
+    "person": "Kai Stalmann <ks@qantr.com>"
+  },
+  "references": [],
+  "provenance": {
+    "source": "created",
+    "legacy_fields": {}
+  },
+  "extensions": {},
+  "control": {
+    "state": "in_progress",
+    "disposition": null
+  }
+}
