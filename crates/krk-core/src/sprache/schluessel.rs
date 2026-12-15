@@ -1208,6 +1208,63 @@ pub enum Text {
     OrtwahlFrage,
     /// `pin::hinweis`: der Text unter der Frage des PIN-Blattes.
     PinHinweis,
+    /// `Anwendungsdelegierter::geheimnisschritt`: die Frage vor dem Verschluesseln einer Datei im Klartext; `{name}`.
+    GeheimnisFrageVerschluesseln,
+    /// Dieselbe Frage: was geschieht.
+    GeheimnisVerschluesselnErlaeuterung,
+    /// Der Zusatz dazu, wenn weitere harte Verweise auf die Datei zeigen.
+    GeheimnisVerschluesselnWeitereNamen,
+    /// Dieselbe Frage: die bestaetigende Schaltflaeche.
+    GeheimnisVerschluesselnKnopf,
+    /// `geheimnisgang::Umstellweg::meldung` nach dem Verschluesseln einer Datei im Klartext; `{pfad}`.
+    GeheimnisJetztVerschluesselt,
+    /// Dieselbe Stelle fuer eine Datei, die eine eigene PIN hatte; `{pfad}`.
+    GeheimnisJetztGemeinsam,
+    /// `Geheimnisgang::weiter`: beim Umstellen eine PIN, die nicht die gemeinsame ist.
+    GeheimnisGemeinsamePinFalsch,
+    /// `Geheimnisgang::nach_dem_lesen`: die PIN stimmt, die Pruefung des Inhalts nicht.
+    GeheimnisInhaltVeraendert,
+    /// `Geheimnisgang::nicht_umgestellt`: die Datei ist nicht mehr da.
+    GeheimnisInzwischenFort,
+    /// `Geheimnisgang::nicht_umgestellt`: die Datei hat sich waehrenddessen geaendert.
+    GeheimnisInzwischenGeaendert,
+    /// `Geheimnisgang::nicht_umgestellt`: das Schreiben ist gescheitert; `{grund}`.
+    GeheimnisNichtVerschluesselt,
+    /// `Geheimnisgang::weiter`: der Arbeitsfaden entstand nicht oder brach ab; `{grund}`.
+    GeheimnisVorgangAbgebrochen,
+    /// `geheimnisgang::mit_eigener_pin`: die Datei des Notizordners ist offen, die gemeinsame PIN ungeprueft; `{grund}`.
+    GeheimnisMitEigenerPin,
+    /// `geheimnisgang::bezugsgrund`: die Datei im Notizordner ist nicht erreichbar.
+    GeheimnisNotizdateiNichtErreichbar,
+    /// `geheimnisgang::bezugsgrund`: die Datei im Notizordner ist nicht lesbar oder beschaedigt; `{grund}`.
+    GeheimnisNotizdateiNichtLesbar,
+    /// `Anwendungsdelegierter::registergrund`: es gibt keinen Ablageordner.
+    GeheimnisOhneAblageordner,
+    /// `Anwendungsdelegierter::registergrund`: die Sperre der Ablage ist nicht zu nehmen; `{fehler}`.
+    GeheimnisAblageGesperrt,
+    /// `Anwendungsdelegierter::registergrund`: `protected.toml` ist nicht zu lesen; `{fehler}`.
+    GeheimnisAblageNichtLesbar,
+    /// `Anwendungsdelegierter::registergrund`: `protected.toml` ist nicht zu schreiben; `{fehler}`.
+    GeheimnisAblageNichtGeschrieben,
+    /// `Anwendungsdelegierter::geheimnisort_eintragen`: der Ort einer geoeffneten Datei ging nicht in `protected.toml`; `{pfad}`, `{grund}`.
+    GeheimnisOrtNichtGemerkt,
+    /// `pin::hinweis` fuer `Pinform::Festlegen` und `Pinform::Eingeben`; `{hinweis}` ist `PinHinweis`.
+    PinHinweisGemeinsam,
+    /// `pin::hinweis` fuer `Pinform::Gemeinsame`.
+    PinHinweisDateiMitEigener,
+    /// `pin::hinweis` fuer `Pinform::Fruehere`.
+    PinHinweisFruehere,
+    /// `pin::hinweis` fuer `Pinform::Aendern`; `{hinweis}` ist `PinHinweis`.
+    PinHinweisAendern,
+    /// `pin::frage` fuer `Pinform::Gemeinsame`.
+    PinFrageGemeinsame,
+    /// `pin::frage` fuer `Pinform::Fruehere`.
+    PinFrageFruehere,
+    /// `Editorbereich::pinwechsel`: die neue PIN ging nicht in `protected.toml`; `{grund}`, `{bleibt}` ist `PinBleibt`.
+    PinRegisterNichtGeschrieben,
+    /// `Anwendungsdelegierter::pinwechsel_eintragen`: die gehaltene Datei
+    /// haengt nicht an der PIN, die KRK als gemeinsame kennt.
+    PinErstNeuOeffnen,
     /// `pin::abweichung`: die zweite Eingabe weicht von der ersten ab.
     PinAbweichung,
     /// `pin::frage` fuer `Pinform::Festlegen`.
@@ -1305,9 +1362,6 @@ pub enum Text {
     /// `Editormodell::oeffnen`: `secrets.txt` ohne PIN, als Grund hinter
     /// „laesst sich nicht im Editor oeffnen“.
     EditorOhnePin,
-    /// `Editormodell::oeffnen`: eine PIN fuer eine Datei, die keine
-    /// `secrets.txt` ist.
-    EditorKeineVerschluesselteDatei,
     /// `geheimnisse_lesen` bei `Lesehindernis::ZuGross`.
     EditorGeheimnisseZuGross,
     /// `geheimnisse_lesen` bei `Lesehindernis::Deskriptormangel`.
@@ -1922,7 +1976,7 @@ pub enum Text {
 
 impl Text {
     /// Alle Schluessel, in der Reihenfolge der Aufzaehlung.
-    pub const ALLE: [Text; 774] = [
+    pub const ALLE: [Text; 801] = [
         Text::WirkungsbereichDateifenster,
         Text::WirkungsbereichLeiste,
         Text::WirkungsbereichDateibereiche,
@@ -2409,6 +2463,34 @@ impl Text {
         Text::OrtwahlWaehlen,
         Text::OrtwahlFrage,
         Text::PinHinweis,
+        Text::GeheimnisFrageVerschluesseln,
+        Text::GeheimnisVerschluesselnErlaeuterung,
+        Text::GeheimnisVerschluesselnWeitereNamen,
+        Text::GeheimnisVerschluesselnKnopf,
+        Text::GeheimnisJetztVerschluesselt,
+        Text::GeheimnisJetztGemeinsam,
+        Text::GeheimnisGemeinsamePinFalsch,
+        Text::GeheimnisInhaltVeraendert,
+        Text::GeheimnisInzwischenFort,
+        Text::GeheimnisInzwischenGeaendert,
+        Text::GeheimnisNichtVerschluesselt,
+        Text::GeheimnisVorgangAbgebrochen,
+        Text::GeheimnisMitEigenerPin,
+        Text::GeheimnisNotizdateiNichtErreichbar,
+        Text::GeheimnisNotizdateiNichtLesbar,
+        Text::GeheimnisOhneAblageordner,
+        Text::GeheimnisAblageGesperrt,
+        Text::GeheimnisAblageNichtLesbar,
+        Text::GeheimnisAblageNichtGeschrieben,
+        Text::GeheimnisOrtNichtGemerkt,
+        Text::PinHinweisGemeinsam,
+        Text::PinHinweisDateiMitEigener,
+        Text::PinHinweisFruehere,
+        Text::PinHinweisAendern,
+        Text::PinFrageGemeinsame,
+        Text::PinFrageFruehere,
+        Text::PinRegisterNichtGeschrieben,
+        Text::PinErstNeuOeffnen,
         Text::PinAbweichung,
         Text::PinFrageFestlegen,
         Text::PinFrageEingeben,
@@ -2453,7 +2535,6 @@ impl Text {
         Text::PinNichtAbleitbarGrund,
         Text::EditorKeineTextmarkeInGeheimnissen,
         Text::EditorOhnePin,
-        Text::EditorKeineVerschluesselteDatei,
         Text::EditorGeheimnisseZuGross,
         Text::EditorGeheimnisseKeinDateizugriff,
         Text::EditorGeheimnisseNichtLesbar,

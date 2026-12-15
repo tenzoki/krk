@@ -92,7 +92,7 @@
 //! # Zwei Flaechen fuer eine Formatansicht
 //!
 //! **Jede `tasks.txt`, an jedem Ort, zeigt die Formatansicht als Tabelle**, und
-//! ebenso `secrets.txt` im erkannten Notizordner
+//! ebenso jede `secrets.txt`
 //! ([`super::eintragsansicht`]), deckungsgleich mit der Rolle der Textflaeche;
 //! jede andere Datei und jede Datei in der Rohansicht zeigt die Textflaeche.
 //! Welche der beiden zu sehen ist, folgt aus der [`Editorform`], die
@@ -545,7 +545,6 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use block2::RcBlock;
-use dispatch2::MainThreadBound;
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send, sel};
@@ -568,8 +567,7 @@ use krk_core::heimordner::eintraege::geheimnisse::{self, Geheimnisentwurf};
 use krk_core::heimordner::eintraege::{
     self, Aufgaben, Block, Neustand, Notizen, Richtung, aufgaben,
 };
-use krk_core::heimordner::schluesselmerker::Schluesselmerker;
-use krk_core::heimordner::tresor::{Oeffnungsmittel, Pin, Schluessel};
+use krk_core::heimordner::tresor::{Pin, Schluessel};
 use krk_core::heimordner::{self, Sonderdatei, Umbenennung};
 use krk_core::sprache::{Text, Zahlwort, anzahl, satz, text};
 use krk_core::tasten::Kommando;
@@ -580,9 +578,10 @@ use krk_core::text::{
 use krk_core::trenntext::{self, Dialekt, Herkunft, Satzindex, Trenntextstand, Zellbereich};
 
 use crate::editormodell::{
-    Ansicht, Dateityp, Editormodell, Geheimnisweg, Ladeausgang, Pinwechselausgang,
-    Schreibgangsperre, Sicherungsausgang, Suchlauf, geheimnisweg,
+    Ansicht, Dateityp, Editormodell, Ladeausgang, Pinregister, Pinwechselausgang,
+    Schreibgangsperre, Sicherungsausgang, Suchlauf,
 };
+use crate::geheimnisgang::Geheimnisaufnahme;
 use crate::heimgriff::{self, Heimgriff};
 use crate::hervorhebung::{
     Abholung, Darstellungsart, Einfaerbungsstand, Einfaerbungsvorgang, Formatierung, Tafel,
@@ -592,7 +591,6 @@ use crate::quicknote::{QUICKNOTEGRENZE, Rueckkehr};
 use crate::quicknotesicherung::{
     Sicherung, Sicherungsmeldung, Sicherungsstand, Unlesbar, Vormerkung,
 };
-use crate::tresorweg;
 
 use super::bereichsleiste::Kommandomelder;
 use super::blaetter::suche::Suchwahl;
@@ -601,14 +599,13 @@ use super::eintragsansicht::{
 };
 use super::knopfzeile::{KNOPFZEILE, Knopfzeile, PROTOKOLLKNOEPFE};
 use super::koordinaten;
-use super::nebenfaden::{self, PLATTENFRAGE};
+use super::nebenfaden;
 use super::nummernspalte::{self, Nummernspalte};
 use super::quicknote::Quicknote;
 use super::statuszeile;
 use super::teilen;
 use super::textautomatik;
 use super::textmerkmale;
-use crate::plattenwarte::Plattenbefehl;
 
 /// Welche der zwei Umformungen der Quicknote: Singlestrip
 /// (`krk_core::text::glaetten::befehl`) oder Format
@@ -2576,10 +2573,10 @@ fn editorform(ansicht: Ansicht, typ: Dateityp) -> Editorform {
 enum Oeffnungsweg {
     /// Der gewoehnliche Ladeauftrag ohne PIN.
     Laden,
-    /// `secrets.txt` auf einen Befehl hin: erst das PIN-Blatt, kein
+    /// Eine `secrets.txt` auf einen Befehl hin: der Gang hinter der PIN, kein
     /// Ladeauftrag.
-    PinErfragen,
-    /// `secrets.txt` aus der Sitzung: nichts, kein Ladeauftrag und kein
+    HinterDerPin,
+    /// Eine `secrets.txt` aus der Sitzung: nichts, kein Ladeauftrag und kein
     /// Blatt.
     Unterlassen,
 }
@@ -2608,34 +2605,29 @@ fn oeffnungsweg(
             if herkunft.ist_aus_sitzung() {
                 Oeffnungsweg::Unterlassen
             } else {
-                Oeffnungsweg::PinErfragen
+                Oeffnungsweg::HinterDerPin
             }
         }
     }
 }
 
-/// Woran die Antwort auf die Groesse von `secrets.txt` ihre Frage wiedererkennt:
-/// beim Fragen festgehalten und bei der Antwort gegen den Stand von dann
-/// gehalten.
+/// Woran der Gang einer `secrets.txt` erkennt, dass er noch gilt: beim Beginn
+/// festgehalten und vor jedem Blatt, jeder Antwort und der Aufnahme gegen den
+/// Stand von dann gehalten (`Anwendungsdelegierter::geheimnislauf_gilt`).
 ///
-/// **Sie gilt, solange der Editor beim Stand der Frage ist:** seitdem wurde nichts
-/// geoeffnet oder neu geladen, und er haelt dieselbe Datei in derselben
-/// Betriebsart. Sonst waere die Datei inzwischen gewechselt, und das Blatt oder
-/// der Ladeauftrag zoege den Editor von ihr weg.
+/// **Er gilt, solange der Editor beim Stand des Beginns ist:** seitdem wurde
+/// nichts geoeffnet oder neu geladen, und er haelt dieselbe Datei in derselben
+/// Betriebsart. Sonst waere die Datei inzwischen gewechselt, und ein Blatt oder
+/// die Aufnahme zoege den Editor von ihr weg. Der Vergleich ist rein und ohne
+/// Systemaufruf.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Oeffnungsstand {
+pub(super) struct Oeffnungsstand {
     /// Die Nummer des juengsten Oeffnens.
     nummer: u64,
     /// Die gehaltene Datei.
     gehalten: Option<PathBuf>,
     /// Ob die Quicknote offen ist.
     quicknote: bool,
-}
-
-/// Sagt, ob die Antwort auf die Groesse noch gilt ([`Oeffnungsstand`]). Rein und
-/// ohne Systemaufruf.
-fn geheimnisgroesse_gilt(gefragt: &Oeffnungsstand, jetzt: &Oeffnungsstand) -> bool {
-    gefragt == jetzt
 }
 
 /// Die zwei Rahmen unter dem Kopf, wenn der Editor Text zeigt: zuerst der der
@@ -3047,11 +3039,11 @@ pub struct EditorIvars {
     /// (`issues/260817-1302_*_zwei-weitere-stellen-tragen-die-verkuerzte-blattsperre-*.md`).
     ///
     /// **Der Aufbau setzt [`Oeffnungsherkunft::Befehl`], und niemand liest ihn.**
-    /// Alle drei Aufrufer von [`Editorbereich::melden`] setzen einen Wert voraus,
+    /// Jeder Aufrufer von [`Editorbereich::melden`] setzt einen Wert voraus,
     /// den es nur nach einem `datei_oeffnen` gibt: dieses selbst schreibt vor dem
     /// Melden, [`Editorbereich::ladeausgang_einziehen`] laeuft allein zu einem
-    /// gestarteten Ladevorgang, und
-    /// [`Editorbereich::zurueckgehaltenes_uebernehmen`] kehrt ohne
+    /// gestarteten Ladevorgang, [`Editorbereich::geheimnis_aufnehmen`] setzt ihn
+    /// selbst, und [`Editorbereich::zurueckgehaltenes_uebernehmen`] kehrt ohne
     /// zurueckgehaltene Datei um.
     herkunft: Cell<Oeffnungsherkunft>,
     /// Die Nummer des juengsten Oeffnens ([`Oeffnungsstand`]).
@@ -3059,27 +3051,20 @@ pub struct EditorIvars {
     /// Der geteilte Griff der Erkennung des Notizordners, derselbe, den das
     /// Modell haelt.
     ///
-    /// [`Editorbereich::datei_oeffnen`] fragt ihn, bevor es einen Ladeauftrag
-    /// erteilt: `secrets.txt` im erkannten Ordner geht erst ueber das
-    /// PIN-Blatt (Schritt 5.4b der krkhome-Arbeit). Ein Griff und keine
-    /// Abschrift, aus demselben Grund wie im Modell.
+    /// Gefragt fuer alles, was am Notizordner haengt, etwa ob eine Datei ein
+    /// Protokoll ist. Ein Griff und keine Abschrift, aus demselben Grund wie im
+    /// Modell.
     heim: Heimgriff,
-    /// Der Schluesselmerker des Prozesses, derselbe `Rc`, den der
-    /// Anwendungsdelegierte haelt (Entscheidung 4 des Plans der sechs
-    /// Felder).
-    ///
-    /// **Hier allein gelesen**, ueber `tresorweg::gemerkter_schluessel` in
-    /// [`Editorbereich::datei_oeffnen`]: gilt ein gemerkter Schluessel und ist
-    /// `secrets.txt` nicht leer, oeffnet sie ohne PIN-Blatt. Geschrieben wird
-    /// er beim Anwendungsdelegierten; ein Schluessel aus einer Eingabe geht
-    /// ueber [`Self::schluesselmelder`] dorthin.
-    merker: Rc<RefCell<Schluesselmerker>>,
     /// Die Senke fuer einen Schluessel aus einer eben geprueften Eingabe:
-    /// Oeffnen mit PIN, Festlegen, „PIN ändern" (Entscheidung 3 des Plans
-    /// der sechs Felder). Sie fuehrt zu `Anwendungsdelegierter::schluessel_merken`
+    /// „PIN ändern" (Entscheidung 3 des Plans der sechs Felder); beim Oeffnen
+    /// merkt der Anwendungsdelegierte selbst. Sie fuehrt zu `Anwendungsdelegierter::schluessel_merken`
     /// und haelt den Delegierten **schwach**; `None`, solange der Aufbau nicht
     /// so weit ist.
     schluesselmelder: RefCell<Option<Schluesselmelder>>,
+    /// Der Weg eines PIN-Wechsels in das Register, vom Anwendungsdelegierten
+    /// ([`Pinregister`]); er haelt ihn **schwach**. Ohne ihn aendert sich keine
+    /// PIN.
+    pinregister: RefCell<Option<Pinregister>>,
     /// Das laufende Einfaerben, falls eines laeuft (C3).
     ///
     /// Hoechstens eines. Der Editor haelt hoechstens eine Datei und zeigt
@@ -3327,18 +3312,8 @@ impl Editorbereich {
     /// Baut Kopf und Textflaeche mit einem Modell, das noch keine Datei haelt.
     ///
     /// `heim` ist der eine geteilte Griff des Anwendungsdelegierten; das
-    /// Modell fragt ihn, wenn es eine gelesene Datei uebernimmt, und ordnet
-    /// `secrets.txt` im erkannten Notizordner damit als
-    /// [`crate::editormodell::Dateityp::Eintraege`] ein; jede `tasks.txt` ist
-    /// das an jedem Ort, auch ohne Notizordner.
-    ///
-    /// `merker` ist der Schluesselmerker des Prozesses, ebenfalls geteilt;
-    /// der Editorbereich liest ihn allein ([`EditorIvars::merker`]).
-    pub fn bauen(
-        mtm: MainThreadMarker,
-        heim: Heimgriff,
-        merker: Rc<RefCell<Schluesselmerker>>,
-    ) -> Retained<Self> {
+    /// Modell fragt ihn fuer alles, was am Notizordner haengt.
+    pub fn bauen(mtm: MainThreadMarker, heim: Heimgriff) -> Retained<Self> {
         let bereich = Editorsicht::neu(mtm, NSRect::new(NSPoint::ZERO, AUFBAUGROESSE));
         bereich.setAutoresizingMask(
             NSAutoresizingMaskOptions::ViewWidthSizable
@@ -3385,8 +3360,8 @@ impl Editorbereich {
             gezeigt: Cell::new(Flaeche::Textflaeche),
             modell: RefCell::new(Editormodell::neu(heim.clone())),
             heim,
-            merker,
             schluesselmelder: RefCell::new(None),
+            pinregister: RefCell::new(None),
             takt: RefCell::new(None),
             melden: RefCell::new(None),
             herkunft: Cell::new(Oeffnungsherkunft::Befehl),
@@ -4166,12 +4141,17 @@ impl Editorbereich {
         *self.ivars().schluesselmelder.borrow_mut() = Some(melden);
     }
 
+    /// Traegt den Weg eines PIN-Wechsels in das Register ein (siehe
+    /// [`EditorIvars::pinregister`]).
+    pub fn pinregister_setzen(&self, register: Pinregister) {
+        *self.ivars().pinregister.borrow_mut() = Some(register);
+    }
+
     /// Reicht einen Schluessel aus einer eben geprueften Eingabe weiter, falls
     /// das Modell einen haelt (Entscheidung 3 des Plans der sechs Felder).
     ///
-    /// **Gerufen nach jedem Einzug, der einen bringen kann**: nach dem Laden,
-    /// nach der Antwort auf die Nachfrage aus C4 und nach dem Wechsel der
-    /// PIN. Die Ausleihe des Modells endet, bevor der Melder laeuft.
+    /// **Gerufen nach dem Wechsel der PIN**, dem einen Einzug, der einen bringen
+    /// kann. Die Ausleihe des Modells endet, bevor der Melder laeuft.
     fn schluessel_weiterreichen(&self) {
         let schluessel = self
             .ivars()
@@ -5086,29 +5066,20 @@ impl Editorbereich {
     /// eine ist, durch die jedes Oeffnen geht (Schritt 5.4b der
     /// krkhome-Arbeit, C7.10): nach der Zelle und vor dem Ladeauftrag fragt sie
     /// die Erkennung nach der Sonderdatei, und [`oeffnungsweg`] entscheidet.
-    /// Auf einen Befehl hin meldet sie den PIN-Bedarf als
-    /// [`Ladeausgang::PinVerlangt`], in der Form, die die Dateigroesse
-    /// verlangt, und erteilt keinen Ladeauftrag; die PIN kommt ueber
-    /// [`Self::geheimnisse_oeffnen`] zurueck. Aus der Sitzung geschieht
-    /// nichts, und kein Blatt geht auf: die Sitzung nennt die Datei nie, und
-    /// eine aeltere, die es tut, filtert schon der Delegierte (Schritt 5.3).
+    /// Eine `secrets.txt` meldet sie auf einen Befehl hin als
+    /// [`Ladeausgang::GeheimnisVerlangt`] und erteilt keinen Ladeauftrag; der
+    /// Anwendungsdelegierte faehrt dann den Gang hinter der gemeinsamen PIN
+    /// ([`crate::geheimnisgang`]), und die geoeffnete Datei kommt ueber
+    /// [`Self::geheimnis_aufnehmen`] zurueck. Aus der Sitzung geschieht nichts,
+    /// und kein Blatt geht auf.
     ///
-    /// **Die Erkennung ist die genaue**
-    /// (`krk_core::heimordner::Heimordner::sonderdatei_genau`): fuer eine Datei
-    /// namens `secrets.txt` fragt sie ueber die zwei Pfadformen hinaus Geraet
-    /// und Inode, damit auch eine dritte Schreibweise des Heimordners ueber das
-    /// Blatt geht und nie ohne PIN in den Editor kommt.
-    ///
-    /// **Die Groesse ist ein `stat(2)` auf dem Faden**
-    /// ([`Self::geheimnisgroesse_fragen_lassen`]), einer je Oeffnen dieser einen
-    /// Datei und keiner fuer jede andere. Gelesen wird damit nichts; entschieden
-    /// wird allein die Form des Blattes, und das Modell entscheidet beim Lesen
-    /// noch einmal an den gelesenen Bytes. **Die genaue Erkennung darueber steht
-    /// weiter auf dem Hauptfaden**, und fuer eine dritte Schreibweise ist sie ein
-    /// `stat(2)` dort, wie beim Sichern; das ist ein benannter Rest in
-    /// `.claude/rules/coding-was-man-nicht-sieht.md`.
+    /// **Die Erkennung haengt am Namen**
+    /// (`krk_core::heimordner::eintragsdatei`), an jedem Ort und ohne einen
+    /// Systemaufruf. Ob es die Datei des Notizordners ist, in welcher Form sie
+    /// liegt und ob sie sich erreichen laesst, sagt erst der Befund auf seinem
+    /// Arbeitsfaden: auf dem Hauptfaden fragt dieser Weg die Platte nicht.
     pub fn datei_oeffnen(&self, pfad: &Path, herkunft: Oeffnungsherkunft) {
-        // Jedes Oeffnen ueberholt eine Frage, die noch nach der Groesse laeuft.
+        // Jedes Oeffnen ueberholt einen Gang an einer `secrets.txt`, der noch laeuft.
         self.oeffnung_ueberholen();
         // Erst die laufende Zelle, dann der Wechsel: ein Oeffnen nach einer
         // abgewiesenen Zelle naehme ihr den getippten Text. Die Herkunft wird
@@ -5124,52 +5095,45 @@ impl Editorbereich {
         // Fokus stellt hier niemand zurueck, weil der Befehl, der oeffnet, den
         // Fokus selbst setzt und der Rand ohnehin den Editor zeigt.
         let _ = self.quicknote_verlassen();
-        // Die genaue Frage, damit `secrets.txt` auch unter einer dritten
-        // Schreibweise ueber das Blatt geht; ein `stat(2)` allein fuer diesen
-        // Namen, siehe `Heimordner::sonderdatei_genau`.
-        let sonderdatei =
-            heimgriff::lesen(&self.ivars().heim).and_then(|heim| heim.sonderdatei_genau(pfad));
+        let sonderdatei = heimordner::eintragsdatei(pfad);
         let haelt_bereits = self.ivars().modell.borrow().haelt_bereits(pfad);
         match oeffnungsweg(herkunft, sonderdatei, haelt_bereits) {
             Oeffnungsweg::Laden => {}
             Oeffnungsweg::Unterlassen => return,
-            Oeffnungsweg::PinErfragen => {
+            Oeffnungsweg::HinterDerPin => {
                 // Der letzte Befehl des Nutzers gilt dieser Datei; ein Lesen,
                 // das noch laeuft, gehoert niemandem mehr und kaeme sonst
                 // hinter dem Blatt an.
                 self.ivars().modell.borrow_mut().laden_aufgeben();
-                self.geheimnisgroesse_fragen_lassen(pfad);
+                self.melden(Ladeausgang::GeheimnisVerlangt {
+                    pfad: pfad.to_path_buf(),
+                });
                 return;
             }
         }
         // Fuer jede andere Datei der gewoehnliche Weg, und fuer die schon
         // gehaltene `secrets.txt` die Abkuerzung `SchonOffen`, denn ihr Schluessel
         // gilt, solange die Datei offen ist.
-        self.ladeauftrag_erteilen(pfad, None);
-    }
-
-    /// Erteilt den einen Ladeauftrag eines Oeffnens und startet den Takt, falls
-    /// gelesen wird.
-    fn ladeauftrag_erteilen(&self, pfad: &Path, mittel: Option<Oeffnungsmittel>) {
-        let sofort = self.ivars().modell.borrow_mut().oeffnen(pfad, mittel);
+        let sofort = self.ivars().modell.borrow_mut().oeffnen(pfad);
         match sofort {
             Some(ausgang) => self.melden(ausgang),
             None => self.takt_starten(),
         }
     }
 
-    /// Ueberholt eine Frage nach der Groesse von `secrets.txt`, die noch laeuft.
+    /// Ueberholt den Gang an einer `secrets.txt`, der noch laeuft.
     fn oeffnung_ueberholen(&self) {
         let nummer = &self.ivars().oeffnungsnummer;
         nummer.set(nummer.get() + 1);
+        self.ivars().modell.borrow_mut().geheimnisgang_setzen(false);
         // Damit faellt auch der Satz, dass sie auf die Platte wartet, wenn keine
         // neue Frage folgt.
         nebenfaden::nachsehen_lassen(self.mtm());
     }
 
-    /// Der Stand, gegen den die Antwort auf die Groesse gilt ([`Oeffnungsstand`]).
-    /// Fragt allein das Modell.
-    fn oeffnungsstand(&self) -> Oeffnungsstand {
+    /// Der Stand, gegen den ein Gang an einer `secrets.txt` gilt
+    /// ([`Oeffnungsstand`]). Fragt allein das Modell.
+    pub(super) fn oeffnungsstand(&self) -> Oeffnungsstand {
         Oeffnungsstand {
             nummer: self.ivars().oeffnungsnummer.get(),
             gehalten: self.ivars().modell.borrow().pfad().map(Path::to_path_buf),
@@ -5177,116 +5141,44 @@ impl Editorbereich {
         }
     }
 
-    /// Fragt auf dem Faden [`PLATTENFRAGE`] nach der Groesse von `secrets.txt`;
-    /// die Antwort zieht [`Self::geheimnisgroesse_einziehen`] ein (Defekt
-    /// `261104-2000-geraeteaufzaehlung-f2-und-secrets-fragen-die-platte-weiter-auf-dem-hauptfaden.md`).
-    ///
-    /// Die Datei kann auf einer Freigabe liegen, seit sich der Notizordner dorthin
-    /// legen laesst. Ohne Antwort oeffnet sich nichts, nach einer Frist sagt die
-    /// Statuszeile, dass gewartet wird ([`crate::plattenwarte`]), und auch ein
-    /// weiteres F4 auf sie startet einen weiteren Faden; **eine Obergrenze dafuer
-    /// gibt es nicht**. Der Nutzer arbeitet solange mit dem weiter, was der Editor
-    /// haelt.
-    ///
-    /// **Ohne Faden oder nach einer Panik gilt die Groesse als unbekannt**, wie
-    /// nach einem gescheiterten `stat(2)`; das Blatt und das Modell entscheiden
-    /// damit wie bisher ([`geheimnisweg`]).
-    fn geheimnisgroesse_fragen_lassen(&self, pfad: &Path) {
-        let gefragt = pfad.to_path_buf();
-        let rueckweg = MainThreadBound::new(
-            (
-                Weak::from_retained(&self.retain()),
-                pfad.to_path_buf(),
-                self.oeffnungsstand(),
-            ),
-            self.mtm(),
-        );
-        let fuer_die_geltung = (Weak::from_retained(&self.retain()), self.oeffnungsstand());
-        nebenfaden::befehl_fragen_lassen(
-            self.mtm(),
-            Plattenbefehl::Geheimnis,
-            move |_mtm| {
-                let (editor, gefragt) = &fuer_die_geltung;
-                editor
-                    .load()
-                    .is_some_and(|editor| geheimnisgroesse_gilt(gefragt, &editor.oeffnungsstand()))
-            },
-            PLATTENFRAGE,
-            move || std::fs::metadata(&gefragt).ok().map(|daten| daten.len()),
-            |_fehler| None,
-            move |mtm, groesse| {
-                let (editor, pfad, stand) = rueckweg.get(mtm);
-                if let Some(editor) = editor.load() {
-                    editor.geheimnisgroesse_einziehen(pfad, stand, groesse);
-                }
-            },
-        );
+    /// Haelt fest, ob fuer den Gang dieses Standes gerade ein Arbeitsfaden
+    /// laeuft ([`Editormodell::schreibgang_gesperrt`]). Ein ueberholter Gang
+    /// aendert nichts: das juengere Oeffnen fuehrt seine eigene Auskunft.
+    pub(super) fn geheimnisgang_setzen(&self, stand: &Oeffnungsstand, laeuft: bool) {
+        if stand.nummer == self.ivars().oeffnungsnummer.get() {
+            self.ivars()
+                .modell
+                .borrow_mut()
+                .geheimnisgang_setzen(laeuft);
+        }
     }
 
-    /// Nimmt die Groesse von `secrets.txt` auf dem Hauptfaden entgegen und
-    /// entscheidet, was [`Self::datei_oeffnen`] im Zweig des PIN-Bedarfs tut.
+    /// Nimmt eine `secrets.txt` auf, die der Gang hinter der PIN geoeffnet hat.
     ///
-    /// **Eine ueberholte Antwort faellt ohne ein Wort** ([`Oeffnungsstand`]): der
-    /// letzte Befehl des Nutzers gilt inzwischen etwas anderem. Ein Ladeauftrag
-    /// und ein Blatt entstehen dann nicht. **Bleibt der Stand gleich, geht das
-    /// Blatt auch spaet noch auf**, wenn der Nutzer im Dateifenster weitergegangen
-    /// ist und dort nichts getan hat, was der Editor sieht; ob dann schon ein
-    /// anderes Blatt steht, fragt `pin_erfragen` im Delegierten.
-    fn geheimnisgroesse_einziehen(
-        &self,
-        pfad: &Path,
-        gefragt: &Oeffnungsstand,
-        groesse: Option<u64>,
-    ) {
-        if !geheimnisgroesse_gilt(gefragt, &self.oeffnungsstand()) {
+    /// **Der eine Rueckweg aus [`Ladeausgang::GeheimnisVerlangt`].** Ob der Gang
+    /// noch gilt, hat der Anwendungsdelegierte unmittelbar davor gefragt. Danach
+    /// laeuft dasselbe wie bei jeder gelesenen Datei: ein ungesicherter Stand
+    /// haelt sie fuer die Nachfrage aus C4 zurueck, und der Ausgang geht durch
+    /// dieselbe Senke. Die Herkunft ist hier immer ein Befehl, denn aus der
+    /// Sitzung beginnt kein Gang.
+    ///
+    /// Eine laufende Zelle gibt es nicht mehr: [`Self::datei_oeffnen`] hat sie
+    /// vor dem Gang uebernommen. Wer seither eine neue begonnen hat, bekommt sie
+    /// hier uebernommen; laesst sie sich nicht uebernehmen, unterbleibt die
+    /// Aufnahme, und der Grund steht in der Statuszeile.
+    pub fn geheimnis_aufnehmen(&self, aufnahme: Geheimnisaufnahme) {
+        let zelle = self.zelle_uebernehmen();
+        self.ivars().herkunft.set(Oeffnungsherkunft::Befehl);
+        if let Zellenausgang::Abgewiesen(meldung) = zelle {
+            self.melden(Ladeausgang::ZelleAbgewiesen(meldung.text()));
             return;
         }
-        // Ein gemerkter Schluessel oeffnet ohne Blatt, ausser an einer
-        // leeren Datei (Entscheidungen 3 und 6 des Plans der sechs
-        // Felder); gefragt wird er erst hier, damit ein Oeffnen ohne
-        // `secrets.txt` den Merker nicht beruehrt.
-        let gemerkt = tresorweg::gemerkter_schluessel(&self.ivars().merker);
-        match geheimnisweg(groesse, gemerkt) {
-            Geheimnisweg::PinErfragen(form) => {
-                self.melden(Ladeausgang::PinVerlangt {
-                    pfad: pfad.to_path_buf(),
-                    form,
-                });
-            }
-            Geheimnisweg::Mittel(gemerkt) => self.ladeauftrag_erteilen(pfad, Some(gemerkt)),
-        }
-    }
-
-    /// Oeffnet `secrets.txt` mit der PIN aus dem Blatt (Schritt 5.4b der
-    /// krkhome-Arbeit).
-    ///
-    /// **Der Rueckweg des PIN-Blattes und nichts daneben.** Derselbe Ladeauftrag
-    /// und derselbe Takt wie bei [`Self::datei_oeffnen`]; das Modell liest und
-    /// leitet auf dem Arbeitsfaden ab, und der Ausgang geht durch dieselbe
-    /// Senke. Eine falsche PIN kommt als [`Ladeausgang::Abgewiesen`] mit dem
-    /// einen Satz fuer PIN und veraenderte Datei an, und das Blatt geht nicht
-    /// wieder auf: der Nutzer oeffnet neu, wie der Spec es beschreibt.
-    ///
-    /// **Die Herkunft ist hier immer ein Befehl**: eine PIN gibt es nur aus
-    /// dem Blatt, und das Blatt nur auf einen Befehl hin. Gesetzt wird sie
-    /// trotzdem ausdruecklich, damit kein dazwischenliegendes Oeffnen seine
-    /// Herkunft an diesen Ausgang vererbt.
-    ///
-    /// Eine laufende Zelle gibt es hier nicht mehr: [`Self::datei_oeffnen`]
-    /// hat sie vor der Frage nach der PIN uebernommen, und solange das Blatt
-    /// steht, bearbeitet niemand eine.
-    pub fn geheimnisse_oeffnen(&self, pfad: &Path, pin: Pin) {
-        self.oeffnung_ueberholen();
-        self.ivars().herkunft.set(Oeffnungsherkunft::Befehl);
-        let sofort = self
+        let ausgang = self
             .ivars()
             .modell
             .borrow_mut()
-            .oeffnen(pfad, Some(Oeffnungsmittel::Pin(pin)));
-        match sofort {
-            Some(ausgang) => self.melden(ausgang),
-            None => self.takt_starten(),
-        }
+            .geheimnisse_aufnehmen(aufnahme);
+        self.ausgang_nachziehen(ausgang);
     }
 
     /// Warum ein Schreibgang neben dem Editor jetzt nicht an `secrets.txt`
@@ -5507,12 +5399,12 @@ impl Editorbereich {
     ///
     /// **Der eine Rueckweg der Antwort „Neu laden“.** Gelesen wird ueber
     /// [`Editormodell::neu_laden`], also hinter derselben Sperre fuer
-    /// `secrets.txt` wie jedes Oeffnen und mit der gehaltenen PIN; der Ausgang
+    /// `secrets.txt` wie jedes Oeffnen und mit dem gehaltenen Schluessel; der Ausgang
     /// geht durch dieselbe Senke wie jedes Oeffnen ([`Self::melden`]), und bei
     /// [`Ladeausgang::Geoeffnet`] traegt [`Self::einziehen`] den neuen Stand in
     /// die Flaeche. Eine Abweisung laesst den Stand und seine Abweichung
     /// stehen, und ihr Grund geht in die Statuszeile. Die Herkunft ist ein
-    /// Befehl, wie bei [`Self::geheimnisse_oeffnen`].
+    /// Befehl.
     ///
     /// **Die laufende Zelle wird nicht uebernommen**: ihr Text ist Teil des
     /// Standes, den der Nutzer eben verworfen hat.
@@ -5551,22 +5443,8 @@ impl Editorbereich {
             .modell
             .borrow_mut()
             .zurueckgehaltenes_uebernehmen();
-        let Some(ausgang) = ausgang else {
-            return;
-        };
-        let mut trenntext = None;
-        if ausgang == Ladeausgang::Geoeffnet {
-            // Wie in `ladeausgang_einziehen`: der Dialekt der Datei vor dem
-            // Einsetzen.
-            trenntext = self.trenntext_vorbereiten();
-            // Ein Dateiwechsel: der Verlauf gehoerte der vorigen Datei.
-            self.stand_erneuern(Verlauf::Faellt, Einsatz::Ganz);
-            self.flaeche_waehlen();
-        }
-        self.schluessel_weiterreichen();
-        self.melden(ausgang);
-        if let Some(meldung) = trenntext {
-            self.meldung_melden(meldung);
+        if let Some(ausgang) = ausgang {
+            self.ausgang_nachziehen(ausgang);
         }
     }
 
@@ -5655,7 +5533,13 @@ impl Editorbereich {
     /// Flaeche wird nicht angefasst: der Stand des Editors bleibt, wie er ist,
     /// umgeschluesselt wird allein die Datei.
     fn pinwechsel_einziehen(&self) {
-        let ausgang = self.ivars().modell.borrow_mut().pinwechsel_einziehen();
+        let ausgang = {
+            let register = self.ivars().pinregister.borrow();
+            self.ivars()
+                .modell
+                .borrow_mut()
+                .pinwechsel_einziehen(register.as_ref())
+        };
         // Der neue Schluessel ersetzt den gemerkten, bevor die Meldung geht.
         self.schluessel_weiterreichen();
         let meldung = match ausgang {
@@ -5671,9 +5555,16 @@ impl Editorbereich {
     /// Holt die Meldung des Lesefadens ab (C2).
     fn ladeausgang_einziehen(&self) {
         let eingetroffen = self.ivars().modell.borrow_mut().einziehen();
-        let Some(ausgang) = eingetroffen else {
-            return;
-        };
+        if let Some(ausgang) = eingetroffen {
+            self.ausgang_nachziehen(ausgang);
+        }
+    }
+
+    /// Zieht die Flaeche nach einem Ausgang nach und gibt ihn an die Senke.
+    ///
+    /// **Der eine Weg fuer jeden Ausgang, der eine Datei bringen kann**: vom
+    /// Lesefaden, aus der Nachfrage aus C4 und vom Gang hinter der PIN.
+    fn ausgang_nachziehen(&self, ausgang: Ladeausgang) {
         let mut trenntext = None;
         if ausgang == Ladeausgang::Geoeffnet {
             // Eine CSV bringt ihren Dialekt mit, und eine, die sich nicht als
@@ -5689,7 +5580,6 @@ impl Editorbereich {
             self.stand_erneuern(Verlauf::Faellt, Einsatz::Ganz);
             self.flaeche_waehlen();
         }
-        self.schluessel_weiterreichen();
         self.melden(ausgang);
         // Nach dem Ausgang, damit der Satz ueber das Trennzeichen der letzte
         // in der Statuszeile ist.
@@ -5712,7 +5602,7 @@ impl Editorbereich {
     /// drei Aufrufer dieser Funktion stehen an [`EditorIvars::herkunft`].
     fn melden(&self, ausgang: Ladeausgang) {
         // Ein Ausgang kann die gehaltene Datei geaendert haben, und daran haengt,
-        // ob die Frage nach der Groesse von `secrets.txt` noch gilt.
+        // ob der Gang an einer `secrets.txt` noch gilt.
         nebenfaden::nachsehen_lassen(self.mtm());
         let herkunft = self.ivars().herkunft.get();
         let melden = self.ivars().melden.borrow();
@@ -10337,7 +10227,7 @@ mod tests {
             .find(concat!("self.quicknote_", "verlassen()"))
             .expect("datei_oeffnen verlaesst die Quicknote nicht");
         let modell = rumpf
-            .find(concat!("self.ladeauftrag_", "erteilen(pfad, None)"))
+            .find(concat!("borrow_mut().", "oeffnen(pfad)"))
             .expect("datei_oeffnen oeffnet nicht mehr ueber das Modell");
         assert!(zelle < abgewiesen && abgewiesen < verlassen && verlassen < modell);
     }
@@ -10414,7 +10304,7 @@ mod tests {
     }
 
     /// Der Weg eines Oeffnens (Schritt 5.4b der krkhome-Arbeit): `secrets.txt`
-    /// geht auf einen Befehl hin ueber das PIN-Blatt, aus der Sitzung nirgends
+    /// geht auf einen Befehl hin hinter die PIN, aus der Sitzung nirgends
     /// hin, und die schon gehaltene laedt ohne PIN ueber die Abkuerzung. Jede
     /// andere Datei laedt wie bisher.
     #[test]
@@ -10423,7 +10313,7 @@ mod tests {
         let geheim = Some(Sonderdatei::Geheimnisse);
         assert_eq!(
             oeffnungsweg(Befehl, geheim, false),
-            Oeffnungsweg::PinErfragen
+            Oeffnungsweg::HinterDerPin
         );
         assert_eq!(
             oeffnungsweg(Sitzung, geheim, false),
@@ -10458,20 +10348,20 @@ mod tests {
         let quelle = datei("krk-ui/src/appkit/editor.rs");
         let oeffnen = rumpf(&quelle, "datei_oeffnen");
         let frage = oeffnen
-            .find(".sonderdatei_genau(pfad)")
-            .expect("datei_oeffnen fragt die Sonderdatei nicht genau");
+            .find(concat!("heimordner::eintrags", "datei(pfad)"))
+            .expect("datei_oeffnen fragt die Sonderdatei nicht");
         let weg = oeffnen
             .find("oeffnungsweg(herkunft")
             .expect("datei_oeffnen entscheidet den Weg nicht");
         let auftrag = oeffnen
-            .find("self.ladeauftrag_erteilen(pfad, None)")
+            .find(concat!("borrow_mut().", "oeffnen(pfad)"))
             .expect("datei_oeffnen erteilt keinen Ladeauftrag");
         assert!(
             frage < weg && weg < auftrag,
             "die Frage steht nach dem Ladeauftrag"
         );
         assert_eq!(
-            oeffnen.matches("self.ladeauftrag_erteilen(").count(),
+            oeffnen.matches(".oeffnen(").count(),
             1,
             "datei_oeffnen erteilt mehr als einen Ladeauftrag"
         );
@@ -10481,44 +10371,31 @@ mod tests {
             .expect("der Zweig aus der Sitzung fehlt");
         assert_eq!(unterlassen, "return,", "aus der Sitzung geschieht etwas");
         let pin = oeffnen
-            .split_once("Oeffnungsweg::PinErfragen =>")
+            .split_once("Oeffnungsweg::HinterDerPin =>")
             .and_then(|(_, rest)| rest.split_once("return;"))
             .map(|(zweig, _)| zweig)
             .expect("der Zweig des PIN-Bedarfs fehlt");
-        assert!(pin.contains("self.geheimnisgroesse_fragen_lassen(pfad)"));
+        assert!(pin.contains("Ladeausgang::GeheimnisVerlangt"));
         assert!(
-            !pin.contains(".oeffnen(") && !pin.contains("ladeauftrag_erteilen"),
+            !pin.contains(".oeffnen("),
             "der PIN-Bedarf erteilt einen Ladeauftrag"
         );
         assert!(
             !pin.contains("takt_starten"),
             "der PIN-Bedarf startet den Takt"
         );
-        // Der gemerkte Schluessel wird allein fuer `secrets.txt` gefragt, in der
-        // Einzugsmethode des PIN-Bedarfs und vor dem Blatt (Schritt 5d des Plans
-        // der sechs Felder).
-        let einzug = rumpf(&quelle, "geheimnisgroesse_einziehen");
-        let merker = einzug
-            .find(concat!("tresorweg::gemerkter_", "schluessel("))
-            .expect("der PIN-Bedarf fragt den Merker");
-        assert!(merker < einzug.find("Ladeausgang::PinVerlangt").unwrap_or(0));
-        assert_eq!(
-            quelle.matches(concat!("gemerkter_", "schluessel(")).count(),
-            1,
-            "der Merker wird nicht allein in der Einzugsmethode gefragt"
-        );
     }
 
-    /// Die Antwort auf die Groesse gilt allein beim Stand der Frage, und jedes Feld
-    /// zaehlt.
+    /// Ein Gang an einer `secrets.txt` gilt allein beim Stand seines Beginns,
+    /// und jedes Feld zaehlt.
     #[test]
-    fn die_geheimnisgroesse_gilt_allein_beim_stand_der_frage() {
+    fn der_oeffnungsstand_gilt_allein_unveraendert() {
         let gefragt = Oeffnungsstand {
             nummer: 2,
             gehalten: Some(PathBuf::from("/heim/secrets.txt")),
             quicknote: false,
         };
-        assert!(geheimnisgroesse_gilt(&gefragt, &gefragt.clone()));
+        assert_eq!(gefragt, gefragt.clone());
         for jetzt in [
             Oeffnungsstand {
                 nummer: 3,
@@ -10537,57 +10414,42 @@ mod tests {
                 ..gefragt.clone()
             },
         ] {
-            assert!(
-                !geheimnisgroesse_gilt(&gefragt, &jetzt),
-                "ein anderer Stand laesst die Antwort durch: {jetzt:?}"
-            );
+            assert_ne!(gefragt, jetzt, "ein anderer Stand gilt als derselbe");
         }
     }
 
-    /// Die Groesse von `secrets.txt` steht auf dem Faden, und die Einzugsmethode
-    /// ruft die reine Entscheidung (Defekt `261104-2000-…`; die Faelle haelt
-    /// `die_geheimnisgroesse_gilt_allein_beim_stand_der_frage`).
-    ///
-    /// Dieselbe Bauform wie
-    /// `der_loeschweg_stellt_auf_dem_hauptfaden_keinen_systemaufruf`. **Was sie
-    /// nicht sieht:** `sonderdatei_genau` in `datei_oeffnen`, das fuer eine dritte
-    /// Schreibweise ein `stat(2)` auf dem Hauptfaden stellt und ein benannter Rest
-    /// der Regeldatei ist.
+    /// Der Weg einer `secrets.txt` in den Editor fragt auf dem Hauptfaden die
+    /// Platte nicht, auch nicht ueber die genaue Erkennung, und jedes Oeffnen
+    /// ueberholt einen laufenden Gang.
     #[test]
-    fn die_geheimnisgroesse_stellt_auf_dem_hauptfaden_keinen_systemaufruf() {
+    fn der_oeffnungsweg_stellt_auf_dem_hauptfaden_keinen_systemaufruf() {
         use super::super::anwendung::quelltextproben::{datei, rumpf};
         let quelle = datei("krk-ui/src/appkit/editor.rs");
         for name in [
             "datei_oeffnen",
-            "geheimnisgroesse_einziehen",
             "oeffnungsstand",
+            "geheimnisgang_setzen",
+            "geheimnis_aufnehmen",
+            "neu_laden",
         ] {
             let rumpf = rumpf(&quelle, name);
-            for nadel in ["fs::", "metadata("] {
+            for nadel in [
+                "fs::",
+                "metadata(",
+                "canonicalize(",
+                concat!("sonderdatei_", "genau("),
+                concat!("ist_notiz", "datei("),
+            ] {
                 assert!(
                     !rumpf.contains(nadel),
                     "{name} enthaelt {nadel}: ein Systemaufruf auf dem Hauptfaden"
                 );
             }
         }
-        let huelle = rumpf(&quelle, "geheimnisgroesse_fragen_lassen");
-        for nadel in [
-            concat!("nebenfaden::befehl_", "fragen_lassen("),
-            "PLATTENFRAGE",
-            "metadata(",
-            "self.oeffnungsstand()",
-            "editor.geheimnisgroesse_einziehen(",
-        ] {
-            assert!(huelle.contains(nadel), "die Huelle enthaelt {nadel} nicht");
-        }
-        assert!(
-            rumpf(&quelle, "geheimnisgroesse_einziehen").contains("if !geheimnisgroesse_gilt("),
-            "die Einzugsmethode entscheidet nicht ueber die reine Funktion"
-        );
-        for name in ["datei_oeffnen", "geheimnisse_oeffnen", "neu_laden"] {
+        for name in ["datei_oeffnen", "neu_laden"] {
             assert!(
                 rumpf(&quelle, name).contains("self.oeffnung_ueberholen()"),
-                "{name} ueberholt eine laufende Frage nicht"
+                "{name} ueberholt einen laufenden Gang nicht"
             );
         }
     }
@@ -10989,8 +10851,7 @@ mod tests {
             .expect("das Pruefmodul steht am Fuss der Datei");
 
         let rufer = [
-            "ladeausgang_einziehen",
-            "zurueckgehaltenes_uebernehmen",
+            "ausgang_nachziehen",
             "schliessen",
             "ansicht_umschalten",
             "quicknote_zeigen",
@@ -11004,6 +10865,17 @@ mod tests {
             assert!(
                 rumpf(&quelle, name).contains(concat!("self.flaeche_", "waehlen()")),
                 "{name} tauscht nicht"
+            );
+        }
+        // Jeder Weg, der eine Datei bringt, zieht die Flaeche dort nach.
+        for name in [
+            "ladeausgang_einziehen",
+            "zurueckgehaltenes_uebernehmen",
+            "geheimnis_aufnehmen",
+        ] {
+            assert!(
+                rumpf(&quelle, name).contains(concat!("self.ausgang_", "nachziehen(")),
+                "{name} zieht die Flaeche nicht nach"
             );
         }
         let zeilen = |nadel: &str| {
@@ -11647,6 +11519,7 @@ mod tests {
             (&editor, "sichern"),
             (&editor, "ueberschreiben"),
             (&editor, "datei_oeffnen"),
+            (&editor, "geheimnis_aufnehmen"),
             (&editor, "ansicht_umschalten"),
             (&editor, "handlung_ausfuehren"),
             (&editor, "zelle_abbrechen"),
@@ -12005,7 +11878,7 @@ mod tests {
     ) {
         use super::super::anwendung::quelltextproben::{datei, rumpf};
         let editor = datei("krk-ui/src/appkit/editor.rs");
-        for name in ["umkehren", "ladeausgang_einziehen"] {
+        for name in ["umkehren", "ausgang_nachziehen"] {
             assert!(
                 rumpf(&editor, name).contains(concat!("self.stand_", "erneuern(")),
                 "{name} geht nicht ueber stand_erneuern"
@@ -12620,11 +12493,11 @@ mod tests {
         let zuhause = Path::new("/pruefung-ohne-platte/zuhause");
         let heim = krk_core::heimordner::Heimordner::im_benutzerverzeichnis(zuhause);
         let pfad = heim.geschrieben().join("notes.txt");
-        let typ = Dateityp::von_pfad(&pfad, Some(&heim));
+        let typ = Dateityp::von_pfad(&pfad);
         assert_eq!(typ, Dateityp::Sonstiges);
         assert_eq!(
             typ,
-            Dateityp::von_pfad(Path::new("/anderswo/notes.txt"), Some(&heim)),
+            Dateityp::von_pfad(Path::new("/anderswo/notes.txt")),
             "im Notizordner wie anderswo"
         );
         for ansicht in [Ansicht::Roh, Ansicht::Format] {
@@ -12637,7 +12510,7 @@ mod tests {
         assert_eq!(eintragsart_des_typs(typ), None);
         assert_eq!(eintragsart_der_datei(typ, None), None);
 
-        let aufgaben = Dateityp::von_pfad(&heim.geschrieben().join("tasks.txt"), Some(&heim));
+        let aufgaben = Dateityp::von_pfad(&heim.geschrieben().join("tasks.txt"));
         assert_eq!(aufgaben, Dateityp::Eintraege(Sonderdatei::Aufgaben));
         assert_eq!(
             editorform(Ansicht::Format, aufgaben),
@@ -12656,7 +12529,7 @@ mod tests {
     /// Eintragsbefehle wirken.
     #[test]
     fn tasks_txt_anderswo_zeigt_die_aufgabentabelle() {
-        let typ = Dateityp::von_pfad(Path::new("/anderswo/tasks.txt"), None);
+        let typ = Dateityp::von_pfad(Path::new("/anderswo/tasks.txt"));
         assert_eq!(typ, Dateityp::Eintraege(Sonderdatei::Aufgaben));
         assert_eq!(editorform(Ansicht::Format, typ), Editorform::Aufgaben);
         assert_eq!(editorform(Ansicht::Roh, typ), Editorform::Text);
@@ -12677,11 +12550,11 @@ mod tests {
         let zuhause = Path::new("/pruefung-ohne-platte/zuhause");
         let heim = krk_core::heimordner::Heimordner::im_benutzerverzeichnis(zuhause);
         let pfad = heim.geschrieben().join("appointments.md");
-        let typ = Dateityp::von_pfad(&pfad, Some(&heim));
+        let typ = Dateityp::von_pfad(&pfad);
         assert_eq!(typ, Dateityp::Markdown);
         assert_eq!(
             typ,
-            Dateityp::von_pfad(Path::new("/anderswo/appointments.md"), Some(&heim)),
+            Dateityp::von_pfad(Path::new("/anderswo/appointments.md")),
             "im Notizordner wie anderswo"
         );
         for ansicht in [Ansicht::Roh, Ansicht::Format] {
@@ -12792,7 +12665,7 @@ mod tests {
             ("liste.txt", None),
         ] {
             let pfad = PathBuf::from("/tmp").join(name);
-            let typ = Dateityp::von_pfad(&pfad, None);
+            let typ = Dateityp::von_pfad(&pfad);
             assert_eq!(crate::editormodell::trenntextart(&pfad, typ), art, "{name}");
         }
         assert_eq!(
@@ -12973,7 +12846,7 @@ mod tests {
     fn eine_verweigerte_csv_laesst_die_ansicht_fuer_die_naechste_datei_stehen() {
         use crate::editormodell::{Editormodell, Ladeausgang};
         fn modell_laden(modell: &mut Editormodell, pfad: &Path) {
-            assert_eq!(modell.oeffnen(pfad, None), None);
+            assert_eq!(modell.oeffnen(pfad), None);
             for _ in 0..2000 {
                 if let Some(ausgang) = modell.einziehen() {
                     assert_eq!(ausgang, Ladeausgang::Geoeffnet);
@@ -13126,12 +12999,7 @@ mod tests {
         );
         for (name, vorher, nachher) in [
             (
-                "ladeausgang_einziehen",
-                concat!("self.trenntext_", "vorbereiten()"),
-                concat!("self.stand_", "erneuern("),
-            ),
-            (
-                "zurueckgehaltenes_uebernehmen",
+                "ausgang_nachziehen",
                 concat!("self.trenntext_", "vorbereiten()"),
                 concat!("self.stand_", "erneuern("),
             ),
@@ -14444,8 +14312,7 @@ mod tests {
 
         let griff = heimgriff::ungelesen();
         heimgriff::ersetzen(&griff, heimgriff::Notizlage::gilt(heim));
-        let editor =
-            Editorbereich::bauen(mtm, griff, Rc::new(RefCell::new(Schluesselmerker::neu())));
+        let editor = Editorbereich::bauen(mtm, griff);
         let gemeldet: Rc<RefCell<Vec<Kommando>>> = Rc::new(RefCell::new(Vec::new()));
         let senke = Rc::clone(&gemeldet);
         editor.kommandomelder_setzen(Box::new(move |kommando| senke.borrow_mut().push(kommando)));

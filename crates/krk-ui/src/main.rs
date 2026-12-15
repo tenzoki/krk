@@ -78,6 +78,10 @@
 //! Start aus `settings.toml`, erneuert ihn bei F2 und reicht Abschriften des
 //! Griffs an jeden, der fragt. Die Erkennung selbst steht im Kern, in
 //! `krk_core::heimordner`.
+//! `geheimnisgang` entscheidet, was beim Oeffnen einer `secrets.txt` Schritt
+//! fuer Schritt folgt, und `tresorweg` liest, oeffnet und schreibt sie; die
+//! Blaetter, das Register und den gemerkten Schluessel fuehrt der
+//! Anwendungsdelegierte.
 //! `anmeldehilfe` haelt beide Haelften des Weges, auf dem das Passwort einer
 //! sftp-Verbindung an `ssh` kommt: den Socket in KRK und die Hilfsrolle, in
 //! der `ssh` dieses Binaerziel als `SSH_ASKPASS` startet. Die Rolle fragt
@@ -99,6 +103,7 @@ mod fenstertitel;
 #[cfg(test)]
 mod fernprobe;
 mod filteranzeige;
+mod geheimnisgang;
 mod gitmodell;
 mod heimgriff;
 mod hervorhebung;

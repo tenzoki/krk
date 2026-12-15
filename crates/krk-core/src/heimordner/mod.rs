@@ -1,16 +1,14 @@
 //! Der Notizordner, ab Werk `~/krkhome/`: die eine Stelle, die ihn erkennt.
 //!
 //! F2 fuehrt in einen Dateilisten-Tab auf den Notizordner, und an diesem Ordner
-//! haengen mehrere Regeln: der Editor zeigt `secrets.txt` dort in der
-//! Formatansicht als Tabelle hinter der PIN, und F2 legt `tasks.txt` und
-//! `secrets.txt` dort an. **Fuer den Inhaltsfilter und die Leseprofile zaehlt
-//! seit dem 261215 allein der Name**: was an irgendeinem Ort `secrets.txt`
-//! heisst, oeffnen sie nicht, und die Frage dafuer ist [`ist_geheimnisname`].
-//! **`tasks.txt` haengt seit dem 261202 nicht mehr am Ort**: jede Datei
-//! dieses Namens, an jedem Ort, zeigt die Vorschau mit
-//! Aufgabenkaestchen und der Editor in der Formatansicht als Tabelle; gefragt
-//! wird dafuer [`eintragsdatei`], und die Eigenschaft, die den Unterschied
-//! traegt, ist [`Sonderdatei::gilt_ueberall`]. **`notes.txt` und `appointments.md` waren bis zum 261111
+//! haengen mehrere Regeln: die Verbindungen entstehen aus seiner
+//! `secrets.txt`, und F2 legt `tasks.txt` und `secrets.txt` dort an. **Was am
+//! Namen haengt, gilt an jedem Ort**: eine `tasks.txt` zeigt die Vorschau mit
+//! Aufgabenkaestchen und der Editor in der Formatansicht als Tabelle, und was
+//! `secrets.txt` heisst, oeffnet der Editor allein hinter der PIN, und
+//! Inhaltsfilter und Leseprofile oeffnen es nicht. Gefragt wird dafuer
+//! [`eintragsdatei`] und, wo es allein um die Geheimnisse geht,
+//! [`ist_geheimnisname`]. **`notes.txt` und `appointments.md` waren bis zum 261111
 //! Eintragsdateien; seitdem sind sie gewoehnlicher Text und gewoehnliches
 //! Markdown**, an jedem Ort: KRK legt sie nicht mehr an und fasst eine
 //! vorhandene nicht an (C3 des Spec
@@ -72,10 +70,9 @@
 //! **Eine dritte Schreibweise desselben Ordners wird nicht erkannt**: ein
 //! zweiter Verweis an anderer Stelle, der auf denselben Ordner zeigt, oder ein
 //! Pfad, dessen Bestandteile selbst Verweise sind, die die aufgeloeste Form
-//! aufloest und der gefragte Pfad nicht. Dort fehlt, was am Ort haengt (der
-//! Schutz von `secrets.txt` bis auf die Ausnahme darunter), und KRK verliert
-//! nichts; `tasks.txt` zeigt er dort wie an jedem Ort als
-//! Aufgabenliste, weil deren Darstellung am Namen haengt. So entschieden vom
+//! aufloest und der gefragte Pfad nicht. Dort fehlt, was am Ort haengt, bis
+//! auf die Ausnahme darunter, und KRK verliert nichts: Tabelle und
+//! Klartextschutz haengen am Namen der Datei. So entschieden vom
 //! Nutzer am 260926
 //! (`260926-0115_*_erkennt-krk-den-heimordner-an-zwei-pfadformen-oder-an-jeder-schreibweise.md`,
 //! Moeglichkeit 1). **Die Gegenmoeglichkeit liegt ausgearbeitet in demselben
@@ -83,13 +80,12 @@
 //! Sie ist der Weg, wenn sich die Luecke im Gebrauch zeigt.
 //!
 //! **Fuer `secrets.txt` gilt seit dem 260926 eine Ausnahme davon**, und nur
-//! an zwei Stellen: beim Oeffnen und beim Sichern fragt der Editor
-//! [`Heimordner::sonderdatei_genau`], die fuer eine Datei dieses Namens
-//! Geraet und Inode gegen die geschriebene Form vergleicht
+//! auf einem Arbeitsfaden: [`Heimordner::sonderdatei_genau`] vergleicht fuer
+//! eine Datei dieses Namens Geraet und Inode gegen die geschriebene Form
 //! (`260926-1119_*_bekommt-secrets-txt-unter-einer-dritten-schreibweise-eine-zusatzpruefung-und-gilt-ziehen-als-kopieren.md`,
-//! Moeglichkeit 1). Sonst ginge eine leere `secrets.txt` unter einer dritten
-//! Schreibweise ueber den Klartextweg. Dieselbe Regel fragt die Vorschau auf
-//! ihrem Lesefaden; alle uebrigen Frager bleiben beim Textvergleich ohne
+//! Moeglichkeit 1). Daran entscheidet sich beim Oeffnen, ob eine `secrets.txt`
+//! die des Notizordners ist; dieselbe Regel fragt die Vorschau auf ihrem
+//! Lesefaden. Alle uebrigen Frager bleiben beim Textvergleich ohne
 //! Systemaufruf.
 //!
 //! Aus derselben Bauart folgt eine zweite, kleinere Eigenschaft: die leichte
@@ -219,53 +215,27 @@ impl Sonderdatei {
             Sonderdatei::Geheimnisse => "secrets.txt",
         }
     }
-
-    /// Ob die Bedeutung der Datei allein an ihrem Namen haengt und damit an
-    /// jedem Ort gilt.
-    ///
-    /// `tasks.txt` ist an jedem Ort eine Aufgabenliste: Tabelle im Editor,
-    /// Kaestchen in der Vorschau. `secrets.txt` ist es allein im Notizordner,
-    /// weil an ihr der Klartextschutz haengt (PIN, Chiffrat, Sitzungsfilter),
-    /// und der gehoert zum Ort und nicht zum Namen. Gefragt wird die
-    /// Eigenschaft von [`eintragsdatei`]; **vollstaendig und ohne
-    /// Auffangzweig**, damit eine weitere Eintragsdatei ihre Einordnung bewusst
-    /// bekommt.
-    pub const fn gilt_ueberall(self) -> bool {
-        match self {
-            Sonderdatei::Aufgaben => true,
-            Sonderdatei::Geheimnisse => false,
-        }
-    }
 }
 
 /// Welche Eintragsdatei der gefragte Pfad fuer die Darstellung ist, oder
-/// `None`.
+/// `None`. **Allein der Name entscheidet, an jedem Ort**: `tasks.txt` ist eine
+/// Aufgabenliste, und jede Datei nach [`ist_geheimnisname`] haelt Geheimnisse.
 ///
-/// Zuerst gilt [`Heimordner::sonderdatei`], die Datei des Notizordners; sonst
-/// jede Sorte mit [`Sonderdatei::gilt_ueberall`], deren
-/// [`Sonderdatei::dateiname`] der letzte Bestandteil des Pfads ist. Heute ist
-/// das allein `tasks.txt`, an jedem Ort und auch ohne Notizordner.
+/// **`tasks.txt` wird genau verglichen**: eine `Tasks.txt` bleibt Text. Der Pfad
+/// kommt aus der Verzeichnisliste und traegt die Schreibung, die auf der Platte
+/// steht; irrt die Regel, wird nichts umgedeutet. `secrets.txt` gilt in jeder
+/// Gross- und Kleinschreibung, weil an ihr der Klartextschutz haengt.
 ///
-/// **Der Name wird genau verglichen**, wie jeder Name des Notizordners: eine
-/// `Tasks.txt` bleibt Text. Der Pfad kommt aus der Verzeichnisliste und traegt
-/// die Schreibung, die auf der Platte steht; irrt die Regel, dann zur sicheren
-/// Seite, und nichts wird umgedeutet. Allein
-/// [`Heimordner::sonderdatei_genau`] faltet die Schreibung, fuer
-/// `secrets.txt` und aus einem Schutzgrund, der hier fehlt.
-///
-/// **Fuer alles Ortsgebundene bleibt [`Heimordner::sonderdatei`] die Frage**:
-/// der Schutz von `secrets.txt`, die Sperre von „Ort waehlen…“, der
-/// Sitzungsfilter, das Neuladen beim Ortswechsel und das Anlegen bei F2.
+/// **Fuer alles, was am Notizordner haengt, bleibt [`Heimordner::sonderdatei`]
+/// die Frage**: die Verbindungen, die Sperre von „Ort waehlen…“, das Neuladen
+/// beim Ortswechsel und das Anlegen bei F2.
 /// **Kein Systemaufruf**, aus dem Grund des Modulkopfs.
 #[must_use]
-pub fn eintragsdatei(pfad: &Path, heim: Option<&Heimordner>) -> Option<Sonderdatei> {
-    if let Some(sorte) = heim.and_then(|heim| heim.sonderdatei(pfad)) {
-        return Some(sorte);
+pub fn eintragsdatei(pfad: &Path) -> Option<Sonderdatei> {
+    if ist_geheimnisname(pfad) {
+        return Some(Sonderdatei::Geheimnisse);
     }
-    let name = pfad.file_name()?;
-    Sonderdatei::ALLE
-        .into_iter()
-        .find(|sorte| sorte.gilt_ueberall() && name == sorte.dateiname())
+    (pfad.file_name()? == Sonderdatei::Aufgaben.dateiname()).then_some(Sonderdatei::Aufgaben)
 }
 
 /// Ob der letzte Bestandteil des Pfads `secrets.txt` lautet, **an jedem Ort**
@@ -281,7 +251,7 @@ pub fn eintragsdatei(pfad: &Path, heim: Option<&Heimordner>) -> Option<Sonderdat
 /// mit anderem Namen auf eine `secrets.txt` nicht.
 ///
 /// Wer Dateiinhalt liest, ohne dass der Nutzer die PIN eingegeben hat, fragt
-/// sie **vor dem Oeffnen**; heute tun es der Inhaltsfilter
+/// sie **vor dem Oeffnen**; heute tun es der Editor, der Inhaltsfilter
 /// (`verzeichnis::durchlauf`) und die Leseprofile (`leseprofil::bausteine`).
 #[must_use]
 pub fn ist_geheimnisname(pfad: &Path) -> bool {
@@ -533,7 +503,7 @@ impl Heimordner {
     /// unter jeder Schreibweise des Ordners: **Geraet und Inode** gegen die
     /// geschriebene Form `<heimordner>/secrets.txt`.
     ///
-    /// **Allein fuer das Oeffnen und das Sichern gedacht**
+    /// **Allein fuer einen Arbeitsfaden gedacht**, denn sie fragt die Platte
     /// (`260926-1119_*_bekommt-secrets-txt-unter-einer-dritten-schreibweise-eine-zusatzpruefung-und-gilt-ziehen-als-kopieren.md`,
     /// Moeglichkeit 1): erkennt der Pfadtext die Datei nicht, heisst sie aber
     /// `secrets.txt`, fragt diese Funktion das Dateisystem, und zwar mit

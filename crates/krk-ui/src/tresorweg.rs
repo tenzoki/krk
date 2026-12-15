@@ -124,7 +124,7 @@ use krk_core::heimordner::tresor::{
     self, Kopf, Oeffnungsfehler, Oeffnungsmittel, Pin, Schluessel, Tresorfehler,
 };
 use krk_core::heimordner::verbindung::{self, Verbindungsziel, Zielfehler};
-use krk_core::heimordner::{Heimordner, Sonderdatei};
+use krk_core::heimordner::{ALTER_GEHEIMNISNAME, Heimordner, Sonderdatei};
 use krk_core::sprache::{Text, text};
 use krk_core::text::Abweisung;
 use krk_core::text::datei::{self, Lesehindernis};
@@ -313,7 +313,7 @@ fn lesegrund(hindernis: Lesehindernis) -> (&'static str, bool) {
 }
 
 /// Die Abweisung zu einem Lesehindernis.
-fn unlesbar(pfad: &Path, hindernis: Lesehindernis) -> Abweisung {
+pub fn unlesbar(pfad: &Path, hindernis: Lesehindernis) -> Abweisung {
     let (grund, mangel) = lesegrund(hindernis);
     Abweisung::KeinGueltigesZiel {
         pfad: pfad.to_path_buf(),
@@ -402,14 +402,7 @@ pub fn geheimnisse_lesen(pfad: &Path, mittel: &Oeffnungsmittel) -> Result<Entspe
 
 /// Was vor dem ersten Blatt ueber eine `secrets.txt` bekannt ist; erhoben in
 /// [`befund_erheben`].
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "gelesen ab Schritt 6 des Plans zur gemeinsamen PIN"
-    )
-)]
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 #[must_use = "ohne Befund ist nicht entschieden, was der Nutzer gefragt wird"]
 pub struct Befund {
     /// Leer, Klartext oder verschlossen.
@@ -428,15 +421,12 @@ pub struct Befund {
 
 /// Erhebt den [`Befund`]. Schreibt nichts und leitet nicht ab.
 ///
+/// **Eine Datei im Klartext, die sich nicht verschluesseln laesst**, also eine
+/// zu grosse oder eine ohne UTF-8, weist schon der Befund ab: der Nutzer soll
+/// nicht erst zustimmen und eine PIN eingeben.
+///
 /// `heim` ist der geltende Notizordner, sonst der Schutzort; `None` allein,
 /// wenn es keinen von beiden gibt.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "gerufen ab Schritt 6 des Plans zur gemeinsamen PIN"
-    )
-)]
 pub fn befund_erheben(
     pfad: &Path,
     pruefstueck: Option<Pruefstueck>,
@@ -455,13 +445,32 @@ pub fn befund_erheben(
     let verweise = std::fs::metadata(&aufgeloest)
         .map_err(nicht_lesbar)?
         .nlink();
+    let lage = Dateilage::aus_anfang(&anfang);
+    if lage == Dateilage::Klartext {
+        klartext_pruefen(&aufgeloest).map_err(|hindernis| match hindernis {
+            Some(hindernis) => unlesbar(pfad, hindernis),
+            None => Abweisung::NichtAlsTextLesbar {
+                pfad: pfad.to_path_buf(),
+            },
+        })?;
+    }
     Ok(Befund {
-        lage: Dateilage::aus_anfang(&anfang),
+        lage,
         bezug: Bezug::bestimmen(pruefstueck, || notizdatei_befund(heim)),
         verweise,
         aufgeloest,
         ist_notizdatei: heim.is_some_and(|heim| ist_notizdatei(heim, pfad)),
     })
+}
+
+/// Ob eine Datei im Klartext unter die Grenze passt und Text ist; `Err(None)`
+/// heisst, sie ist keiner.
+fn klartext_pruefen(pfad: &Path) -> Result<(), Option<Lesehindernis>> {
+    let bytes = Zeroizing::new(ganz_lesen(pfad).map_err(Some)?);
+    if bytes.len() as u64 > datei::EDITORGRENZE {
+        return Err(Some(Lesehindernis::ZuGross));
+    }
+    std::str::from_utf8(&bytes).map(|_| ()).map_err(|_| None)
 }
 
 /// Der Pfad von `secrets.txt` im Notizordner, in der geschriebenen Form.
@@ -482,7 +491,23 @@ pub fn ist_notizdatei(heim: &Heimordner, pfad: &Path) -> bool {
         && (heim.sonderdatei(pfad).is_some() || std::fs::metadata(notizdatei(heim)).is_ok())
 }
 
-/// Was an `secrets.txt` im Notizordner steht, ganz gelesen.
+/// Woran KRK eine schon bestehende PIN erkennt, wenn im Register keine steht:
+/// `secrets.txt` im Notizordner und, solange es die nicht gibt, die Datei unter
+/// ihrem frueheren Namen.
+///
+/// Die fruehere benennt erst F2 um. Liefe die Frage an ihr vorbei, liesse KRK
+/// neben ihrer PIN eine zweite festlegen. Hier wird sie allein gelesen.
+fn notizdatei_befund(heim: Option<&Heimordner>) -> Notizdateibefund {
+    let Some(heim) = heim else {
+        return Notizdateibefund::Fehlt;
+    };
+    match geheimnis_im_ordner(heim, Sonderdatei::Geheimnisse.dateiname()) {
+        Notizdateibefund::Fehlt => geheimnis_im_ordner(heim, ALTER_GEHEIMNISNAME),
+        befund => befund,
+    }
+}
+
+/// Was unter einem Namen im Notizordner steht, ganz gelesen.
 ///
 /// **`Fehlt` ist die enge Antwort**, weil an ihr haengt, dass eine PIN
 /// festgelegt werden darf: der Name ist frei, und entweder steht der Notizordner
@@ -490,11 +515,8 @@ pub fn ist_notizdatei(heim: &Heimordner, pfad: &Path) -> bool {
 /// ([`ordner_steht`]). Fuehrt der Notizordner oder die Datei als Verknuepfung
 /// ins Leere, ist sie nicht erreichbar. Eine Datei ueber [`GEHEIMNISGRENZE`]
 /// gilt als nicht lesbar, auch wenn sie Klartext waere.
-fn notizdatei_befund(heim: Option<&Heimordner>) -> Notizdateibefund {
-    let Some(heim) = heim else {
-        return Notizdateibefund::Fehlt;
-    };
-    let datei = notizdatei(heim);
+fn geheimnis_im_ordner(heim: &Heimordner, name: &str) -> Notizdateibefund {
+    let datei = heim.geschrieben().join(name);
     match anwesenheit(&datei) {
         Anwesenheit::Da => match ganz_lesen(&datei) {
             Ok(bytes) => Notizdateibefund::Gelesen(Zeroizing::new(bytes)),
@@ -626,13 +648,6 @@ pub fn gemeinsamen_schluessel_fragen(
 }
 
 /// Was [`geheimnisse_lesen_am_bezug`] gelesen und entschieden hat.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "gelesen ab Schritt 6 des Plans zur gemeinsamen PIN"
-    )
-)]
 #[derive(Debug)]
 #[must_use = "traegt den Klartext oder die naechste Frage"]
 pub struct Bezugslesung {
@@ -660,13 +675,6 @@ pub enum Bezugslesefehler {
 /// allein ohne Bezug ([`gemeinsamen_schluessel_fragen`]). Eine Datei im
 /// Klartext wird abgewiesen: ihr Rufer fragt die gemeinsame PIN und stellt sie
 /// nach der Zustimmung des Nutzers um.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "gerufen ab Schritt 6 des Plans zur gemeinsamen PIN"
-    )
-)]
 pub fn geheimnisse_lesen_am_bezug(
     pfad: &Path,
     mittel: &Oeffnungsmittel,
@@ -686,13 +694,6 @@ pub fn geheimnisse_lesen_am_bezug(
 
 /// Womit der heutige Inhalt einer Datei zu gewinnen ist, die unter einen
 /// anderen Schluessel kommt.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "vollstaendig gebaut ab Schritt 6 des Plans zur gemeinsamen PIN"
-    )
-)]
 #[derive(Debug)]
 pub enum Umstellquelle<'a> {
     /// Sie liegt im Klartext da, und der Nutzer hat dem Verschluesseln
@@ -778,13 +779,6 @@ impl std::fmt::Debug for Umgestellt {
 /// laege die Datei nach einem Absturz unter einem Schluessel, dessen PIN KRK
 /// nicht als die gemeinsame kennt. Die Regeln des Schreibens stehen an
 /// [`Umschluss`].
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "gerufen ab Schritt 6 des Plans zur gemeinsamen PIN"
-    )
-)]
 pub fn umstellen(
     pfad: &Path,
     quelle: &Umstellquelle<'_>,
@@ -2221,6 +2215,24 @@ mod tests {
         let ueber_verweis = befund_erheben(&verweis, None, None).expect("Befund");
         assert_eq!(ueber_verweis.aufgeloest, befund.aufgeloest);
         assert!(!ueber_verweis.ist_notizdatei);
+
+        // Solange es die Datei nicht gibt, fuehrt die unter dem frueheren Namen,
+        // und gelesen wird sie allein.
+        let fruehere = heimpfad.join(ALTER_GEHEIMNISNAME);
+        std::fs::rename(&eigene, &fruehere).expect("umbenennen");
+        let befund = befund_erheben(&fremde, None, Some(&heim)).expect("Befund");
+        assert!(matches!(befund.bezug, Bezug::Notizdatei(_)));
+        assert!(fruehere.exists() && !eigene.exists());
+
+        // Klartext, der nicht in den Editor kaeme, weist schon der Befund ab.
+        std::fs::write(&fremde, b"## A\n\xff\xfe").expect("schreiben");
+        assert!(matches!(
+            befund_erheben(&fremde, None, Some(&heim)),
+            Err(Abweisung::NichtAlsTextLesbar { .. })
+        ));
+        let zu_gross = usize::try_from(datei::EDITORGRENZE).expect("passt") + 1;
+        std::fs::write(&fremde, vec![b'a'; zu_gross]).expect("schreiben");
+        assert!(befund_erheben(&fremde, None, Some(&heim)).is_err());
 
         assert!(befund_erheben(&ordner.pfad().join("fort"), None, None).is_err());
         assert!(befund_erheben(&heimpfad, None, None).is_err());

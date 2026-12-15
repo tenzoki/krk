@@ -46,7 +46,7 @@
 //!               Ort im Tab, ein anderer Ersthelfer, ein Blatt, ein anderer
 //!               Notizordner; die Saetze ueber Angelegtes kommen trotzdem
 //! F4 Geheimnis  ein neues Oeffnen oder Neuladen, eine andere gehaltene Datei,
-//!               die Quicknote
+//!               die Quicknote, ein anderer Notizordner
 //! Pfadsprung    in seinem Dateifenster: ein neuer Sprung, ein anderer Tab, ein
 //!               anderer Ort im Tab; das andere Dateifenster nicht
 //! Lesezeichen   eine neue Auswahl, eine andere gewaehlte Zeile, ein anderes
@@ -99,7 +99,7 @@ pub enum Plattenbefehl {
     Loeschen,
     /// F2: den Notizordner bereitstellen und aufloesen.
     Notizordner,
-    /// F4 auf `secrets.txt`: die Groesse der Datei.
+    /// F4 auf eine `secrets.txt`: der Befund vor der PIN (`geheimnisgang`).
     Geheimnis,
     /// Der Sprung auf einen eingegebenen Pfad im linken Dateifenster.
     PfadsprungLinks,

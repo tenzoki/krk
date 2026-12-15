@@ -1816,13 +1816,12 @@ impl Vorschaufenster {
             self.ivars().einfaerbung_erneut.set(true);
             return;
         }
-        let heim = heimgriff::lesen(&self.ivars().heim);
         let angaben = {
             let modell = self.ivars().modell.borrow();
             // Der Darstellungspfad und nicht der Pfad der Datei: auch der
             // Anfang einer Datei im Archiv wird nach ihrer Endung eingefaerbt.
             let pfad = modell.darstellungspfad();
-            einzufaerben(modell.aktiver_inhalt(), pfad.as_deref(), heim.as_ref())
+            einzufaerben(modell.aktiver_inhalt(), pfad.as_deref())
                 .map(|(text, pfad)| (text.to_owned(), pfad.to_path_buf()))
         };
         let Some((stand, pfad)) = angaben else {
@@ -1834,7 +1833,7 @@ impl Vorschaufenster {
         // Die Vorlage wandert in den Lauf hinein und kommt mit dem Ergebnis
         // zurueck; waehrenddessen haelt sie niemand hier.
         let vorlage = self.ivars().einfaerbungsstand.borrow_mut().take();
-        let typ = Dateityp::von_pfad(&pfad, heim.as_ref());
+        let typ = Dateityp::von_pfad(&pfad);
         let vorgang =
             Einfaerbungsvorgang::starten(vorlage, stand, Some(pfad), typ, self.ivars().tafel.get());
         *self.ivars().einfaerbung.borrow_mut() = Some(vorgang);
@@ -2094,17 +2093,12 @@ impl Vorschaufenster {
 /// ueberhaupt als Text zeigt, und was sie als Text zeigt, entscheidet
 /// `TEXTGRENZE` und sonst nichts (C4, zwoelftes Kriterium).
 ///
-/// `heim` ist die Abschrift des geteilten Heimordners; mit ihr sagt der
-/// Dateityp dasselbe wie beim Laden, und keine zweite Erkennung entsteht.
-fn einzufaerben<'a>(
-    inhalt: &'a Inhalt,
-    pfad: Option<&'a Path>,
-    heim: Option<&Heimordner>,
-) -> Option<(&'a str, &'a Path)> {
+/// Der Dateityp sagt dasselbe wie beim Laden; keine zweite Erkennung entsteht.
+fn einzufaerben<'a>(inhalt: &'a Inhalt, pfad: Option<&'a Path>) -> Option<(&'a str, &'a Path)> {
     match inhalt {
         Inhalt::Text(text) => match pfad {
             Some(pfad)
-                if hervorhebung::art(Some(pfad), Dateityp::von_pfad(pfad, heim))
+                if hervorhebung::art(Some(pfad), Dateityp::von_pfad(pfad))
                     == Darstellungsart::Code =>
             {
                 Some((text.as_str(), pfad))
@@ -2272,7 +2266,7 @@ mod tests {
         let csv = PathBuf::from("/tmp/beispiel.csv");
         let trenntext = Inhalt::Trenntext("Komma · eine Zeile\n │ A\n".to_owned());
         assert!(!bricht_um(&trenntext));
-        assert!(einzufaerben(&trenntext, Some(&csv), None).is_none());
+        assert!(einzufaerben(&trenntext, Some(&csv)).is_none());
 
         let uebrige = [
             Inhalt::Leer,
@@ -2309,7 +2303,7 @@ mod tests {
         // Eine CSV, die als Text erscheint, faerbt weiter nach ihrer Endung,
         // wie vor dem Plan.
         assert!(
-            einzufaerben(&Inhalt::Text("a,b\n".to_owned()), Some(&csv), None).is_some(),
+            einzufaerben(&Inhalt::Text("a,b\n".to_owned()), Some(&csv)).is_some(),
             "eine CSV als Text wird eingefaerbt wie bisher"
         );
     }
@@ -2335,7 +2329,7 @@ mod tests {
         // Der eine Fall: eine Datei, deren Sprache die Kiste kennt. Text und
         // Pfad gehen an den Faden, wie sie dastehen.
         let quelle = Inhalt::Text("fn main() {}\n".to_owned());
-        let (text, pfad) = einzufaerben(&quelle, Some(&quelltext), None)
+        let (text, pfad) = einzufaerben(&quelle, Some(&quelltext))
             .expect("eine .rs-Datei ist Quelltext und wird eingefaerbt");
         assert_eq!(text, "fn main() {}\n");
         assert_eq!(pfad, quelltext);
@@ -2343,25 +2337,20 @@ mod tests {
         // Einfacher Text: die Kiste kennt keine Sprache, es gaebe nichts
         // einzufaerben.
         assert!(
-            einzufaerben(
-                &Inhalt::Text("nur Text\n".to_owned()),
-                Some(&unbekannt),
-                None
-            )
-            .is_none(),
+            einzufaerben(&Inhalt::Text("nur Text\n".to_owned()), Some(&unbekannt),).is_none(),
             "eine unbekannte Endung ist einfacher Text und kein Quelltext"
         );
 
         // Eine Markdown-Endung, deren Inhalt als roher Text dasteht: der Weg
         // fuer Markdown ist ein anderer, und `art` sagt es.
         assert!(
-            einzufaerben(&Inhalt::Text("# Titel\n".to_owned()), Some(&markdown), None).is_none(),
+            einzufaerben(&Inhalt::Text("# Titel\n".to_owned()), Some(&markdown)).is_none(),
             "Markdown geht ueber Inhalt::Markdown und nicht ueber die Einfaerbung"
         );
 
         // Text ohne Pfad: die Zwischenablage. Keine Endung, keine Sprache.
         assert!(
-            einzufaerben(&Inhalt::Text("aus der Ablage".to_owned()), None, None).is_none(),
+            einzufaerben(&Inhalt::Text("aus der Ablage".to_owned()), None).is_none(),
             "der Text der Zwischenablage traegt keinen Pfad und wird nicht eingefaerbt"
         );
 
@@ -2393,7 +2382,7 @@ mod tests {
         ];
         for inhalt in &uebrige {
             assert!(
-                einzufaerben(inhalt, Some(&quelltext), None).is_none(),
+                einzufaerben(inhalt, Some(&quelltext)).is_none(),
                 "{inhalt:?} zeigt keinen rohen Dateitext und wird nicht eingefaerbt"
             );
         }
@@ -2425,12 +2414,12 @@ mod tests {
         ));
 
         assert!(
-            einzufaerben(&zusammenfassung, Some(&ordner), None).is_none(),
+            einzufaerben(&zusammenfassung, Some(&ordner)).is_none(),
             "eine Zusammenfassung traegt keine Sprache; syntect haette an ihr \
              nichts zu faerben"
         );
         assert!(
-            einzufaerben(&zusammenfassung, Some(&quelltext), None).is_none(),
+            einzufaerben(&zusammenfassung, Some(&quelltext)).is_none(),
             "am Inhalt liegt es und nicht am Pfad daneben"
         );
     }

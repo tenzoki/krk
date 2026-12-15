@@ -849,6 +849,70 @@ pub(in super::super) const fn text(schluessel: Text) -> &'static str {
         Text::PinHinweis => {
             "Le code PIN empêche les programmes et les agents de lire le contenu. Il ne protège pas contre quelqu’un qui copie le fichier et l’attaque délibérément. Un code PIN oublié verrouille le contenu définitivement."
         }
+        Text::GeheimnisFrageVerschluesseln => "Chiffrer et ouvrir «\u{a0}{name}\u{a0}»\u{202f}?",
+        Text::GeheimnisVerschluesselnErlaeuterung => {
+            "Le fichier est en clair. KRK n’ouvre un secrets.txt que chiffré, derrière l’unique code PIN valable pour chaque secrets.txt. Ensuite, les autres programmes ne peuvent plus lire son contenu. Les copies antérieures restent lisibles, par exemple dans Time Machine ou un historique Git. Si vous annulez, le fichier reste fermé et inchangé."
+        }
+        Text::GeheimnisVerschluesselnWeitereNamen => {
+            "Le même fichier existe sous au moins un autre nom (lien physique)\u{202f}; l’ancien contenu y reste lisible."
+        }
+        Text::GeheimnisVerschluesselnKnopf => "Chiffrer",
+        Text::GeheimnisJetztVerschluesselt => "{pfad} est maintenant chiffré",
+        Text::GeheimnisJetztGemeinsam => "{pfad} s’ouvre maintenant avec le code PIN commun",
+        Text::GeheimnisGemeinsamePinFalsch => {
+            "ce n’est pas le code PIN commun\u{202f}; le fichier est inchangé"
+        }
+        Text::GeheimnisInhaltVeraendert => {
+            "le code PIN est correct, mais le contenu du fichier a été modifié ou endommagé"
+        }
+        Text::GeheimnisInzwischenFort => "il n’est plus là",
+        Text::GeheimnisInzwischenGeaendert => {
+            "il vient d’être modifié de l’extérieur, et KRK ne l’a pas écrasé\u{202f}; veuillez l’ouvrir à nouveau"
+        }
+        Text::GeheimnisNichtVerschluesselt => {
+            "il n’a pas pu être écrit sous forme chiffrée et reste inchangé ({grund})"
+        }
+        Text::GeheimnisVorgangAbgebrochen => "l’opération a été interrompue ({grund})",
+        Text::GeheimnisMitEigenerPin => {
+            "secrets.txt est ouvert avec son propre code PIN\u{202f}; les autres fichiers de secrets restent fermés\u{a0}: {grund}"
+        }
+        Text::GeheimnisNotizdateiNichtErreichbar => {
+            "KRK ne peut pas vérifier le code PIN commun, car secrets.txt dans le dossier de notes n’est pas accessible pour le moment"
+        }
+        Text::GeheimnisNotizdateiNichtLesbar => {
+            "KRK ne peut pas vérifier le code PIN commun, car secrets.txt dans le dossier de notes est illisible ({grund})"
+        }
+        Text::GeheimnisOhneAblageordner => {
+            "KRK n’a pas de dossier pour ses propres fichiers et ne connaît donc pas le code PIN commun"
+        }
+        Text::GeheimnisAblageGesperrt => {
+            "KRK n’accède pas à ses propres fichiers pour le moment et ne peut pas vérifier le code PIN commun ({fehler})"
+        }
+        Text::GeheimnisAblageNichtLesbar => {
+            "KRK ne peut pas vérifier le code PIN commun, car protected.toml est illisible ({fehler})"
+        }
+        Text::GeheimnisAblageNichtGeschrieben => {
+            "KRK n’a pas pu enregistrer le code PIN commun dans protected.toml et n’a donc rien modifié ({fehler})"
+        }
+        Text::GeheimnisOrtNichtGemerkt => {
+            "KRK n’a pas pu enregistrer l’emplacement de {pfad}\u{a0}: {grund}"
+        }
+        Text::PinHinweisGemeinsam => "Ce code PIN unique vaut pour chaque secrets.txt. {hinweis}",
+        Text::PinHinweisDateiMitEigener => {
+            "Un code PIN commun vaut pour chaque secrets.txt. Saisissez-le\u{a0}: KRK chiffre ce fichier avec lui, puis l’ouvre. Un fichier qui avait jusqu’ici son propre code PIN ne s’ouvrira plus qu’avec le code commun."
+        }
+        Text::PinHinweisFruehere => {
+            "Ce fichier est encore chiffré avec un autre code PIN. Saisissez celui avec lequel il a été ouvert en dernier. Ensuite, il s’ouvrira avec le code PIN commun, valable pour chaque secrets.txt."
+        }
+        Text::PinHinweisAendern => {
+            "Le nouveau code PIN vaut pour chaque secrets.txt. Les autres fichiers demanderont encore une fois l’ancien à la prochaine ouverture. {hinweis}"
+        }
+        Text::PinFrageGemeinsame => "Saisir le code PIN commun",
+        Text::PinFrageFruehere => "Saisir l’ancien code PIN de ce fichier",
+        Text::PinRegisterNichtGeschrieben => "{grund}\u{202f}; {bleibt}",
+        Text::PinErstNeuOeffnen => {
+            "le code PIN commun a changé depuis l’ouverture ou KRK ne le connaît pas encore\u{202f}; fermez le fichier et ouvrez-le à nouveau"
+        }
         Text::PinAbweichung => "Les deux saisies ne correspondent pas.",
         Text::PinFrageFestlegen => "Définir un nouveau code PIN pour les secrets",
         Text::PinFrageEingeben => "Saisir le code PIN des secrets",
@@ -907,9 +971,6 @@ pub(in super::super) const fn text(schluessel: Text) -> &'static str {
             "pour secrets.txt, KRK ne crée aucun signet de texte\u{a0}: il écrirait une ligne des secrets en clair dans les signets"
         }
         Text::EditorOhnePin => "il est chiffré et ne s’ouvre qu’avec le code PIN",
-        Text::EditorKeineVerschluesselteDatei => {
-            "ce n’est pas un fichier chiffré du dossier de notes"
-        }
         Text::EditorGeheimnisseZuGross => "il est trop volumineux pour l’Éditeur",
         Text::EditorGeheimnisseKeinDateizugriff => "KRK n’a plus de descripteur de fichier libre",
         Text::EditorGeheimnisseNichtLesbar => "il ne peut pas être lu",

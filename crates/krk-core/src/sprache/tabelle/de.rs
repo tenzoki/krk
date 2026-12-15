@@ -788,6 +788,70 @@ pub(in super::super) const fn text(schluessel: Text) -> &'static str {
         Text::PinHinweis => {
             "Die PIN hält Programme und Agenten vom Mitlesen ab. Gegen jemanden, der die Datei kopiert und gezielt angreift, schützt sie nicht. Eine vergessene PIN verschließt den Inhalt endgültig."
         }
+        Text::GeheimnisFrageVerschluesseln => "„{name}“ verschlüsseln und öffnen?",
+        Text::GeheimnisVerschluesselnErlaeuterung => {
+            "Die Datei liegt im Klartext vor. KRK öffnet eine secrets.txt nur verschlüsselt, hinter der einen PIN, die für jede secrets.txt gilt. Danach können andere Programme den Inhalt nicht mehr lesen. Frühere Kopien bleiben lesbar, etwa in Time Machine oder einem Git-Verlauf. Beim Abbrechen bleibt die Datei zu und unverändert."
+        }
+        Text::GeheimnisVerschluesselnWeitereNamen => {
+            "Dieselbe Datei steht noch unter mindestens einem weiteren Namen (harter Verweis); dort bleibt der bisherige Inhalt lesbar."
+        }
+        Text::GeheimnisVerschluesselnKnopf => "Verschlüsseln",
+        Text::GeheimnisJetztVerschluesselt => "{pfad} ist jetzt verschlüsselt",
+        Text::GeheimnisJetztGemeinsam => "{pfad} öffnet jetzt mit der gemeinsamen PIN",
+        Text::GeheimnisGemeinsamePinFalsch => {
+            "das ist nicht die gemeinsame PIN; die Datei ist unverändert"
+        }
+        Text::GeheimnisInhaltVeraendert => {
+            "die PIN stimmt, aber der Inhalt der Datei ist verändert oder beschädigt"
+        }
+        Text::GeheimnisInzwischenFort => "sie ist nicht mehr da",
+        Text::GeheimnisInzwischenGeaendert => {
+            "sie wurde gerade von außen geändert, und KRK hat sie nicht überschrieben; bitte noch einmal öffnen"
+        }
+        Text::GeheimnisNichtVerschluesselt => {
+            "sie ließ sich nicht verschlüsselt schreiben und ist unverändert ({grund})"
+        }
+        Text::GeheimnisVorgangAbgebrochen => "der Vorgang ist abgebrochen ({grund})",
+        Text::GeheimnisMitEigenerPin => {
+            "secrets.txt ist mit ihrer eigenen PIN geöffnet; andere Geheimnisdateien bleiben zu: {grund}"
+        }
+        Text::GeheimnisNotizdateiNichtErreichbar => {
+            "KRK kann die gemeinsame PIN nicht prüfen, weil secrets.txt im Notizordner gerade nicht erreichbar ist"
+        }
+        Text::GeheimnisNotizdateiNichtLesbar => {
+            "KRK kann die gemeinsame PIN nicht prüfen, weil sich secrets.txt im Notizordner nicht lesen lässt ({grund})"
+        }
+        Text::GeheimnisOhneAblageordner => {
+            "KRK hat keinen Ordner für seine eigenen Dateien und kennt deshalb die gemeinsame PIN nicht"
+        }
+        Text::GeheimnisAblageGesperrt => {
+            "KRK kommt gerade nicht an seine eigenen Dateien und kann die gemeinsame PIN nicht prüfen ({fehler})"
+        }
+        Text::GeheimnisAblageNichtLesbar => {
+            "KRK kann die gemeinsame PIN nicht prüfen, weil sich protected.toml nicht lesen lässt ({fehler})"
+        }
+        Text::GeheimnisAblageNichtGeschrieben => {
+            "KRK konnte sich die gemeinsame PIN nicht in protected.toml merken und hat deshalb nichts geändert ({fehler})"
+        }
+        Text::GeheimnisOrtNichtGemerkt => {
+            "KRK konnte sich den Ort von {pfad} nicht merken: {grund}"
+        }
+        Text::PinHinweisGemeinsam => "Diese eine PIN gilt für jede secrets.txt. {hinweis}",
+        Text::PinHinweisDateiMitEigener => {
+            "Für jede secrets.txt gilt eine gemeinsame PIN. Gib sie ein, dann verschlüsselt KRK diese Datei damit und öffnet sie. Eine Datei, die bisher eine eigene PIN hatte, öffnet danach nur noch mit der gemeinsamen."
+        }
+        Text::PinHinweisFruehere => {
+            "Diese Datei ist noch mit einer anderen PIN verschlüsselt. Gib die PIN ein, mit der sie zuletzt geöffnet wurde. Danach öffnet sie mit der gemeinsamen PIN, die für jede secrets.txt gilt."
+        }
+        Text::PinHinweisAendern => {
+            "Die neue PIN gilt für jede secrets.txt. Andere Dateien fragen beim nächsten Öffnen noch einmal nach der alten. {hinweis}"
+        }
+        Text::PinFrageGemeinsame => "Gemeinsame PIN eingeben",
+        Text::PinFrageFruehere => "Frühere PIN dieser Datei eingeben",
+        Text::PinRegisterNichtGeschrieben => "{grund}; {bleibt}",
+        Text::PinErstNeuOeffnen => {
+            "die gemeinsame PIN hat sich seit dem Öffnen geändert oder ist KRK noch nicht bekannt; schließe die Datei und öffne sie neu"
+        }
         Text::PinAbweichung => "Die beiden Eingaben stimmen nicht überein.",
         Text::PinFrageFestlegen => "Neue PIN für die Geheimnisse festlegen",
         Text::PinFrageEingeben => "PIN für die Geheimnisse eingeben",
@@ -846,9 +910,6 @@ pub(in super::super) const fn text(schluessel: Text) -> &'static str {
             "für secrets.txt legt KRK keine Textmarke an: sie schriebe eine Zeile der Geheimnisse im Klartext in die Lesezeichen"
         }
         Text::EditorOhnePin => "sie ist verschlüsselt und öffnet sich allein mit der PIN",
-        Text::EditorKeineVerschluesselteDatei => {
-            "sie ist keine verschlüsselte Datei im Notizordner"
-        }
         Text::EditorGeheimnisseZuGross => "sie ist zu groß für den Editor",
         Text::EditorGeheimnisseKeinDateizugriff => "KRK hat keinen freien Dateizugriff mehr",
         Text::EditorGeheimnisseNichtLesbar => "sie lässt sich nicht lesen",

@@ -240,48 +240,34 @@ fn gleichnamige_dateien_anderswo_und_andere_namen_sind_keine_eintragsdateien() {
     );
 }
 
-/// Jede `tasks.txt` ist fuer die Darstellung eine Aufgabenliste, mit und ohne
-/// Heimordner; `secrets.txt` bleibt am Notizordner, und der Name wird genau
-/// verglichen.
+/// Beide Eintragsdateien haengen am Namen und nicht am Ort: `tasks.txt` genau
+/// verglichen, `secrets.txt` in jeder Gross- und Kleinschreibung.
 #[test]
-fn eintragsdatei_erkennt_tasks_txt_an_jedem_ort_und_secrets_txt_allein_im_heimordner() {
-    let heim = Heimordner::im_benutzerverzeichnis(Path::new("/Users/probe"));
-
-    for heimordner in [None, Some(&heim)] {
-        assert_eq!(
-            eintragsdatei(Path::new("/irgendwo/tasks.txt"), heimordner),
-            Some(Sonderdatei::Aufgaben)
-        );
-        for name in [
-            "/irgendwo/secrets.txt",
-            "/irgendwo/Tasks.txt",
-            "/irgendwo/tasks.txt.bak",
-            "/irgendwo/notes.txt",
-        ] {
-            assert_eq!(eintragsdatei(Path::new(name), heimordner), None, "{name}");
-        }
+fn eintragsdatei_erkennt_beide_namen_an_jedem_ort() {
+    for (pfad, erwartet) in [
+        ("/irgendwo/tasks.txt", Some(Sonderdatei::Aufgaben)),
+        (
+            "/Users/probe/krkhome/tasks.txt",
+            Some(Sonderdatei::Aufgaben),
+        ),
+        ("/irgendwo/secrets.txt", Some(Sonderdatei::Geheimnisse)),
+        ("/irgendwo/Secrets.TXT", Some(Sonderdatei::Geheimnisse)),
+        (
+            "/Users/probe/krkhome/secrets.txt",
+            Some(Sonderdatei::Geheimnisse),
+        ),
+        ("/irgendwo/Tasks.txt", None),
+        ("/irgendwo/tasks.txt.bak", None),
+        ("/irgendwo/.secrets.txt", None),
+        ("/irgendwo/notes.txt", None),
+        ("/", None),
+    ] {
+        assert_eq!(eintragsdatei(Path::new(pfad)), erwartet, "{pfad}");
     }
-    assert_eq!(
-        eintragsdatei(Path::new("/Users/probe/krkhome/tasks.txt"), Some(&heim)),
-        Some(Sonderdatei::Aufgaben)
-    );
-    assert_eq!(
-        eintragsdatei(Path::new("/Users/probe/krkhome/secrets.txt"), Some(&heim)),
-        Some(Sonderdatei::Geheimnisse)
-    );
     // Die ortsgebundene Frage bleibt, was sie war.
+    let heim = Heimordner::im_benutzerverzeichnis(Path::new("/Users/probe"));
     assert_eq!(heim.sonderdatei(Path::new("/irgendwo/tasks.txt")), None);
-}
-
-/// Allein die Aufgaben gelten ueberall; an `secrets.txt` haengt der
-/// Klartextschutz, und der gehoert zum Ort.
-#[test]
-fn allein_die_aufgaben_gelten_ueberall() {
-    let ueberall: Vec<_> = Sonderdatei::ALLE
-        .into_iter()
-        .filter(|sorte| sorte.gilt_ueberall())
-        .collect();
-    assert_eq!(ueberall, vec![Sonderdatei::Aufgaben]);
+    assert_eq!(heim.sonderdatei(Path::new("/irgendwo/secrets.txt")), None);
 }
 
 /// Die Namensregel der Geheimnisdateien: der letzte Pfadteil, an jedem Ort und

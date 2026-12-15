@@ -17,18 +17,17 @@
 //!  [Abbrechen]  [Ändern]
 //! ```
 //!
-//! **Drei Formen, ein Blatt.** Welche gilt, sagt [`Pinform`]. Die ersten zwei
-//! entscheidet die Groesse der Datei in `Editorbereich::datei_oeffnen`: eine
-//! leere `secrets.txt` hat noch keine PIN, und der Nutzer legt eine fest,
-//! **zweimal eingegeben**, weil eine vertippte neue PIN den Inhalt so
-//! endgueltig verschloesse wie eine vergessene (Spec, C7). Jede andere gibt er
-//! einmal ein. Die dritte, [`Pinform::Aendern`], ist die des Befehls „PIN
-//! ändern" (Schritt 5.5): die alte PIN einmal, die neue zweimal. Das Blatt
-//! liefert eine [`Pineingabe`] und oeffnet und aendert nichts; geoeffnet wird
-//! ueber `Editorbereich::geheimnisse_oeffnen`, geaendert ueber
-//! `Editorbereich::pin_wechsel_starten`. **Ob die alte PIN stimmt, prueft das
-//! Blatt nicht**: es kennt die gehaltene nicht, und das Modell vergleicht sie,
-//! bevor es irgendetwas anfasst.
+//! **Mehrere Formen, ein Blatt.** Welche gilt, sagt [`Pinform`]. Welche ein
+//! Oeffnen braucht, entscheidet [`crate::geheimnisgang`]: [`Pinform::Festlegen`],
+//! solange es keine gemeinsame PIN gibt, **zweimal eingegeben**, weil eine
+//! vertippte neue PIN den Inhalt so endgueltig verschloesse wie eine vergessene
+//! (Spec, C7); [`Pinform::Eingeben`] fuer die gemeinsame; [`Pinform::Gemeinsame`]
+//! fuer dieselbe, wenn die Datei erst unter sie kommen muss; und
+//! [`Pinform::Fruehere`] fuer die PIN einer Datei, die noch an einer anderen
+//! haengt. Die letzten zwei sehen aus wie das Eingeben, mit eigener Frage und
+//! eigenem Hinweis. [`Pinform::Aendern`] ist die des Befehls „PIN ändern": die
+//! alte PIN einmal, die neue zweimal. Das Blatt liefert eine [`Pineingabe`] und
+//! oeffnet und aendert nichts. **Ob eine PIN stimmt, prueft das Blatt nicht.**
 //!
 //! **Geprueft wird ueber [`Pin::aus_eingabe`], und eine abgewiesene Eingabe
 //! schliesst das Blatt nicht.** `NSAlert` beendet ein Blatt mit jedem Druck
@@ -85,23 +84,29 @@ use objc2_app_kit::{NSSecureTextField, NSTextAlignment, NSTextField, NSView, NSW
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString};
 
 use krk_core::heimordner::tresor::{Pin, Pinfehler};
-use krk_core::sprache::{Text, text};
+use krk_core::sprache::{Text, satz, text};
 
 use crate::editormodell::Pinform;
 
 use super::{Blatt, Blattgriff};
 
-/// Der Text unter der Frage, in jeder Form derselbe (C7).
+/// Der Text unter der Frage (C7).
 ///
-/// **Der Wortlaut des Spec, ohne Zeitangabe**: wovor die PIN schuetzt, wovor
-/// nicht, und dass eine vergessene PIN den Inhalt endgueltig verschliesst. Der
-/// deutsche Eintrag der Sprachtabelle traegt ihn mit Umlauten, weil der
-/// Nutzer ihn durch KRKs Oberflaeche liest; die Probe
-/// `der_wortlaut_des_blattes` haelt ihn fest. Eine Funktion und keine
-/// Konstante, weil kein `const` einen Tabellentext haelt.
+/// Wo eine PIN festgelegt, geaendert oder allein eingegeben wird, steht der
+/// **Wortlaut des Spec, ohne Zeitangabe**: wovor die PIN schuetzt, wovor nicht,
+/// und dass eine vergessene PIN den Inhalt endgueltig verschliesst; davor, dass
+/// sie fuer jede `secrets.txt` gilt. [`Pinform::Gemeinsame`] und
+/// [`Pinform::Fruehere`] sagen stattdessen, welche PIN gefragt ist und warum.
+/// Die Probe `der_wortlaut_des_blattes` haelt die deutschen Eintraege fest.
 #[must_use]
-pub fn hinweis() -> &'static str {
-    text(Text::PinHinweis)
+pub fn hinweis(form: Pinform) -> String {
+    let mit_schutz = |davor: Text| satz(davor, &[("hinweis", &text(Text::PinHinweis))]);
+    match form {
+        Pinform::Festlegen | Pinform::Eingeben => mit_schutz(Text::PinHinweisGemeinsam),
+        Pinform::Aendern => mit_schutz(Text::PinHinweisAendern),
+        Pinform::Gemeinsame => text(Text::PinHinweisDateiMitEigener).to_owned(),
+        Pinform::Fruehere => text(Text::PinHinweisFruehere).to_owned(),
+    }
 }
 
 /// Der Grund, wenn die zweite Eingabe beim Festlegen von der ersten abweicht.
@@ -138,6 +143,8 @@ pub fn frage(form: Pinform) -> &'static str {
         Pinform::Festlegen => text(Text::PinFrageFestlegen),
         Pinform::Eingeben => text(Text::PinFrageEingeben),
         Pinform::Aendern => text(Text::PinFrageAendern),
+        Pinform::Gemeinsame => text(Text::PinFrageGemeinsame),
+        Pinform::Fruehere => text(Text::PinFrageFruehere),
     }
 }
 
@@ -146,7 +153,9 @@ pub fn frage(form: Pinform) -> &'static str {
 pub fn bestaetigen(form: Pinform) -> &'static str {
     match form {
         Pinform::Festlegen => text(Text::PinBestaetigenFestlegen),
-        Pinform::Eingeben => text(Text::PinBestaetigenEingeben),
+        Pinform::Eingeben | Pinform::Gemeinsame | Pinform::Fruehere => {
+            text(Text::PinBestaetigenEingeben)
+        }
         Pinform::Aendern => text(Text::PinBestaetigenAendern),
     }
 }
@@ -160,7 +169,7 @@ pub fn bestaetigen(form: Pinform) -> &'static str {
 pub fn beschriftungen(form: Pinform) -> Vec<&'static str> {
     let felder: &[Text] = match form {
         Pinform::Festlegen => &[Text::PinFeldNeuePin, Text::PinFeldWiederholen],
-        Pinform::Eingeben => &[Text::PinFeldPin],
+        Pinform::Eingeben | Pinform::Gemeinsame | Pinform::Fruehere => &[Text::PinFeldPin],
         Pinform::Aendern => &[
             Text::PinFeldAltePin,
             Text::PinFeldNeuePin,
@@ -173,9 +182,8 @@ pub fn beschriftungen(form: Pinform) -> Vec<&'static str> {
 /// Was das Blatt liefert: die eingegebene oder neue PIN, und in der Form
 /// [`Pinform::Aendern`] dazu die alte.
 ///
-/// **Ein Wert fuer alle drei Formen**, damit das Blatt einen Rueckruf hat und
-/// nicht drei. `alte` ist `None` beim Festlegen und Eingeben und `Some` beim
-/// Aendern; das sagt [`felder_pruefen`], die eine Stelle, die ihn baut.
+/// **Ein Wert fuer alle Formen**, damit das Blatt einen Rueckruf hat und nicht
+/// je Form einen. `alte` ist `Some` allein beim Aendern; das sagt [`felder_pruefen`], die eine Stelle, die ihn baut.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Pineingabe {
     /// Die PIN, mit der geoeffnet wird, oder die neue beim Festlegen und
@@ -210,8 +218,7 @@ impl Eingabefehler {
 ///
 /// **Die eine Pruefung**, gefragt von der Schaltflaeche, von der Eingabetaste
 /// und vom Abschluss des Blattes; die Regel fuer vier Ziffern steht allein in
-/// [`Pin::aus_eingabe`]. `zweite` ist `None` in der Form
-/// [`Pinform::Eingeben`].
+/// [`Pin::aus_eingabe`]. `zweite` ist `None` in jeder Form mit einem Feld.
 pub fn eingabe_pruefen(erste: &str, zweite: Option<&str>) -> Result<Pin, Eingabefehler> {
     let pin = Pin::aus_eingabe(erste).map_err(Eingabefehler::KeinePin)?;
     match zweite {
@@ -231,7 +238,7 @@ pub fn eingabe_pruefen(erste: &str, zweite: Option<&str>) -> Result<Pin, Eingabe
 pub fn felder_pruefen(form: Pinform, felder: &[String]) -> Result<Pineingabe, Eingabefehler> {
     let feld = |stelle: usize| felder.get(stelle).map_or("", String::as_str);
     match form {
-        Pinform::Eingeben => Ok(Pineingabe {
+        Pinform::Eingeben | Pinform::Gemeinsame | Pinform::Fruehere => Ok(Pineingabe {
             pin: eingabe_pruefen(feld(0), None)?,
             alte: None,
         }),
@@ -256,7 +263,9 @@ pub fn felder_pruefen(form: Pinform, felder: &[String]) -> Result<Pineingabe, Ei
 pub fn grund_der_felder(form: Pinform, felder: &[String]) -> Option<&'static str> {
     let feld = |stelle: usize| felder.get(stelle).map_or("", String::as_str);
     match form {
-        Pinform::Eingeben => grund_beim_tippen(feld(0), None),
+        Pinform::Eingeben | Pinform::Gemeinsame | Pinform::Fruehere => {
+            grund_beim_tippen(feld(0), None)
+        }
         Pinform::Festlegen => grund_beim_tippen(feld(0), Some(feld(1))),
         Pinform::Aendern => {
             grund_beim_tippen(feld(0), None).or_else(|| grund_beim_tippen(feld(1), Some(feld(2))))
@@ -337,7 +346,7 @@ pub fn zeigen(
     }
 
     let mut blatt = Blatt::neu(mtm, frage(form), bestaetigen(form));
-    blatt.erlaeuterung_setzen(hinweis());
+    blatt.erlaeuterung_setzen(&hinweis(form));
     blatt.beigabe_setzen(&beigabe);
     blatt.ersthelfer_setzen(&felder[0]);
     for feld in &felder {
@@ -433,12 +442,43 @@ mod tests {
     /// liefern; die Literale bleiben, weil die Probe den Wortlaut haelt.
     #[test]
     fn der_wortlaut_des_blattes() {
+        let schutz = "Die PIN hält Programme und Agenten vom Mitlesen ab. Gegen jemanden, der \
+                      die Datei kopiert und gezielt angreift, schützt sie nicht. Eine vergessene \
+                      PIN verschließt den Inhalt endgültig.";
+        for form in [Pinform::Festlegen, Pinform::Eingeben] {
+            assert_eq!(
+                hinweis(form),
+                format!("Diese eine PIN gilt für jede secrets.txt. {schutz}")
+            );
+        }
         assert_eq!(
-            hinweis(),
-            "Die PIN hält Programme und Agenten vom Mitlesen ab. Gegen jemanden, der die \
-             Datei kopiert und gezielt angreift, schützt sie nicht. Eine vergessene PIN \
-             verschließt den Inhalt endgültig."
+            hinweis(Pinform::Aendern),
+            format!(
+                "Die neue PIN gilt für jede secrets.txt. Andere Dateien fragen beim nächsten \
+                 Öffnen noch einmal nach der alten. {schutz}"
+            )
         );
+        assert_eq!(
+            hinweis(Pinform::Gemeinsame),
+            "Für jede secrets.txt gilt eine gemeinsame PIN. Gib sie ein, dann verschlüsselt KRK \
+             diese Datei damit und öffnet sie. Eine Datei, die bisher eine eigene PIN hatte, \
+             öffnet danach nur noch mit der gemeinsamen."
+        );
+        assert_eq!(
+            hinweis(Pinform::Fruehere),
+            "Diese Datei ist noch mit einer anderen PIN verschlüsselt. Gib die PIN ein, mit der \
+             sie zuletzt geöffnet wurde. Danach öffnet sie mit der gemeinsamen PIN, die für jede \
+             secrets.txt gilt."
+        );
+        assert_eq!(frage(Pinform::Gemeinsame), "Gemeinsame PIN eingeben");
+        assert_eq!(
+            frage(Pinform::Fruehere),
+            "Frühere PIN dieser Datei eingeben"
+        );
+        for form in [Pinform::Gemeinsame, Pinform::Fruehere] {
+            assert_eq!(bestaetigen(form), "Öffnen");
+            assert_eq!(beschriftungen(form), ["PIN:"]);
+        }
         assert_eq!(
             frage(Pinform::Festlegen),
             "Neue PIN für die Geheimnisse festlegen"

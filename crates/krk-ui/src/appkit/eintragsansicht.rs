@@ -1,6 +1,5 @@
-//! Die Eintragsansicht: jede Datei namens `tasks.txt`, an jedem Ort (seit
-//! `d51ce5d7`), und `secrets.txt` aus dem erkannten Notizordner (ab Werk
-//! `~/krkhome/`) als Tabelle in der Formatansicht des Editors (C6 und C5 des
+//! Die Eintragsansicht: jede Datei namens `tasks.txt` und jede namens
+//! `secrets.txt`, an jedem Ort, als Tabelle in der Formatansicht des Editors (C6 und C5 des
 //! Arbeitspakets `260925-2356-f2-oeffnet-krkhome-statt-notizfenster`), dazu
 //! die Tabelle einer CSV- oder TSV-Datei. In der Aufgabentabelle ist jede
 //! Zeile mit `#` vorn eine eigene Zeile, fett und ohne Kaestchen

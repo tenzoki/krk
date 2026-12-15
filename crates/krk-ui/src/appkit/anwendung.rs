@@ -261,7 +261,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Instant, SystemTime};
 
-use dispatch2::DispatchQueue;
+use dispatch2::{DispatchQueue, MainThreadBound};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send, sel};
@@ -275,6 +275,7 @@ use objc2_foundation::{
 };
 
 use krk_core::ablage::einstellungen::{Ortswert, Schreibausgang};
+use krk_core::ablage::geschuetzt::{self, Geschuetzt, Registerhindernis};
 use krk_core::ablage::merker::{self, LAUFENDE_FASSUNG};
 use krk_core::ablage::neuerungen::{self, Bestand, Leserurteile};
 use krk_core::ablage::sitzung::Sitzungsschreiber;
@@ -286,6 +287,7 @@ use krk_core::ablage::{
 use krk_core::fern::Zugangsregister;
 use krk_core::fern::rechnerschluessel::Gescannt;
 use krk_core::heimordner::eintraege::geheimnisse::Suchfehler;
+use krk_core::heimordner::gemeinsam::Pruefstueck;
 use krk_core::heimordner::ort::{self, Notizort, Ortsfehler};
 use krk_core::heimordner::schluesselmerker::Schluesselmerker;
 use krk_core::heimordner::tresor::{Oeffnungsmittel, Pin, Schluessel};
@@ -307,12 +309,18 @@ use crate::angezeigtedatei;
 use crate::auffrischung::{self, Dateifenstersicht};
 use crate::belegungsausgabe;
 use crate::belegungsmodell::Belegungsmodell;
-use crate::editormodell::{Geheimnisweg, Ladeausgang, Pinform, Sicherungsausgang, geheimnisweg};
+use crate::editormodell::{
+    Geheimnisweg, Ladeausgang, Pinform, Pinregister, Pinregistereintrag, Sicherungsausgang,
+    geheimnisweg,
+};
 use crate::fenstermodell::{
     BREITENSCHRITT, Bereich, Fenstermodell, Zeilenmass, sichtbar_in, spalte_sichtbar_in,
 };
 use crate::fenstertitel::{self, Editoranzeige};
 use crate::filteranzeige;
+use crate::geheimnisgang::{
+    Ergebnis, Geheimnisaufnahme, Geheimnisauftrag, Geheimnisgang, Pinfrage, Registerlage, Schritt,
+};
 use crate::heimgriff::{self, Heimgriff, Notizlage};
 use crate::kommandos::abwurfregel::Abwurfvorgang;
 use crate::kommandos::blattmeldung;
@@ -352,7 +360,8 @@ use super::blaetter::{
     startmeldungen, uebersprungen,
 };
 use super::editor::{
-    Editorbereich, Editormeldung, Oeffnungsherkunft, Tabellenhandlung, Umformung, Zellenausgang,
+    Editorbereich, Editormeldung, Oeffnungsherkunft, Oeffnungsstand, Tabellenhandlung, Umformung,
+    Zellenausgang,
 };
 use super::eintragsansicht;
 use super::ereignisse::{self, Anschlag, Eingabe, Tastenabgriff};
@@ -2183,6 +2192,62 @@ enum Sperrhindernis {
     Gesperrt(std::io::Error),
 }
 
+/// Warum das Register der Geheimnisdateien nicht zu lesen oder nicht zu
+/// schreiben war (`krk_core::ablage::geschuetzt`).
+#[derive(Debug)]
+enum Registerstoerung {
+    /// Der Durchgang durch die Ablage kam nicht zustande.
+    Sperre(Sperrhindernis),
+    /// Die Datei selbst.
+    Datei(Registerhindernis),
+}
+
+impl Registerstoerung {
+    /// Der Satzteil dazu, dass KRK die gemeinsame PIN nicht kennt oder nicht
+    /// festhalten kann.
+    fn grund(&self) -> String {
+        match self {
+            Self::Sperre(Sperrhindernis::OhneOrdner) => {
+                text(Text::GeheimnisOhneAblageordner).to_owned()
+            }
+            Self::Sperre(Sperrhindernis::Gesperrt(fehler)) => {
+                satz(Text::GeheimnisAblageGesperrt, &[("fehler", fehler)])
+            }
+            Self::Datei(Registerhindernis::NichtLesbar(grund)) => {
+                satz(Text::GeheimnisAblageNichtLesbar, &[("fehler", grund)])
+            }
+            Self::Datei(Registerhindernis::NichtGeschrieben(fehler)) => {
+                satz(Text::GeheimnisAblageNichtGeschrieben, &[("fehler", fehler)])
+            }
+        }
+    }
+
+    /// Allein der Grund des Systems, fuer einen Satz, der nicht von der PIN
+    /// handelt.
+    fn systemgrund(&self) -> String {
+        match self {
+            Self::Sperre(Sperrhindernis::OhneOrdner) => {
+                text(Text::GeheimnisOhneAblageordner).to_owned()
+            }
+            Self::Sperre(Sperrhindernis::Gesperrt(fehler))
+            | Self::Datei(Registerhindernis::NichtGeschrieben(fehler)) => fehler.to_string(),
+            Self::Datei(Registerhindernis::NichtLesbar(grund)) => grund.clone(),
+        }
+    }
+}
+
+/// Ein laufendes Oeffnen einer `secrets.txt`: der Gang und der Stand des
+/// Editors, bei dem er begonnen hat.
+///
+/// **Er reist durch jede Rueckkehr und liegt in keinem Feld**: was zu ihm
+/// gehoert, kann kein juengeres Oeffnen ueberschreiben, und ein ueberholter
+/// faellt, sobald er zurueckkommt ([`Anwendungsdelegierter::geheimnislauf_gilt`]).
+#[derive(Debug, Clone)]
+struct Geheimnislauf {
+    gang: Geheimnisgang,
+    stand: Oeffnungsstand,
+}
+
 /// Was `cmd+d` anlegt, entschieden in `Anwendungsdelegierter::anlegeziel`.
 ///
 /// Zwei Wege, weil die zwei Sorten verschieden entstehen: eine Ordner- oder
@@ -2410,7 +2475,7 @@ impl Anwendungsdelegierter {
                 selbst.statuszeile_nachziehen();
             }
         });
-        let editor = Editorbereich::bauen(mtm, Rc::clone(&ivars.heim), Rc::clone(&ivars.merker));
+        let editor = Editorbereich::bauen(mtm, Rc::clone(&ivars.heim));
         // **Der Rueckweg des Editors.** Seit S24 liest er auf einem
         // Arbeitsfaden, und wie ein Oeffnen ausgegangen ist, steht erst fest,
         // wenn der Befehl, der es angefordert hat, laengst zurueck ist. Der
@@ -2446,6 +2511,22 @@ impl Anwendungsdelegierter {
                 selbst.schluessel_merken(schluessel);
             }
         }));
+        // „PIN ändern“ setzt erst das Pruefstueck im Register und schreibt dann
+        // die Datei; das Register schreibt allein der Delegierte. Schwach, aus
+        // demselben Grund.
+        let eintragend = objc2::rc::Weak::from_retained(&self.retain());
+        let zuruecknehmend = objc2::rc::Weak::from_retained(&self.retain());
+        editor.pinregister_setzen(Pinregister {
+            eintragen: Box::new(move |gehalten, neuer| match eintragend.load() {
+                Some(selbst) => selbst.pinwechsel_eintragen(gehalten, neuer),
+                None => Err(text(Text::GeheimnisOhneAblageordner).to_owned()),
+            }),
+            zuruecknehmen: Box::new(move |eintrag| {
+                if let Some(selbst) = zuruecknehmend.load() {
+                    selbst.pinwechsel_zuruecknehmen(&eintrag);
+                }
+            }),
+        });
         // Der dritte Rueckweg des Editors traegt ein Kommando: der Klick auf
         // eine Schaltflaeche der Quicknote geht denselben Weg wie die Taste
         // und wie der Klick auf einen Schalter der Bereichsleiste, samt
@@ -12722,25 +12803,15 @@ impl Anwendungsdelegierter {
                 let aktiv = self.ivars().modell.borrow().aktiv();
                 self.antwort_zeigen(aktiv, &satz);
             }
-            // `secrets.txt` auf einen Befehl hin: erst das PIN-Blatt, dann
-            // der Ladeauftrag mit PIN (Schritt 5.4b der krkhome-Arbeit). Aus
-            // der Sitzung kommt der Wert nie, `Editorbereich::datei_oeffnen`
-            // unterlaesst dort alles; der Zweig fragt trotzdem, damit ein
-            // spaeterer Weg kein Blatt beim Start aufgehen laesst (C7). Die
-            // vorgemerkte Marke ist oben gefallen: eine Textmarke fuehrt nicht
-            // in eine verschluesselte Datei.
-            Ladeausgang::PinVerlangt { pfad, form } => {
+            // Eine `secrets.txt` auf einen Befehl hin: der Gang hinter der
+            // gemeinsamen PIN. Aus der Sitzung kommt der Wert nie,
+            // `Editorbereich::datei_oeffnen` unterlaesst dort alles; der Zweig
+            // fragt trotzdem, damit ein spaeterer Weg kein Blatt beim Start
+            // aufgehen laesst (C7). Die vorgemerkte Marke ist oben gefallen:
+            // eine Textmarke fuehrt nicht in eine verschluesselte Datei.
+            Ladeausgang::GeheimnisVerlangt { pfad } => {
                 if !aus_sitzung {
-                    self.pin_erfragen(pfad, form);
-                }
-            }
-            // Der gemerkte Schluessel oeffnet die Datei nicht (Entscheidung 6
-            // des Plans der sechs Felder): er faellt, und KRK fragt nach der
-            // PIN wie ohne ihn.
-            Ladeausgang::SchluesselAbgewiesen { pfad, form } => {
-                self.schluessel_verwerfen();
-                if !aus_sitzung {
-                    self.pin_erfragen(pfad, form);
+                    self.geheimnis_oeffnen(pfad);
                 }
             }
             Ladeausgang::Abgewiesen(abweisung) if !aus_sitzung => {
@@ -12767,60 +12838,454 @@ impl Anwendungsdelegierter {
         }
     }
 
-    /// Zeigt das PIN-Blatt fuer `secrets.txt` und reicht die PIN an den
-    /// Editor zurueck (Schritt 5.4b der krkhome-Arbeit, C7.10).
+    // ------------------------------------------------------------------
+    // Eine `secrets.txt` oeffnen: der Gang hinter der gemeinsamen PIN
+    // (Schritt 6 des Plans
+    // `261215-1945-plan-jede-secrets-txt-hinter-einer-gemeinsamen-pin.md`)
+    // ------------------------------------------------------------------
+
+    /// Beginnt den Gang einer `secrets.txt` in den Editor.
     ///
-    /// **Der Delegierte zeigt nur**: ob gefragt wird und in welcher Form,
-    /// entscheidet `Editorbereich::datei_oeffnen`, und geoeffnet wird ueber
-    /// `Editorbereich::geheimnisse_oeffnen`, dessen Ausgang wieder in
-    /// [`Self::editorausgang_behandeln`] ankommt. Der Griff geht in den
-    /// Schlitz, damit `esc` ueber den Abbruchbefehl dasselbe tut wie bei jedem
-    /// anderen Blatt; abgebrochen wird ohne Meldung, wie bei jedem
-    /// Eingabeblatt.
+    /// **Was folgt, entscheidet [`crate::geheimnisgang`]; ausgefuehrt wird es
+    /// hier**, Schritt fuer Schritt in [`Self::geheimnisschritt`]: jedes Blatt,
+    /// das Register und der Merker. Gelesen, abgeleitet und umgestellt wird auf
+    /// einem Arbeitsfaden. Das Register wird zuerst gelesen, unter der
+    /// Schreibsperre wie jede Ablagedatei; beim Start liest es niemand.
+    fn geheimnis_oeffnen(&self, pfad: PathBuf) {
+        let Some(editor) = self.ivars().editor.get() else {
+            return;
+        };
+        let register = match self.im_register(|register| register.pruefstueck()) {
+            Ok((pruefstueck, meldung)) => {
+                self.registermeldung_zeigen(meldung);
+                Registerlage::Gelesen(pruefstueck)
+            }
+            Err(stoerung) => Registerlage::Unzugaenglich(stoerung.grund()),
+        };
+        let heim = heimgriff::lesen(&self.ivars().heim);
+        let (gang, auftrag) = Geheimnisgang::beginnen(pfad, heim, register);
+        let stand = editor.oeffnungsstand();
+        self.geheimnisarbeit(Geheimnislauf { gang, stand }, auftrag);
+    }
+
+    /// Ob ein Lauf noch gilt: der Editor ist beim Stand seines Beginns, und der
+    /// Notizordner ist derselbe.
     ///
-    /// **Laeuft ein Gang an `secrets.txt`, geht kein Blatt auf.** Die
-    /// Gegenrichtung der Schreibgangsperre: an einer leeren Datei verlangte
-    /// das Blatt ein Festlegen, waehrend der Schreibgang von „Verbinden…“
-    /// schon mit eigenem Salz das erste Chiffrat schreibt, und liest der
-    /// Editor die Datei noch leer, hielten Editor und Merker danach zwei
-    /// Schluessel fuer dieselbe Datei. Gefragt wird hier, weil jedes Oeffnen
-    /// von `secrets.txt` ohne gemerkten Schluessel hierher kommt; mit einem
-    /// gemerkten oeffnet allein eine nicht leere Datei, und der Gang legt
-    /// dort keine PIN fest.
-    fn pin_erfragen(&self, pfad: PathBuf, form: Pinform) {
-        if self.ivars().tresorgang.get() {
-            let aktiv = self.ivars().modell.borrow().aktiv();
-            self.antwort_zeigen(aktiv, text(Text::EditorWartetAufTresorgang));
+    /// Gefragt vor jeder Wirkung, die auf eine Rueckkehr folgt. Ein ueberholter
+    /// Lauf faellt ohne ein Wort: der letzte Befehl des Nutzers gilt inzwischen
+    /// etwas anderem.
+    fn geheimnislauf_gilt(&self, lauf: &Geheimnislauf) -> bool {
+        let heim = heimgriff::lesen(&self.ivars().heim);
+        lauf.gang.gilt_am(heim.as_ref())
+            && self
+                .ivars()
+                .editor
+                .get()
+                .is_some_and(|editor| editor.oeffnungsstand() == lauf.stand)
+    }
+
+    /// Gibt einen Auftrag des Ganges auf einen Arbeitsfaden; das Ergebnis kommt
+    /// in [`Self::geheimnisergebnis`] an.
+    ///
+    /// **Allein der Befund laeuft als Plattenfrage** mit dem Satz nach der
+    /// Frist: er kann an einer Freigabe haengen, waehrend der Nutzer nichts
+    /// sieht. Die uebrigen Auftraege folgen auf eine Antwort des Nutzers und
+    /// kosten Ableitungen.
+    ///
+    /// **Umgestellt wird nicht, solange ein Gang an `secrets.txt` laeuft**
+    /// ([`Self::tresorgang_haelt_auf`]): „Verbinden…“ schreibt dieselbe Datei.
+    /// **Und allein, wenn das Register den Schluessel jetzt noch kennt**
+    /// ([`Self::umstellen_erlaubt`]).
+    fn geheimnisarbeit(&self, lauf: Geheimnislauf, auftrag: Geheimnisauftrag) {
+        if let Geheimnisauftrag::Umstellen { gemeinsamer, .. } = &auftrag
+            && (self.tresorgang_haelt_auf() || !self.umstellen_erlaubt(&lauf, gemeinsamer))
+        {
             return;
         }
-        // Der Bedarf kommt vom Faden und damit aus einer Luecke, in der der
-        // Nutzer ein Blatt geoeffnet haben kann; `beginSheet` reihte dieses
-        // dahinter ein, und sein Griff naehme dem sichtbaren den Abbruchweg.
+        if let Some(editor) = self.ivars().editor.get() {
+            editor.geheimnisgang_setzen(&lauf.stand, true);
+        }
+        let ist_befund = matches!(
+            auftrag,
+            Geheimnisauftrag::Befund(_) | Geheimnisauftrag::BefundOhneRegister
+        );
+        let gang = lauf.gang.clone();
+        let arbeit = move || gang.erledigen(auftrag);
+        let startfehler = |fehler: std::io::Error| Ergebnis::Gescheitert(fehler.to_string());
+        let fuer_die_geltung = (objc2::rc::Weak::from_retained(&self.retain()), lauf.clone());
+        let rueckweg =
+            MainThreadBound::new(objc2::rc::Weak::from_retained(&self.retain()), self.mtm());
+        let fertig = move |mtm: MainThreadMarker, ergebnis| {
+            if let Some(selbst) = rueckweg.get(mtm).load() {
+                selbst.geheimnisergebnis(lauf, ergebnis);
+            }
+        };
+        if ist_befund {
+            nebenfaden::befehl_fragen_lassen(
+                self.mtm(),
+                Plattenbefehl::Geheimnis,
+                move |_mtm| {
+                    let (selbst, lauf) = &fuer_die_geltung;
+                    selbst
+                        .load()
+                        .is_some_and(|selbst| selbst.geheimnislauf_gilt(lauf))
+                },
+                PLATTENFRAGE,
+                arbeit,
+                startfehler,
+                fertig,
+            );
+        } else {
+            nebenfaden::fragen_lassen("krk-geheimnis", arbeit, startfehler, fertig);
+        }
+    }
+
+    /// Ob das Register unmittelbar vor dem Umstellen den Schluessel fuehrt,
+    /// unter den die Datei kommen soll.
+    ///
+    /// Zwischen dem Befund und dem Umstellen stand ein Blatt, also beliebig
+    /// lange, und eine andere Instanz kann die PIN inzwischen geaendert haben.
+    /// Dann beginnt der Gang neu; ist das Register nicht mehr zugaenglich, sagt
+    /// ein Satz es. In beiden Faellen bleibt die Datei, wie sie ist.
+    fn umstellen_erlaubt(&self, lauf: &Geheimnislauf, gemeinsamer: &Schluessel) -> bool {
+        match self.im_register(|register| register.pruefstueck()) {
+            Ok((Some(pruefstueck), _)) if pruefstueck.oeffnet_mit(gemeinsamer) => true,
+            Ok(_) => {
+                self.geheimnis_oeffnen(lauf.gang.pfad().to_path_buf());
+                false
+            }
+            Err(stoerung) => {
+                self.editormeldung_zeigen(&Editormeldung::Abgewiesen(tresorweg::gesperrt(
+                    lauf.gang.pfad(),
+                    stoerung.grund(),
+                )));
+                false
+            }
+        }
+    }
+
+    /// Nimmt ein Ergebnis des Arbeitsfadens auf dem Hauptfaden entgegen.
+    ///
+    /// **Ein ueberholter Lauf oeffnet nichts mehr.** Hat er die Datei schon
+    /// umgestellt, geht ihr Ort trotzdem in das Register: sie liegt unter der
+    /// gemeinsamen PIN, gleich was der Nutzer inzwischen tut.
+    fn geheimnisergebnis(&self, mut lauf: Geheimnislauf, ergebnis: Ergebnis) {
+        if let Some(editor) = self.ivars().editor.get() {
+            editor.geheimnisgang_setzen(&lauf.stand, false);
+        }
+        if !self.geheimnislauf_gilt(&lauf) {
+            if let Some(ort) = ergebnis.umgestellter_ort() {
+                self.geheimnisort_eintragen(ort);
+            }
+            return;
+        }
+        let gemerkt = tresorweg::gemerkter_schluessel(&self.ivars().merker);
+        let schritt = lauf.gang.weiter(ergebnis, gemerkt);
+        self.geheimnisschritt(lauf, schritt);
+    }
+
+    /// Fuehrt einen Schritt des Ganges aus, samt allen, die ohne Warten folgen.
+    ///
+    /// **Das Register steht vor jeder Datei**: [`Schritt::Register`] traegt, was
+    /// danach kommt, und es kommt allein, wenn das Pruefstueck gesetzt ist.
+    /// Steht inzwischen ein fremdes da, gilt es, und der Gang beginnt neu.
+    fn geheimnisschritt(&self, lauf: Geheimnislauf, schritt: Schritt) {
+        let mut schritt = schritt;
+        loop {
+            schritt = match schritt {
+                Schritt::Merken(schluessel, danach) => {
+                    self.schluessel_merken(schluessel);
+                    *danach
+                }
+                Schritt::MerkerVerwerfen(danach) => {
+                    self.schluessel_verwerfen();
+                    *danach
+                }
+                Schritt::Register {
+                    erwartet,
+                    neu,
+                    danach,
+                } => match self.pruefstueck_eintragen(erwartet.as_ref(), &neu) {
+                    Ok(true) => *danach,
+                    Ok(false) => {
+                        self.geheimnis_oeffnen(lauf.gang.pfad().to_path_buf());
+                        return;
+                    }
+                    Err(stoerung) => lauf.gang.ohne_register(*danach, stoerung.grund()),
+                },
+                Schritt::Arbeiten(auftrag) => {
+                    self.geheimnisarbeit(lauf, auftrag);
+                    return;
+                }
+                Schritt::Zustimmung { weitere_namen } => {
+                    self.verschluesseln_erfragen(lauf, weitere_namen);
+                    return;
+                }
+                Schritt::PinErfragen { form, frage } => {
+                    self.pin_erfragen(lauf, form, frage);
+                    return;
+                }
+                Schritt::Aufnehmen(aufnahme) => {
+                    self.geheimnis_aufnehmen(*aufnahme);
+                    return;
+                }
+                Schritt::Abweisen(abweisung) => {
+                    self.editormeldung_zeigen(&Editormeldung::Abgewiesen(abweisung));
+                    return;
+                }
+            };
+        }
+    }
+
+    /// Ob „Verbinden…“ oder eine Verbindung gerade an `secrets.txt` arbeitet;
+    /// dann steht der Satz dazu schon in der Statuszeile.
+    ///
+    /// Die Gegenrichtung der Schreibgangsperre des Editors
+    /// (`Editormodell::schreibgang_gesperrt`): an einer leeren Datei verlangte
+    /// das Blatt ein Festlegen, waehrend der Schreibgang von „Verbinden…“ schon
+    /// das erste Chiffrat schreibt.
+    fn tresorgang_haelt_auf(&self) -> bool {
+        let haelt = self.ivars().tresorgang.get();
+        if haelt {
+            let aktiv = self.ivars().modell.borrow().aktiv();
+            self.antwort_zeigen(aktiv, text(Text::EditorWartetAufTresorgang));
+        }
+        haelt
+    }
+
+    /// Das Fenster fuer ein Blatt des Ganges; `None`, wenn jetzt keines aufgehen
+    /// darf, mit dem Satz dazu.
+    ///
+    /// Der Bedarf kommt vom Faden und damit aus einer Luecke, in der der Nutzer
+    /// ein Blatt geoeffnet haben kann; `beginSheet` reihte dieses dahinter ein,
+    /// und sein Griff naehme dem sichtbaren den Abbruchweg.
+    fn fenster_fuer_geheimnisblatt(&self) -> Option<&Retained<NSWindow>> {
+        if self.tresorgang_haelt_auf() {
+            return None;
+        }
         if self.blatt_steht() {
             let aktiv = self.ivars().modell.borrow().aktiv();
             self.antwort_zeigen(aktiv, text(Text::BlattSteht));
+            return None;
+        }
+        self.ivars().fenster.get()
+    }
+
+    /// Fragt, ob eine Datei im Klartext verschluesselt werden darf.
+    ///
+    /// Dasselbe Blatt wie vor dem Papierkorb, in der lauten Form: „Abbrechen“
+    /// ist vorbelegt. **Nein laesst die Datei zu und unveraendert**; der Gang
+    /// faellt dann ohne Meldung, wie bei jedem abgebrochenen Blatt.
+    fn verschluesseln_erfragen(&self, lauf: Geheimnislauf, weitere_namen: u64) {
+        let Some(fenster) = self.fenster_fuer_geheimnisblatt() else {
+            return;
+        };
+        let name = lauf
+            .gang
+            .pfad()
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let frage = satz(Text::GeheimnisFrageVerschluesseln, &[("name", &name)]);
+        let mut erlaeuterung = text(Text::GeheimnisVerschluesselnErlaeuterung).to_owned();
+        if weitere_namen > 0 {
+            erlaeuterung.push_str("\n\n");
+            erlaeuterung.push_str(text(Text::GeheimnisVerschluesselnWeitereNamen));
+        }
+        let schwach = objc2::rc::Weak::from_retained(&self.retain());
+        let griff = loeschbestaetigung::zeigen(
+            self.mtm(),
+            fenster,
+            &frage,
+            &erlaeuterung,
+            text(Text::GeheimnisVerschluesselnKnopf),
+            loeschbestaetigung::Form::Laut,
+            move |zugestimmt| {
+                let Some(selbst) = schwach.load() else {
+                    return;
+                };
+                selbst.blatt_geschlossen();
+                if zugestimmt {
+                    // Es kann das PIN-Blatt folgen, und dieses hier baut AppKit
+                    // noch ab.
+                    let lauf = lauf.clone();
+                    spaeter(move |selbst| selbst.verschluesseln_zugestimmt(lauf));
+                }
+            },
+        );
+        self.blatt_oeffnet(griff);
+    }
+
+    /// Der Nutzer hat dem Verschluesseln zugestimmt.
+    fn verschluesseln_zugestimmt(&self, lauf: Geheimnislauf) {
+        if !self.geheimnislauf_gilt(&lauf) {
             return;
         }
-        let Some(fenster) = self.ivars().fenster.get() else {
+        let gemerkt = tresorweg::gemerkter_schluessel(&self.ivars().merker);
+        let schritt = lauf.gang.zugestimmt(gemerkt);
+        self.geheimnisschritt(lauf, schritt);
+    }
+
+    /// Zeigt das PIN-Blatt fuer den Gang (Schritt 5.4b der krkhome-Arbeit,
+    /// C7.10).
+    ///
+    /// **Solange es steht, haelt niemand Klartext**: der Gang traegt den Befund
+    /// und hoechstens Schluessel. Der Griff geht in den Schlitz, damit `esc`
+    /// ueber den Abbruchbefehl dasselbe tut wie bei jedem anderen Blatt;
+    /// abgebrochen wird ohne Meldung, wie bei jedem Eingabeblatt. Eine falsche
+    /// PIN beendet den Gang, und das Blatt geht nicht wieder auf.
+    fn pin_erfragen(&self, lauf: Geheimnislauf, form: Pinform, frage: Pinfrage) {
+        let Some(fenster) = self.fenster_fuer_geheimnisblatt() else {
             return;
         };
         let schwach = objc2::rc::Weak::from_retained(&self.retain());
+        // Das Blatt antwortet hoechstens einmal; sein Rueckruf ist trotzdem ein
+        // `Fn`, und die Zelle gibt den Lauf beim ersten Mal heraus.
+        let wartend = Cell::new(Some((lauf, frage)));
         let griff = blaetter::pin::zeigen(self.mtm(), fenster, form, move |eingabe| {
-            let Some(selbst) = schwach.load() else {
+            let (Some(selbst), Some((lauf, frage))) = (schwach.load(), wartend.take()) else {
                 return;
             };
-            if let Some(editor) = selbst.ivars().editor.get() {
-                editor.geheimnisse_oeffnen(&pfad, eingabe.pin);
+            if selbst.geheimnislauf_gilt(&lauf) {
+                selbst.geheimnisarbeit(lauf, Geheimnisgang::mit_pin(frage, eingabe.pin));
             }
         });
         self.blatt_oeffnet(griff);
+    }
+
+    /// Gibt eine geoeffnete `secrets.txt` in den Editor und traegt ihren Ort in
+    /// das Register ein.
+    ///
+    /// Das Register zuerst: die Datei liegt schon unter der gemeinsamen PIN,
+    /// auch wenn der Nutzer die Nachfrage nach seinem ungesicherten Stand gleich
+    /// mit „Abbrechen“ beantwortet. Scheitert der Eintrag, oeffnet die Datei
+    /// trotzdem, und ein Satz sagt es.
+    fn geheimnis_aufnehmen(&self, mut aufnahme: Geheimnisaufnahme) {
+        let meldung = aufnahme.meldung.take();
+        if let Some(ort) = aufnahme.ort.take() {
+            self.geheimnisort_eintragen(&ort);
+        }
+        if let Some(editor) = self.ivars().editor.get() {
+            editor.geheimnis_aufnehmen(aufnahme);
+        }
+        if let Some(meldung) = meldung {
+            let aktiv = self.ivars().modell.borrow().aktiv();
+            self.antwort_zeigen(aktiv, &meldung);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Das Register der Geheimnisdateien (`krk_core::ablage::geschuetzt`)
+    // ------------------------------------------------------------------
+
+    /// Liest das Register, aendert es und schreibt es zurueck, wenn sich etwas
+    /// geaendert hat, alles in einem Durchgang unter der Schreibsperre.
+    ///
+    /// **Der eine Weg dieser Anwendung an `protected.toml`, auf dem Hauptfaden
+    /// und nie von einem Arbeitsfaden.** Die Meldung ueber eine beschaedigte
+    /// Datei kommt zurueck und wird hier nicht gezeigt: der PIN-Wechsel ruft,
+    /// waehrend der Editor sein Modell haelt.
+    fn im_register<T>(
+        &self,
+        aenderung: impl FnOnce(&mut Geschuetzt) -> T,
+    ) -> Result<(T, Option<String>), Registerstoerung> {
+        self.unter_der_sperre(|zugang| geschuetzt::aendern(zugang, aenderung))
+            .map_err(Registerstoerung::Sperre)?
+            .map_err(Registerstoerung::Datei)
+    }
+
+    /// Zeigt, was das Lesen des Registers ueber eine beschaedigte Datei sagt.
+    fn registermeldung_zeigen(&self, meldung: Option<String>) {
+        if let Some(meldung) = meldung {
+            let aktiv = self.ivars().modell.borrow().aktiv();
+            self.dateifenster(aktiv).quelle().meldung_zeigen(&meldung);
+        }
+    }
+
+    /// Setzt das Pruefstueck, **wenn im selben Durchgang noch das erwartete
+    /// dasteht**; `false` heisst, es steht ein anderes da, und geschrieben ist
+    /// nichts.
+    fn pruefstueck_eintragen(
+        &self,
+        erwartet: Option<&Pruefstueck>,
+        neu: &Pruefstueck,
+    ) -> Result<bool, Registerstoerung> {
+        let (gesetzt, meldung) = self.im_register(|register| {
+            let passt = register.pruefstueck().as_ref() == erwartet;
+            if passt {
+                register.pruefstueck_setzen(neu);
+            }
+            passt
+        })?;
+        self.registermeldung_zeigen(meldung);
+        Ok(gesetzt)
+    }
+
+    /// Nimmt den Ort einer Datei auf, die unter der gemeinsamen PIN liegt.
+    ///
+    /// Geht es nicht, sagt ein Satz es am Dateifenster: die Datei bleibt, wie
+    /// sie ist, und fragt nach einem spaeteren „PIN ändern“ nach der frueheren.
+    fn geheimnisort_eintragen(&self, ort: &Path) {
+        let satz_dazu = match self.im_register(|register| register.ort_aufnehmen(ort)) {
+            Ok((Ok(()), meldung)) => meldung,
+            Ok((Err(kein_utf8), _)) => Some(kein_utf8.meldung()),
+            Err(stoerung) => Some(satz(
+                Text::GeheimnisOrtNichtGemerkt,
+                &[("pfad", &ort.display()), ("grund", &stoerung.systemgrund())],
+            )),
+        };
+        self.registermeldung_zeigen(satz_dazu);
+    }
+
+    /// Traegt den Schluessel eines PIN-Wechsels ein, bevor die Datei darunter
+    /// kommt ([`Pinregister::eintragen`]).
+    ///
+    /// **Allein, wenn das Pruefstueck im Register zum gehaltenen Schluessel
+    /// gehoert.** Sonst hat eine andere Instanz die PIN geaendert, oder die Datei
+    /// ist ohne Register aufgegangen; dann bleibt alles, und ein neues Oeffnen
+    /// bringt beides zusammen.
+    fn pinwechsel_eintragen(
+        &self,
+        gehalten: &Schluessel,
+        neuer: &Schluessel,
+    ) -> Result<Pinregistereintrag, String> {
+        let neu = Pruefstueck::aus_schluessel(neuer).map_err(|fehler| fehler.meldung())?;
+        let (frueher, _) = self
+            .im_register(|register| {
+                let frueher = register
+                    .pruefstueck()
+                    .filter(|pruefstueck| pruefstueck.oeffnet_mit(gehalten))?;
+                register.pruefstueck_setzen(&neu);
+                Some(frueher)
+            })
+            .map_err(|stoerung| stoerung.grund())?;
+        match frueher {
+            Some(frueher) => Ok(Pinregistereintrag { neu, frueher }),
+            None => Err(text(Text::PinErstNeuOeffnen).to_owned()),
+        }
+    }
+
+    /// Nimmt den Eintrag zurueck, nachdem die Datei sich nicht schreiben liess.
+    ///
+    /// Scheitert auch das, steht im Register die neue PIN und die Datei unter der
+    /// alten; beim naechsten Oeffnen fragt der Gang nach beiden.
+    fn pinwechsel_zuruecknehmen(&self, eintrag: &Pinregistereintrag) {
+        let zurueck = self.im_register(|register| {
+            register.pruefstueck_zuruecksetzen(&eintrag.neu, Some(&eintrag.frueher))
+        });
+        if let Err(stoerung) = zurueck {
+            eprintln!(
+                "krk: das Register liess sich nach einem gescheiterten PIN-Wechsel nicht zuruecksetzen: {}",
+                stoerung.systemgrund()
+            );
+        }
     }
 
     /// „PIN ändern": uebernimmt die laufende Zelle, zeigt das PIN-Blatt in
     /// der dritten Form und reicht alte und neue PIN an den Editor (C7.15,
     /// Schritt 5.5 der krkhome-Arbeit).
     ///
-    /// **Der Delegierte zeigt nur**, wie bei [`Self::pin_erfragen`]: ob sich
+    /// **Der Delegierte zeigt nur**: ob sich
     /// die PIN aendern laesst, fragt `Editorbereich::pin_aendern` vor dem
     /// Blatt, und zwar nach der Uebernahme der laufenden Zelle; eine
     /// abgewiesene Zelle oder eine Datei, die sich aussen geaendert hat, meldet
@@ -12874,12 +13339,13 @@ impl Anwendungsdelegierter {
     ///
     /// **Einer der zwei Schreiber des Merkers**, und der einzige, der
     /// `Schluesselmerker::merken` ruft (`der_merker_hat_genau_einen_schreiber`).
-    /// Gerufen von zwei Stellen: vom Schluesselmelder des Editorbereichs,
-    /// also nach einem Oeffnen mit PIN, einem Festlegen oder einem „PIN
-    /// ändern“, und von [`Self::gemerkt_falls`], also nach einem Klick auf
-    /// eine Verbindung oder einem „Verbinden…“, dessen Gang einen Schluessel
-    /// aus einer eben geprueften PIN liefert. Ein Oeffnen mit dem gemerkten
-    /// Schluessel kommt auf keinem der zwei Wege hier an und verlaengert
+    /// Gerufen von drei Stellen: von [`Self::geheimnisschritt`], also nach einer
+    /// geprueften oder festgelegten gemeinsamen PIN beim Oeffnen; vom
+    /// Schluesselmelder des Editorbereichs, also nach einem „PIN ändern“; und
+    /// von [`Self::gemerkt_falls`], also nach einem Klick auf eine Verbindung
+    /// oder einem „Verbinden…“, dessen Gang einen Schluessel aus einer eben
+    /// geprueften PIN liefert. Ein Oeffnen mit dem gemerkten
+    /// Schluessel kommt auf keinem der drei Wege hier an und verlaengert
     /// damit keine Frist. Ein vorher gemerkter Schluessel faellt und wird
     /// getilgt.
     fn schluessel_merken(&self, schluessel: Schluessel) {
@@ -18612,8 +19078,13 @@ mod kontextproben {
         // Schlussdurchsicht 261016-0638).
         let blatt = rumpf(&datei, "pin_erfragen");
         let gangfrage = blatt
-            .find(concat!("tresorgang.", "get()"))
+            .find(concat!("self.fenster_fuer_", "geheimnisblatt()"))
             .expect("pin_erfragen fragt den laufenden Gang");
+        let frage = rumpf(&datei, "fenster_fuer_geheimnisblatt");
+        assert!(frage.contains(concat!("self.tresorgang_", "haelt_auf()")));
+        assert!(frage.contains(concat!("self.blatt_", "steht()")));
+        let haelt = rumpf(&datei, "tresorgang_haelt_auf");
+        assert!(haelt.contains(concat!("tresorgang.", "get()")));
         let zeigen = blatt
             .find(concat!("blaetter::pin::", "zeigen("))
             .expect("pin_erfragen zeigt das PIN-Blatt");
@@ -18622,7 +19093,7 @@ mod kontextproben {
             "pin_erfragen fragt den laufenden Gang erst nach dem Blatt"
         );
         assert!(
-            blatt.contains(concat!("Text::", "EditorWartetAufTresorgang")),
+            haelt.contains(concat!("Text::", "EditorWartetAufTresorgang")),
             "pin_erfragen weist ohne den Satz der Statuszeile ab"
         );
 
@@ -19511,12 +19982,12 @@ mod merkerproben {
     }
 
     /// Akzeptanz (6): `Schluesselmerker::merken` hat in dieser Kiste genau
-    /// einen Rufer, `schluessel_merken`, und den rufen genau zwei Stellen: der
-    /// Schluesselmelder des Editorbereichs in `oberflaeche_aufbauen` und
-    /// `gemerkt_falls`, das allein die Ausgaenge der zwei Verbindungswege
+    /// einen Rufer, `schluessel_merken`, und den rufen genau drei Stellen: der
+    /// Schluesselmelder des Editorbereichs in `oberflaeche_aufbauen`, der Gang
+    /// einer `secrets.txt` in `geheimnisschritt` und `gemerkt_falls`, das allein die Ausgaenge der zwei Verbindungswege
     /// rufen (`verbindung_einziehen` einmal, `anhaengen_einziehen` zweimal).
     /// Geleert wird der Merker allein in `schluessel_verwerfen`, und das rufen
-    /// allein das Beenden und der abgewiesene Schluessel, im Editor und auf
+    /// allein das Beenden und der abgewiesene Schluessel, im Gang und auf
     /// den zwei Verbindungswegen. **Was die Probe nicht sieht:** einen Aufruf von
     /// `merken` ueber einen anderen Namen, etwa ein `use … as`, und einen
     /// Rufer in einem Pruefmodul; gezaehlt wird `.merken(` im Betriebscode
@@ -19546,8 +20017,13 @@ mod merkerproben {
                 + code
                     .matches(concat!("selbst.schluessel_", "merken("))
                     .count(),
-            2,
-            "schluessel_merken hat zwei Rufer"
+            3,
+            "schluessel_merken hat drei Rufer"
+        );
+        assert!(
+            rumpf(&quelle, "geheimnisschritt")
+                .contains(concat!("self.schluessel_", "merken(schluessel)")),
+            "der Gang merkt auf seinen Schritt hin"
         );
         assert!(
             rumpf(&quelle, "oberflaeche_aufbauen")
@@ -19555,12 +20031,12 @@ mod merkerproben {
             "der erste Rufer ist der Schluesselmelder des Editorbereichs"
         );
         assert!(rumpf(&quelle, "oberflaeche_aufbauen").contains("editor.schluesselmelder_setzen("));
-        // Der zweite ist der Helfer der Verbindungswege (261016), und ihn
+        // Der dritte ist der Helfer der Verbindungswege (261016), und ihn
         // rufen allein die zwei Ausgaenge der Gaenge an `secrets.txt`.
         assert!(
             rumpf(&quelle, "gemerkt_falls")
                 .contains(concat!("self.schluessel_", "merken(schluessel)")),
-            "der zweite Rufer ist gemerkt_falls"
+            "der dritte Rufer ist gemerkt_falls"
         );
         let gemerkt = concat!(".gemerkt_", "falls(");
         assert_eq!(
@@ -19592,8 +20068,8 @@ mod merkerproben {
                     .matches(concat!("selbst.schluessel_", "verwerfen()"))
                     .count(),
             4,
-            "geleert wird beim Beenden, beim abgewiesenen Schluessel im Editor \
-             und auf den zwei Verbindungswegen"
+            "geleert wird beim Beenden, beim abgewiesenen Schluessel im Gang \
+             einer secrets.txt und auf den zwei Verbindungswegen"
         );
         for weg in ["verbindung_einziehen", "anhaengen_einziehen"] {
             assert!(
@@ -19602,15 +20078,12 @@ mod merkerproben {
             );
         }
 
-        // Der Editorbereich liest allein: kein `merken`, kein `verwerfen`.
-        let editor = betriebscode(&datei("krk-ui/src/appkit/editor.rs"));
-        assert!(!editor.contains(concat!("merker.", "borrow")));
-        assert_eq!(
-            editor
-                .matches(concat!("tresorweg::gemerkter_", "schluessel("))
-                .count(),
-            1
-        );
+        // Der Editorbereich haelt den Merker nicht, und der Gang nennt allein
+        // Schritte.
+        for name in ["krk-ui/src/appkit/editor.rs", "krk-ui/src/geheimnisgang.rs"] {
+            let code = betriebscode(&datei(name));
+            assert!(!code.contains(concat!("Schluessel", "merker")), "{name}");
+        }
     }
 
     /// Akzeptanz (7): `applicationWillTerminate:` verwirft den gemerkten
@@ -19632,23 +20105,102 @@ mod merkerproben {
         assert_eq!(erste, concat!("self.schluessel_", "verwerfen();"));
     }
 
-    /// Entscheidung 6: ein gemerkter Schluessel, der die Datei nicht oeffnet,
-    /// faellt, bevor das PIN-Blatt aufgeht.
+    /// Das Register schreibt allein diese Datei, auf dem einen Weg unter der
+    /// Sperre, und der Gang nennt allein den Schritt. Vor dem Umstellen fragt
+    /// `geheimnisarbeit` es noch einmal. Das Setzen eines Pruefstuecks steht an
+    /// zwei Stellen, und beide pruefen im selben Durchgang, was dasteht.
     #[test]
-    fn der_abgewiesene_schluessel_faellt_vor_dem_blatt() {
+    fn das_register_schreibt_allein_der_delegierte_unter_der_sperre() {
+        let aendern = concat!("geschuetzt::", "aendern(");
+        let setzen = concat!(".pruefstueck_", "setzen(");
+        for (nadel, zahl) in [(aendern, 1), (setzen, 2)] {
+            let stellen: Vec<(String, usize)> = crate::quellbaum::quelldateien()
+                .into_iter()
+                .filter(|(name, _)| name.starts_with("krk-ui/"))
+                .map(|(name, inhalt)| {
+                    let zahl = betriebscode(&inhalt).matches(nadel).count();
+                    (name, zahl)
+                })
+                .filter(|(_, zahl)| *zahl > 0)
+                .collect();
+            assert_eq!(
+                stellen,
+                [("krk-ui/src/appkit/anwendung.rs".to_owned(), zahl)],
+                "{nadel}"
+            );
+        }
         let quelle = diese_datei();
-        let behandeln = rumpf(&quelle, "editorausgang_behandeln");
-        let zweig = behandeln
-            .split_once("Ladeausgang::SchluesselAbgewiesen { pfad, form } =>")
-            .map(|(_, rest)| rest)
-            .expect("der Zweig des abgewiesenen Schluessels fehlt");
-        let verwerfen = zweig
-            .find(concat!("self.schluessel_", "verwerfen()"))
-            .expect("der Schluessel faellt");
-        let blatt = zweig
-            .find(concat!("self.pin_", "erfragen(pfad, form)"))
-            .expect("das Blatt geht auf");
-        assert!(verwerfen < blatt);
+        let weg = quelle
+            .split_once(concat!("fn im_", "register<T>("))
+            .and_then(|(_, rest)| rest.split_once("\n    }\n"))
+            .map(|(rumpf, _)| rumpf)
+            .expect("im_register steht im Code");
+        assert!(weg.contains(concat!("self.unter_der_", "sperre(")));
+        assert!(weg.contains(aendern));
+        for (name, bedingung) in [
+            ("pruefstueck_eintragen", "== erwartet"),
+            ("pinwechsel_eintragen", "oeffnet_mit(gehalten)"),
+        ] {
+            let rumpf = rumpf(&quelle, name);
+            let frage = rumpf.find(bedingung).expect("die Bedingung");
+            assert!(frage < rumpf.find(setzen).expect("das Setzen"), "{name}");
+        }
+        let arbeit = rumpf(&quelle, "geheimnisarbeit");
+        let frage = arbeit
+            .find(concat!("self.umstellen_", "erlaubt(&lauf, gemeinsamer)"))
+            .expect("vor dem Umstellen wird das Register gefragt");
+        let faden = arbeit
+            .find(concat!("gang.", "erledigen(auftrag)"))
+            .expect("der Faden arbeitet den Auftrag ab");
+        assert!(frage < faden);
+    }
+
+    /// Ein ueberholter Gang oeffnet nichts: jede Rueckkehr vom Faden und jede
+    /// Antwort eines Blattes fragt die Geltung, bevor etwas geschieht. Auf dem
+    /// Hauptfaden fragt keine dieser Stellen die Platte nach der Datei.
+    #[test]
+    fn jede_rueckkehr_des_geheimnisgangs_fragt_seine_geltung() {
+        let quelle = diese_datei();
+        let geltung = concat!("geheimnislauf_", "gilt(");
+        for (name, wirkung) in [
+            ("geheimnisergebnis", "self.geheimnisschritt("),
+            ("verschluesseln_zugestimmt", "self.geheimnisschritt("),
+            ("pin_erfragen", "selbst.geheimnisarbeit("),
+        ] {
+            let rumpf = rumpf(&quelle, name);
+            let frage = rumpf.find(geltung).expect("die Geltung wird gefragt");
+            assert!(
+                frage < rumpf.find(wirkung).expect("die Wirkung"),
+                "{name} wirkt, bevor es die Geltung fragt"
+            );
+        }
+        for name in [
+            "geheimnis_oeffnen",
+            "geheimnislauf_gilt",
+            "geheimnisarbeit",
+            "geheimnisergebnis",
+            "geheimnisschritt",
+            "verschluesseln_erfragen",
+            "verschluesseln_zugestimmt",
+            "pin_erfragen",
+            "geheimnis_aufnehmen",
+            "geheimnisort_eintragen",
+        ] {
+            let rumpf = rumpf(&quelle, name);
+            for nadel in [
+                "fs::",
+                "metadata(",
+                "canonicalize(",
+                "exists(",
+                concat!("sonderdatei_", "genau("),
+                concat!("ist_notiz", "datei("),
+                concat!("befund_", "erheben("),
+                concat!("tresorweg::", "umstellen("),
+                concat!("geheimnisse_", "lesen"),
+            ] {
+                assert!(!rumpf.contains(nadel), "{name} enthaelt {nadel}");
+            }
+        }
     }
 
     /// Entscheidung 4: der Wecker ist einmalig, auf die Restdauer gestellt,

@@ -10,8 +10,15 @@
     "claimed_at": "2026-12-15T18:27:43Z"
   },
   "mode": {
-    "value": "ordinary",
-    "source": null
+    "value": "autonomous",
+    "source": {
+      "kind": "user-word",
+      "ref": {
+        "path": "work-packages/261215-1927-jede-secrets-txt-passwortgeschuetzt-mit-einer-pin/261215-1927-jede-secrets-txt-passwortgeschuetzt-mit-einer-pin.md",
+        "sha256": "sha256:ff5d4de8a900dd04e024b6c078f50680e10fcb4f64f2b1fb4aebf540473dce6d",
+        "kind": "other"
+      }
+    }
   },
   "origin": {
     "kind": "user-request",

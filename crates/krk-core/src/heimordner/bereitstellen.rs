@@ -97,10 +97,11 @@ use std::path::Path;
 use super::{Heimordner, PROTOKOLLORDNER, Sonderdatei};
 use crate::sprache::{Text, satz};
 
-/// Der Name der Geheimnisdatei bis zum 260926, allein fuer das Umbenennen.
+/// Der Name der Geheimnisdatei bis zum 260926.
 ///
 /// Der gueltige Name steht an [`Sonderdatei::dateiname`] und nirgends sonst;
-/// dieser hier wird nie angelegt und nie gelesen, nur umbenannt.
+/// dieser hier wird nie angelegt. Gelesen wird er allein, um eine schon
+/// bestehende PIN zu erkennen, solange F2 ihn noch nicht umbenannt hat.
 pub const ALTER_GEHEIMNISNAME: &str = ".secrets.txt";
 
 /// Was aus einer Datei unter ihrem frueheren Namen geworden ist, der Ausgang

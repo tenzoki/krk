@@ -189,13 +189,13 @@
 //! Datei liest; dieses Modul ruft sie und uebersetzt:
 //!
 //! ```text
-//!  oeffnen(pfad, mittel) ──> secrets.txt? ──nein, ohne Mittel──> Faden: datei::oeffnen
-//!                              │                               Schutz::Klartext
-//!                              ├──ja, ohne Mittel──> Abgewiesen, kein Faden
-//!                              └──ja, PIN oder Schluessel──> Faden:
-//!                                      tresorweg::geheimnisse_lesen
-//!                                 Schutz::Verschluesselt (eingegeben? merken)
-//!                                 Schluessel passt nicht? SchluesselAbgewiesen
+//!  oeffnen(pfad) ──> secrets.txt? ──nein──> Faden: datei::oeffnen
+//!                         │                   Schutz::Klartext
+//!                         └──ja──> Abgewiesen, kein Faden
+//!
+//!  crate::geheimnisgang ──> geheimnisse_aufnehmen ──> Schutz::Verschluesselt
+//!  neu_laden            ──> Faden: tresorweg::geheimnisse_lesen mit dem
+//!                           gehaltenen Schluessel
 //!
 //!  sichern ──> Stempel gleich? ──> Klartext:       secrets.txt? nicht schreiben
 //!                                                  sonst datei::sichern
@@ -203,38 +203,30 @@
 //!                                                  ──> Chiffrat::schreiben
 //! ```
 //!
-//! **Der gemerkte Schluessel** (zehn Minuten ab der Eingabe) kommt als
-//! `Oeffnungsmittel::Schluessel` herein und leitet nicht ab; ob er gilt,
-//! fragt `Editorbereich::datei_oeffnen` und nicht dieses Modul, das den
-//! Merker nicht kennt. Ein Schluessel aus einer eben geprueften Eingabe geht
-//! ueber [`Editormodell::eingegebenen_schluessel_nehmen`] hinaus, ein Oeffnen
-//! mit dem gemerkten nie. Passt der gemerkte nicht, ist der Ausgang
-//! [`Ladeausgang::SchluesselAbgewiesen`], und der Empfaenger verwirft ihn und
-//! fragt nach der PIN (Entscheidung 6).
+//! **Ihr Name entscheidet, an jedem Ort** (`ist_geheimnisname`), ohne
+//! Systemaufruf. Welche PIN gilt, welche Frage dem Nutzer gestellt wird und ob
+//! ein gemerkter Schluessel genuegt, entscheidet [`crate::geheimnisgang`]; von
+//! dort kommt die geoeffnete Datei ueber [`Editormodell::geheimnisse_aufnehmen`].
+//! Den Merker kennt dieses Modul nicht. Allein der neue Schluessel nach „PIN
+//! ändern“ geht ueber [`Editormodell::eingegebenen_schluessel_nehmen`] hinaus.
 //!
-//! Abgeleitet wird allein auf dem Arbeitsfaden, beim Oeffnen mit PIN, und nie
-//! beim Sichern. Die Proben `kein_weg_schreibt_klartext_nach_secrets_txt` und
+//! Beim Sichern wird nie abgeleitet. Die Proben
+//! `kein_weg_schreibt_klartext_nach_secrets_txt` und
 //! `die_sperre_fragt_die_sonderdatei_vor_dem_lesen` halten die Wege am
-//! Quelltext, und beide lesen dieses Modul und `tresorweg.rs` zusammen; die Faelle, in denen sich die Erkennung zwischen Oeffnen und
-//! Sichern aendert, stehen an [`Editormodell::uebernehmen`] und
-//! [`Editormodell::sichern`]. **Unter einer dritten Schreibweise** (ein
-//! zweiter Verweis anderswo) erkennt der Pfadtext `secrets.txt` nicht; die
-//! Erkennung kennt zwei Pfadformen, wie der Nutzer es gewaehlt hat
-//! (`260926-0115_*_erkennt-krk-den-heimordner-an-zwei-pfadformen-oder-an-jeder-schreibweise.md`).
-//! Oeffnen, Uebernahme und Sichern fragen deshalb seit dem 260926 fuer eine
-//! Datei dieses Namens zusaetzlich Geraet und Inode
-//! (`260926-1119_*_bekommt-secrets-txt-unter-einer-dritten-schreibweise-eine-zusatzpruefung-und-gilt-ziehen-als-kopieren.md`,
-//! Moeglichkeit 1), und unter jeder Schreibweise oeffnet sie allein mit der PIN
-//! und geht allein als Chiffrat auf die Platte.
+//! Quelltext, und beide lesen dieses Modul und `tresorweg.rs` zusammen. Kaeme
+//! eine solche Datei am Oeffnen vorbei als Text herein, oder heisst eine
+//! gehaltene Textdatei inzwischen so, weisen [`Editormodell::uebernehmen`] und
+//! [`Editormodell::sichern`] ab.
 //!
-//! **„PIN ändern" (Schritt 5.5) ist der zweite Ort einer Ableitung**, und
-//! auch er leitet nicht auf dem rufenden Faden ab:
+//! **„PIN ändern" (Schritt 5.5) ist hier der eine Ort einer Ableitung**, und
+//! er leitet nicht auf dem rufenden Faden ab:
 //!
 //! ```text
 //!  pin_aendern(alte, neue) ──> Faden „krk-pin“: alte mit Salz des gehaltenen
 //!                             ableiten, == gehaltener? ──> neuer_schluessel(neue)
 //!  pinwechsel_einziehen   ──> Stempel gleich? ──> Platte lesen ──> oeffnen_mit(gehaltener)
-//!                             ──> Chiffrat::verschliessen(neuer) ──> Chiffrat::schreiben
+//!                             ──> Chiffrat::verschliessen(neuer)
+//!                             ──> Pinregister::eintragen ──> Chiffrat::schreiben
 //!                             ──> Stempel neu, Schutz mit neuem Schluessel, zu merken
 //! ```
 //!
@@ -319,13 +311,15 @@ use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
+use krk_core::heimordner::gemeinsam::Pruefstueck;
 use krk_core::heimordner::tresor::{self, Oeffnungsmittel, Pin, Schluessel, Tresorfehler};
-use krk_core::heimordner::{Heimordner, Sonderdatei};
+use krk_core::heimordner::{Sonderdatei, ist_geheimnisname};
 use krk_core::sprache::{Text, satz, text};
 use krk_core::text::datei::Dateiform;
 use krk_core::text::{Abweisung, Treffer, datei, suche};
 use krk_core::trenntext;
 
+use crate::geheimnisgang::Geheimnisaufnahme;
 use crate::heimgriff::{self, Heimgriff};
 use crate::tresorweg::{self, Chiffrat, GEHEIMNISGRENZE, gesperrt};
 
@@ -365,14 +359,12 @@ impl Ansicht {
 ///
 /// # Die Eintragsdateien
 ///
-/// Jede Datei namens `tasks.txt`, an jedem Ort, und `secrets.txt` im
-/// erkannten Notizordner (Schutz und PIN haengen allein an ihm) sind ein
-/// eigener Wert,
-/// [`Dateityp::Eintraege`], und **keine zweite Endungsregel**: sie tragen die
+/// Jede Datei namens `tasks.txt` und jede namens `secrets.txt`, an jedem Ort,
+/// sind ein eigener Wert, [`Dateityp::Eintraege`], und **keine zweite Endungsregel**: sie tragen die
 /// Endung `.txt` und waeren nach der Endung `Sonstiges`. `notes.txt` und
 /// `appointments.md` waren es bis zum 261111 ebenso; seitdem sind sie dort
 /// `Sonstiges` und `Markdown` wie an jedem anderen Ort. Erkannt werden sie
-/// allein ueber [`Heimordner::sonderdatei`], die eine Stelle der Erkennung,
+/// allein ueber `krk_core::heimordner::eintragsdatei`, die eine Stelle der Erkennung,
 /// und die stellt keinen Systemaufruf; `von_pfad` bleibt damit so billig wie
 /// vorher und kostet die Vorschau vor der Endbedingung von L7 nichts. Jede
 /// vollstaendige Fallunterscheidung ueber diesen Typ haelt den Bau an, bis sie
@@ -403,8 +395,8 @@ pub enum Dateityp {
     /// Alles Uebrige, einschliesslich "der Editor haelt keine Datei".
     #[default]
     Sonstiges,
-    /// Eine Eintragsdatei: `tasks.txt` an jedem Ort, `secrets.txt` allein im
-    /// erkannten Notizordner (`krk_core::heimordner::eintragsdatei`).
+    /// Eine Eintragsdatei: `tasks.txt` oder `secrets.txt`, an jedem Ort
+    /// (`krk_core::heimordner::eintragsdatei`).
     ///
     /// Die Vorschau rendert `tasks.txt` als Markdown mit
     /// Aufgabenkaestchen (`crate::markdown::Lesart::Eintragsdatei`); die
@@ -426,15 +418,12 @@ impl Dateityp {
     /// Was der Pfad ueber die Datei sagt.
     ///
     /// **Erst die Erkennung, dann die Endung.** Die Erkennung ist
-    /// [`krk_core::heimordner::eintragsdatei`]: eine `tasks.txt` ist an jedem
-    /// Ort eine Aufgabenliste, eine `secrets.txt` allein im Notizordner. `heim`
-    /// ist die Abschrift des einen geteilten Wertes ([`crate::heimgriff`]);
-    /// `None` heisst, es gibt keinen Heimordner, und dann erkennt die Regel
-    /// allein `tasks.txt` am Namen, sonst entscheidet die Endung. Weder die
-    /// Erkennung noch die Endung beruehren die Platte.
+    /// [`krk_core::heimordner::eintragsdatei`]: `tasks.txt` ist an jedem Ort
+    /// eine Aufgabenliste, und `secrets.txt` haelt an jedem Ort Geheimnisse.
+    /// Weder die Erkennung noch die Endung beruehren die Platte.
     #[must_use]
-    pub fn von_pfad(pfad: &Path, heim: Option<&Heimordner>) -> Self {
-        if let Some(sonderdatei) = krk_core::heimordner::eintragsdatei(pfad, heim) {
+    pub fn von_pfad(pfad: &Path) -> Self {
+        if let Some(sonderdatei) = krk_core::heimordner::eintragsdatei(pfad) {
             return Dateityp::Eintraege(sonderdatei);
         }
         let endung = pfad
@@ -450,9 +439,8 @@ impl Dateityp {
 /// Die Art Trenntext, die der Name dieser Datei meint (E1), am Namen und
 /// ohne Systemaufruf, ueber die eine Stelle `trenntext::Art::aus_namen`.
 ///
-/// **Eine Eintragsdatei (`tasks.txt` an jedem Ort, `secrets.txt` im
-/// Notizordner) ist nie Trenntext**: sie wird zuerst
-/// erkannt, wie E1 es verlangt, und keiner ihrer Namen traegt heute eine
+/// **Eine Eintragsdatei (`tasks.txt` und `secrets.txt`) ist nie Trenntext**:
+/// sie wird zuerst erkannt, wie E1 es verlangt, und keiner ihrer Namen traegt heute eine
 /// dieser Endungen; die Regel steht trotzdem hier, damit ein spaeterer Name
 /// sie nicht unterlaeuft.
 #[must_use]
@@ -609,11 +597,6 @@ struct Geladen {
     ergebnis: Result<Gelesen, Abweisung>,
     /// Der Stempel, **vor** dem Lesen erhoben; siehe [`Ladevorgang::starten`].
     stempel: Option<Stempel>,
-    /// Gesetzt, wenn ein **Schluessel** als Mittel abgewiesen wurde, mit der
-    /// Form, in der danach nach der PIN zu fragen ist (Entscheidung 6 des
-    /// Plans der sechs Felder): er gehoert nicht zur Datei, oder die Datei ist
-    /// leer. Eine falsche PIN setzt es nicht; sie bleibt eine Abweisung.
-    schluessel_abgewiesen: Option<Pinform>,
 }
 
 /// Eine gelesene Datei: der Stand und der Schutz, unter dem er gesichert wird.
@@ -629,9 +612,6 @@ struct Gelesen {
     /// entscheidet [`Editormodell::uebernehmen`].
     form: Dateiform,
     schutz: Schutz,
-    /// Ob der Schluessel im Schutz aus einer eben geprueften Eingabe stammt
-    /// (`tresorweg::Entsperrt::eingegeben`); nur dann wird er gemerkt.
-    eingegeben: bool,
 }
 
 /// Wie der gehaltene Stand auf die Platte geht (Schritt 5.4a des Plans der
@@ -648,11 +628,11 @@ struct Gelesen {
 /// ohnehin (Modulkopf von `krk_core::heimordner::tresor`).
 #[derive(Debug, Default)]
 enum Schutz {
-    /// Jede Datei ausser `secrets.txt`: gesichert wird der Stand in seiner
+    /// Jede Datei, die nicht `secrets.txt` heisst: gesichert wird der Stand in seiner
     /// Sicherungsform.
     #[default]
     Klartext,
-    /// `secrets.txt` im erkannten Heimordner: gesichert wird allein das
+    /// Eine `secrets.txt`, gleich an welchem Ort: gesichert wird allein das
     /// Chiffrat aus [`Chiffrat::verschliessen`], mit dem gehaltenen Schluessel
     /// und ohne neue Ableitung.
     Verschluesselt {
@@ -724,19 +704,21 @@ impl Schreibgangsperre {
 
 /// Was der Arbeitsfaden lesen soll.
 ///
-/// **Entschieden wird in [`Editormodell::oeffnen`] und nicht auf dem Faden**:
-/// ob ein Pfad `secrets.txt` im erkannten Heimordner ist, fragt das Modell,
-/// bevor es einen Faden startet, und `secrets.txt` ohne Mittel bekommt gar
-/// keinen.
+/// **Entschieden wird im Modell und nicht auf dem Faden.** Eine `secrets.txt`
+/// liest hier allein [`Editormodell::neu_laden`]; geoeffnet wird sie ueber
+/// [`crate::geheimnisgang`] und kommt fertig durch
+/// [`Editormodell::geheimnisse_aufnehmen`] herein.
 #[derive(Debug, Clone)]
 enum Leseauftrag {
     /// Eine gewoehnliche Textdatei, ueber `krk_core::text::datei::oeffnen`.
     Text,
-    /// `secrets.txt` mit einer eingegebenen PIN oder einem gehaltenen
-    /// Schluessel, ueber `tresorweg::geheimnisse_lesen`; `datei::oeffnen`
-    /// wird dafuer nie erreicht. Dazu der Notizordner, an dem der Faden
-    /// entscheidet, ob es dessen Datei ist.
-    Geheimnisse(Oeffnungsmittel, Option<Heimordner>),
+    /// Die gehaltene `secrets.txt` noch einmal, mit dem gehaltenen Schluessel,
+    /// ueber `tresorweg::geheimnisse_lesen`. Ob es die Datei des Notizordners
+    /// ist, steht seit dem Oeffnen fest und geht mit.
+    Geheimnisse {
+        schluessel: Schluessel,
+        notizdatei: bool,
+    },
 }
 
 /// Ein laufender Wechsel der PIN: die Ableitung des neuen Schluessels auf
@@ -814,6 +796,28 @@ fn pinwechsel_ableiten(
     tresor::neuer_schluessel(neue).map_err(Pinwechselfehler::Tresor)
 }
 
+/// Ein Wechsel des Pruefstuecks im Register, zum Zuruecknehmen aufgehoben.
+#[derive(Debug, Clone)]
+pub struct Pinregistereintrag {
+    /// Das eben gesetzte Pruefstueck.
+    pub neu: Pruefstueck,
+    /// Das davor.
+    pub frueher: Pruefstueck,
+}
+
+/// Der Weg eines PIN-Wechsels ins Register, aus gehaltenem und neuem Schluessel.
+pub type Pineintragung = dyn Fn(&Schluessel, &Schluessel) -> Result<Pinregistereintrag, String>;
+
+/// Der Weg eines PIN-Wechsels in das Register; der Anwendungsdelegierte reicht
+/// ihn herein, weil er allein das Register schreibt.
+pub struct Pinregister {
+    /// Setzt das Pruefstueck des neuen Schluessels, **wenn das im Register zum
+    /// gehaltenen gehoert**; `Err` traegt den Satzteil, warum nicht.
+    pub eintragen: Box<Pineintragung>,
+    /// Stellt das vorige wieder her, wenn das neue noch dasteht.
+    pub zuruecknehmen: Box<dyn Fn(Pinregistereintrag)>,
+}
+
 /// Wie ein Wechsel der PIN ausgegangen ist (Schritt 5.5).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use = "der Ausgang ist die einzige Antwort auf „PIN aendern“; fallengelassen erfaehrt der Nutzer nicht, ob die neue PIN gilt"]
@@ -870,53 +874,34 @@ fn text_lesen(pfad: &Path) -> Result<Gelesen, Abweisung> {
         stand: geoeffnet.stand,
         form: geoeffnet.form,
         schutz: Schutz::Klartext,
-        eingegeben: false,
     })
 }
 
-/// Liest `secrets.txt` ueber den einen Weg in `crate::tresorweg` und
-/// macht daraus, was der Editor haelt: Stand und Schutz.
+/// Liest die gehaltene `secrets.txt` neu, ueber den einen Weg in
+/// `crate::tresorweg`, und macht daraus, was der Editor haelt: Stand und Schutz.
 ///
-/// **Gelesen und entsperrt wird allein in `tresorweg::geheimnisse_lesen`**;
-/// hier wird allein uebersetzt. Ein abgewiesener **Schluessel** traegt die
-/// Form, in der danach nach der PIN gefragt wird (Entscheidung 6 des Plans der
-/// sechs Felder); eine falsche PIN bleibt eine Abweisung wie bisher, und das
-/// Blatt geht nicht wieder auf.
-fn geheimnisse_laden(
+/// Passt der gehaltene Schluessel nicht mehr, weil die PIN von aussen geaendert
+/// wurde, ist es eine Abweisung wie jede andere, und der Stand bleibt stehen.
+fn geheimnisse_neu_lesen(
     pfad: &Path,
-    mittel: &Oeffnungsmittel,
-    heim: Option<&Heimordner>,
-) -> (Result<Gelesen, Abweisung>, Option<Pinform>) {
-    match tresorweg::geheimnisse_lesen(pfad, mittel) {
-        Ok(mut entsperrt) => (
-            Ok(Gelesen {
-                // Herausgenommen und nicht kopiert: der Text lebt im Editor
-                // weiter, und es faellt eine leere Zeichenkette.
-                stand: std::mem::take(&mut *entsperrt.stand),
-                // Ein Chiffrat hat keine Zeilenenden, und `secrets.txt` ist
-                // keine Trenntextdatei.
-                form: Dateiform::GEHALTEN,
-                schutz: Schutz::Verschluesselt {
-                    schluessel: entsperrt.schluessel,
-                    kopf_auf_platte: entsperrt.kopf_auf_platte,
-                    notizdatei: heim.is_some_and(|heim| tresorweg::ist_notizdatei(heim, pfad)),
-                },
-                eingegeben: entsperrt.eingegeben,
-            }),
-            None,
-        ),
-        Err(gesperrt) => {
-            let form = if gesperrt.datei_leer {
-                Pinform::Festlegen
-            } else {
-                Pinform::Eingeben
-            };
-            let abgewiesen = (gesperrt.mittel_abgewiesen
-                && matches!(mittel, Oeffnungsmittel::Schluessel(_)))
-            .then_some(form);
-            (Err(gesperrt.abweisung), abgewiesen)
-        }
-    }
+    schluessel: Schluessel,
+    notizdatei: bool,
+) -> Result<Gelesen, Abweisung> {
+    tresorweg::geheimnisse_lesen(pfad, &Oeffnungsmittel::Schluessel(schluessel))
+        .map(|mut entsperrt| Gelesen {
+            // Herausgenommen und nicht kopiert: der Text lebt im Editor weiter,
+            // und es faellt eine leere Zeichenkette.
+            stand: std::mem::take(&mut *entsperrt.stand),
+            // Ein Chiffrat hat keine Zeilenenden, und `secrets.txt` ist keine
+            // Trenntextdatei.
+            form: Dateiform::GEHALTEN,
+            schutz: Schutz::Verschluesselt {
+                schluessel: entsperrt.schluessel,
+                kopf_auf_platte: entsperrt.kopf_auf_platte,
+                notizdatei,
+            },
+        })
+        .map_err(|gesperrt| gesperrt.abweisung)
 }
 
 /// Ein laufendes Laden einer Datei in den Editor.
@@ -983,25 +968,19 @@ impl Ladevorgang {
         // Tiefe 1 genuegt: der Faden schickt genau eine Meldung.
         let (sender, empfaenger) = sync_channel(1);
         let fuer_faden = pfad.clone();
-        let geheimnisse = matches!(auftrag, Leseauftrag::Geheimnisse(..));
+        let geheimnisse = matches!(auftrag, Leseauftrag::Geheimnisse { .. });
         let ergebnis = thread::Builder::new()
             .name("krk-editor".to_owned())
             .spawn(move || {
                 let stempel = Stempel::von_pfad(&fuer_faden);
-                let (ergebnis, schluessel_abgewiesen) = match &auftrag {
-                    Leseauftrag::Text => (text_lesen(&fuer_faden), None),
-                    Leseauftrag::Geheimnisse(mittel, heim) => {
-                        geheimnisse_laden(&fuer_faden, mittel, heim.as_ref())
-                    }
+                let ergebnis = match auftrag {
+                    Leseauftrag::Text => text_lesen(&fuer_faden),
+                    Leseauftrag::Geheimnisse {
+                        schluessel,
+                        notizdatei,
+                    } => geheimnisse_neu_lesen(&fuer_faden, schluessel, notizdatei),
                 };
-                let _ = SyncSender::send(
-                    &sender,
-                    Geladen {
-                        ergebnis,
-                        stempel,
-                        schluessel_abgewiesen,
-                    },
-                );
+                let _ = SyncSender::send(&sender, Geladen { ergebnis, stempel });
             });
         if let Err(fehler) = ergebnis {
             // Ohne Faden kommt nie eine Meldung; der Kanal ist zu diesem
@@ -1023,7 +1002,7 @@ impl Ladevorgang {
 /// Wie ein Ladevorgang ausgegangen ist.
 ///
 /// **Vier Werte aus dem Modell, ueberschneidungsfrei und vollstaendig**, dazu
-/// [`Self::ZelleAbgewiesen`] und [`Self::PinVerlangt`], die allein die Ansicht
+/// [`Self::ZelleAbgewiesen`] und [`Self::GeheimnisVerlangt`], die allein die Ansicht
 /// erzeugt. Entweder der Editor
 /// haelt danach eine neue Datei, oder er hielt sie schon und nichts hat sich
 /// bewegt, oder die gelesene Datei wartet auf die Nachfrage aus C4, oder er
@@ -1077,57 +1056,41 @@ pub enum Ladeausgang {
     /// eine Behandlung gibt und nicht zwei. Ein eigener Wert und nicht
     /// `Abgewiesen`, weil jene Abweisung eine Datei nennt und diese keine.
     ZelleAbgewiesen(String),
-    /// Die Datei ist `secrets.txt` im erkannten Heimordner, und bevor gelesen
-    /// wird, gehoert die PIN erfragt (Schritt 5.4b der krkhome-Arbeit, C7.10).
+    /// Die Datei heisst `secrets.txt`, und bevor sie in den Editor kommt, geht
+    /// sie den Gang hinter der gemeinsamen PIN ([`crate::geheimnisgang`]).
     ///
     /// **Dieses Modell erzeugt den Wert nie**, wie [`Self::ZelleAbgewiesen`]:
     /// er entsteht in `Editorbereich::datei_oeffnen` und geht durch dieselbe
-    /// Senke, damit jeder Weg in den Editor — F4, `cmd+e` aus Liste und
-    /// Vorschau, der Sprung auf eine Textmarke — an derselben Stelle beim Blatt
-    /// ankommt. Nichts ist gelesen, nichts hat sich bewegt; der Empfaenger
-    /// zeigt das Blatt in der genannten Form und reicht die PIN an
-    /// `Editorbereich::geheimnisse_oeffnen` zurueck.
-    PinVerlangt {
-        /// Die Datei, fuer die gefragt wird.
+    /// Senke, damit jeder Weg in den Editor (F4, `cmd+e` aus Liste und
+    /// Vorschau, der Sprung auf eine Textmarke) an derselben Stelle ankommt.
+    /// Nichts ist gelesen, nichts hat sich bewegt; der Empfaenger faehrt den
+    /// Gang und reicht die geoeffnete Datei an
+    /// `Editorbereich::geheimnis_aufnehmen` zurueck.
+    GeheimnisVerlangt {
+        /// Die Datei, die geoeffnet werden soll.
         pfad: PathBuf,
-        /// Festlegen oder eingeben, nach der Groesse der Datei.
-        form: Pinform,
-    },
-    /// `secrets.txt` sollte mit dem gemerkten Schluessel aufgehen, und er
-    /// oeffnet sie nicht: ein anderer Notizordner, eine von einer zweiten
-    /// Instanz geaenderte PIN, ein veraendertes Byte, oder die Datei ist
-    /// inzwischen leer (Entscheidung 6 des Plans der sechs Felder).
-    ///
-    /// **Nichts hat sich bewegt.** Der Empfaenger verwirft den gemerkten
-    /// Schluessel und zeigt das PIN-Blatt in der genannten Form, wie bei
-    /// [`Self::PinVerlangt`]. Ein eigener Wert und nicht `PinVerlangt`, weil
-    /// allein hier der Merker zu leeren ist, und das ist Sache des einen
-    /// Schreibers beim Anwendungsdelegierten.
-    SchluesselAbgewiesen {
-        /// Die Datei, fuer die gefragt wird.
-        pfad: PathBuf,
-        /// Festlegen fuer eine leere Datei, sonst eingeben.
-        form: Pinform,
     },
 }
 
 /// In welcher Form das PIN-Blatt fragt (C7).
 ///
-/// **Die ersten zwei entscheidet die Groesse der Datei**, wie der Spec es
-/// sagt: null Bytes heisst, es gibt noch keine PIN, und der Nutzer legt eine
-/// fest, zweimal einzugeben; jede andere Groesse heisst, er gibt die PIN ein.
-/// Das Modell nimmt in beiden Faellen dieselbe PIN und entscheidet beim Lesen
-/// noch einmal an den gelesenen Bytes; weicht die Platte in der Spanne
-/// dazwischen ab, gilt das Lesen.
-///
-/// **Die dritte, [`Self::Aendern`], entscheidet der Befehl** „PIN ändern"
-/// (Schritt 5.5) und nie die Groesse: [`Self::nach_groesse`] liefert sie nicht.
+/// **Beim Oeffnen entscheidet [`crate::geheimnisgang`]**, welche Form gilt: ob
+/// es schon eine gemeinsame PIN gibt, und an welcher die Datei haengt. „PIN
+/// ändern“ nimmt immer [`Self::Aendern`]. Der Verbindungsweg fragt allein nach
+/// [`Self::Festlegen`] und [`Self::Eingeben`], nach der Groesse der Datei
+/// ([`Self::nach_groesse`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pinform {
-    /// Die Datei ist leer: eine neue PIN festlegen, zweimal eingegeben.
+    /// Es gibt noch keine gemeinsame PIN: eine festlegen, zweimal eingegeben.
     Festlegen,
-    /// Die Datei traegt einen Kopf: die PIN eingeben.
+    /// Die gemeinsame PIN eingeben, um die Datei zu oeffnen.
     Eingeben,
+    /// Die gemeinsame PIN eingeben, um die Datei erst unter sie zu bringen: sie
+    /// haengt an einer eigenen, und die ist eben eingegeben.
+    Gemeinsame,
+    /// Die gemeinsame PIN ist bekannt, und die Datei haengt noch an einer
+    /// frueheren: diese eingeben.
+    Fruehere,
     /// Die offene Datei traegt einen Kopf, und ihre PIN wird geaendert: die
     /// alte einmal, die neue zweimal (Schritt 5.5).
     Aendern,
@@ -1150,9 +1113,8 @@ impl Pinform {
     }
 }
 
-/// Womit `secrets.txt` auf einen Befehl hin aufgeht (Schritt 5d des Plans
-/// der sechs Felder); entschieden von [`geheimnisweg`] und befolgt in
-/// `Editorbereich::datei_oeffnen`.
+/// Womit der Verbindungsweg an `secrets.txt` des Notizordners herangeht
+/// (Schritt 5d des Plans der sechs Felder); entschieden von [`geheimnisweg`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Geheimnisweg {
     /// Mit dem gemerkten Schluessel, ohne Blatt und ohne Ableitung.
@@ -1169,8 +1131,7 @@ pub enum Geheimnisweg {
 /// Salz bekommt (Entscheidung 6). Sonst oeffnet ein gemerkter Schluessel ohne
 /// Blatt; ohne einen fragt das Blatt in der Form nach der Groesse. Eine Datei
 /// ohne erhebbare Groesse geht mit dem Schluessel, wenn einer gilt: das Lesen
-/// danach weist sie dann mit seinem eigenen Grund ab, und passt der Schluessel
-/// nicht, fuehrt [`Ladeausgang::SchluesselAbgewiesen`] doch auf das Blatt.
+/// danach weist sie dann mit seinem eigenen Grund ab.
 #[must_use]
 pub fn geheimnisweg(groesse: Option<u64>, gemerkt: Option<Schluessel>) -> Geheimnisweg {
     match (groesse, gemerkt) {
@@ -1274,8 +1235,8 @@ pub struct Editormodell {
     typ: Dateityp,
     /// Ob die Datei nach ihrer Endung CSV oder TSV ist (E1 des Plans
     /// `261018-0822_*_plan-csv-und-tsv-als-tabelle-in-vorschau-und-editor.md`);
-    /// `None` fuer jede andere und fuer jede Eintragsdatei (`tasks.txt` an
-    /// jedem Ort, `secrets.txt` im Notizordner).
+    /// `None` fuer jede andere und fuer jede Eintragsdatei (`tasks.txt` und
+    /// `secrets.txt`).
     ///
     /// **Ein Feld neben [`Self::typ`] und kein Wert von [`Dateityp`]**, anders
     /// als der Plan es vorschlug: [`Dateityp`] fragt auch die Vorschau, und
@@ -1287,7 +1248,7 @@ pub struct Editormodell {
     /// Notizordners liegt (E2 des Plans
     /// `261111-2248-plan-protokolldatei-traegt-kopieren-singlestrip-format.md`).
     ///
-    /// Die Antwort von [`Heimordner::ist_protokolldatei`] auf den Pfadtext,
+    /// Die Antwort von `Heimordner::ist_protokolldatei` auf den Pfadtext,
     /// einmal beim Laden gefragt, damit die Lage je Tastenbefehl einen
     /// Wahrheitswert liest. **Gesetzt allein zusammen mit [`Self::typ`]**, in
     /// [`Self::uebernehmen`] und [`Self::schliessen`]; ohne Datei und ohne
@@ -1346,15 +1307,19 @@ pub struct Editormodell {
     pinwechsel: Option<Pinwechsel>,
     /// Ein Schluessel aus einer eben geprueften Eingabe, der noch nicht an
     /// den Schluesselmerker weitergereicht ist (Entscheidung 3 des Plans der
-    /// sechs Felder): aus einem Oeffnen mit PIN, einem Festlegen oder einem
-    /// gelungenen „PIN ändern".
+    /// sechs Felder): aus einem gelungenen „PIN ändern". Beim Oeffnen merkt der
+    /// Anwendungsdelegierte selbst, waehrend des Ganges.
     ///
     /// **Abgeholt ueber [`Self::eingegebenen_schluessel_nehmen`]**, vom
     /// Editorbereich nach jedem Einzug; das Modell kennt den Merker nicht,
-    /// denn ihn schreibt allein der Anwendungsdelegierte. Ein Oeffnen mit
-    /// einem gehaltenen Schluessel setzt das Feld nie, und damit verlaengert
-    /// es keine Frist.
+    /// denn ihn schreibt allein der Anwendungsdelegierte.
     zu_merken: Option<Schluessel>,
+    /// Ob fuer das laufende Oeffnen einer `secrets.txt` gerade ein Arbeitsfaden
+    /// liest, ableitet oder umstellt ([`crate::geheimnisgang`]).
+    ///
+    /// Gefragt allein von [`Self::schreibgang_gesperrt`]; gesetzt und geloescht
+    /// wird es ueber [`Self::geheimnisgang_setzen`].
+    geheimnisgang: bool,
 }
 
 impl Editormodell {
@@ -1467,7 +1432,8 @@ impl Editormodell {
         let liest_geheimnisse = self
             .ladevorgang
             .as_ref()
-            .is_some_and(|vorgang| vorgang.geheimnisse);
+            .is_some_and(|vorgang| vorgang.geheimnisse)
+            || self.geheimnisgang;
         let haelt_notizgeheimnisse_zurueck = self.zurueckgehalten.as_ref().is_some_and(|wartend| {
             wartend
                 .geladen
@@ -1522,19 +1488,17 @@ impl Editormodell {
     ///
     /// Gefragt werden zwei Dinge, und jedes allein genuegt: der [`Schutz`],
     /// der einen Schluessel haelt, und die Erkennung des Pfadtexts. Der Schutz
-    /// antwortet auch dann, wenn ein F2 die aufgeloeste Form des Heimordners
-    /// inzwischen anders fuehrt, und fuer `secrets.txt` unter einer dritten
-    /// Schreibweise; die Erkennung antwortet auch fuer eine
-    /// leere `secrets.txt`, deren Stand noch gar nichts traegt. **Kein
+    /// traegt jede geoeffnete, auch eine leere; die Erkennung antwortet
+    /// daneben am Namen, an jedem Ort. **Kein
     /// Systemaufruf**, weil der Frager das Tastenprotokoll ist
-    /// ([`Self::nennt_geheimnisdatei`]).
+    /// ([`Self::ist_geheimnisdatei`]).
     #[must_use]
     pub fn haelt_geheimnisse(&self) -> bool {
         matches!(self.schutz, Schutz::Verschluesselt { .. })
             || self
                 .pfad
                 .as_deref()
-                .is_some_and(|pfad| self.nennt_geheimnisdatei(pfad))
+                .is_some_and(|pfad| self.ist_geheimnisdatei(pfad))
     }
 
     /// Ob der Editor die `secrets.txt` **des Notizordners** haelt.
@@ -1664,27 +1628,22 @@ impl Editormodell {
     /// greift auf dieser Abkuerzung nicht, und sie soll es nicht: es wird
     /// nichts gelesen und nichts ersetzt, also ist auch nichts zu verlieren.
     ///
-    /// # `secrets.txt` oeffnet sich allein mit der PIN
+    /// # `secrets.txt` oeffnet sich allein hinter der PIN
     ///
     /// **Die Sperre sitzt hier und nicht bei einem Einstieg**, damit F4, der
     /// Uebergang aus der Vorschau, `cmd+e` und jeder kuenftige Weg sie erben,
-    /// ohne sie zu kennen (Schritt 5.4a des Plans der krkhome-Arbeit). Gefragt
-    /// wird die Erkennung ([`Self::ist_geheimnisdatei`]), **bevor** ein Faden
-    /// startet: ohne `mittel` kommt `secrets.txt` sofort als
-    /// [`Ladeausgang::Abgewiesen`] zurueck, ohne dass ein Byte gelesen wurde,
-    /// und `krk_core::text::datei::oeffnen` wird fuer sie nie erreicht. Mit
-    /// einem Mittel, einer eingegebenen PIN oder seit dem 261016 dem gemerkten
-    /// Schluessel, liest und entsperrt der Faden ueber
-    /// `tresorweg::geheimnisse_lesen`. Ein Mittel fuer eine andere Datei weist
-    /// ab, statt es zu uebergehen: wer eines mitgibt, meint eine
-    /// verschluesselte Datei, und ein stilles Oeffnen im Klartext waere die
-    /// falsche Seite des Irrtums.
+    /// ohne sie zu kennen. Gefragt wird der Name
+    /// ([`Self::ist_geheimnisdatei`]), **bevor** ein Faden startet: eine
+    /// `secrets.txt` kommt sofort als [`Ladeausgang::Abgewiesen`] zurueck, ohne
+    /// dass ein Byte gelesen wurde, und `krk_core::text::datei::oeffnen` wird
+    /// fuer sie nie erreicht. Herein kommt sie allein ueber
+    /// [`Self::geheimnisse_aufnehmen`], mit ihrem Schluessel.
     ///
     /// **Die gehaltene Datei bleibt davon unberuehrt**: haelt der Editor
     /// `secrets.txt` schon, gilt ihr Schluessel, solange die Datei offen ist,
     /// und die Abkuerzung darueber greift vor der Sperre.
     #[must_use]
-    pub fn oeffnen(&mut self, pfad: &Path, mittel: Option<Oeffnungsmittel>) -> Option<Ladeausgang> {
+    pub fn oeffnen(&mut self, pfad: &Path) -> Option<Ladeausgang> {
         if self.haelt_bereits(pfad) {
             // Der Nutzer hat die gehaltene Datei verlangt; ein Lesen, das noch
             // laeuft, gehoert damit niemandem mehr. Ohne diese Zeile gehoerten
@@ -1692,7 +1651,7 @@ impl Editormodell {
             self.ladevorgang = None;
             return Some(Ladeausgang::SchonOffen);
         }
-        self.lesen_beginnen(pfad, mittel, Uebernahme::MitNachfrage)
+        self.lesen_beginnen(pfad, None, Uebernahme::MitNachfrage)
     }
 
     /// Liest die gehaltene Datei neu und ersetzt ihren Stand, auch einen
@@ -1710,9 +1669,8 @@ impl Editormodell {
     /// nicht, denn genau die gehaltene Datei soll neu gelesen werden. Das
     /// Mittel ist der gehaltene Schluessel: haelt der Editor `secrets.txt`
     /// entsperrt, entschluesselt der Faden mit ihm und ohne Ableitung, und eine
-    /// von aussen geaenderte PIN weist ab wie jedes Oeffnen. Ohne Schluessel
-    /// geht kein Mittel mit, und eine `secrets.txt` weist die Sperre dann ab,
-    /// bevor ein Byte gelesen ist.
+    /// von aussen geaenderte PIN weist ab. Ohne Schluessel weist die Sperre eine
+    /// `secrets.txt` ab, bevor ein Byte gelesen ist.
     ///
     /// **Eine Abweisung laesst den Stand stehen**, samt Abweichung: der Nutzer
     /// verliert seine Aenderungen erst, wenn die Platte sie wirklich ersetzt.
@@ -1724,9 +1682,11 @@ impl Editormodell {
         let pfad = self.pfad.clone()?;
         let mittel = match &self.schutz {
             Schutz::Klartext => None,
-            Schutz::Verschluesselt { schluessel, .. } => {
-                Some(Oeffnungsmittel::Schluessel(schluessel.clone()))
-            }
+            Schutz::Verschluesselt {
+                schluessel,
+                notizdatei,
+                ..
+            } => Some((schluessel.clone(), *notizdatei)),
         };
         self.lesen_beginnen(&pfad, mittel, Uebernahme::Verwerfend)
     }
@@ -1736,18 +1696,21 @@ impl Editormodell {
     /// **Die eine Stelle, die einen Ladevorgang startet**, mit genau zwei
     /// Rufern: [`Self::oeffnen`] und [`Self::neu_laden`]. Die Sperre steht
     /// deshalb hier und erreicht beide; was sie tut, steht an
-    /// [`Self::oeffnen`] unter „`secrets.txt` oeffnet sich allein mit der
+    /// [`Self::oeffnen`] unter „`secrets.txt` oeffnet sich allein hinter der
     /// PIN“. Die Probe `die_sperre_fragt_die_sonderdatei_vor_dem_lesen` haelt
     /// die Reihenfolge und die zwei Rufer.
     fn lesen_beginnen(
         &mut self,
         pfad: &Path,
-        mittel: Option<Oeffnungsmittel>,
+        gehalten: Option<(Schluessel, bool)>,
         uebernahme: Uebernahme,
     ) -> Option<Ladeausgang> {
-        let auftrag = match (self.ist_geheimnisdatei(pfad), mittel) {
-            (false, None) => Leseauftrag::Text,
-            (true, Some(mittel)) => Leseauftrag::Geheimnisse(mittel, heimgriff::lesen(&self.heim)),
+        let auftrag = match (self.ist_geheimnisdatei(pfad), gehalten) {
+            (true, Some((schluessel, notizdatei))) => Leseauftrag::Geheimnisse {
+                schluessel,
+                notizdatei,
+            },
+            (false, _) => Leseauftrag::Text,
             (true, None) => {
                 // Auch hier gehoert ein laufendes Lesen niemandem mehr: der
                 // letzte Befehl des Nutzers galt dieser Datei.
@@ -1755,13 +1718,6 @@ impl Editormodell {
                 return Some(Ladeausgang::Abgewiesen(gesperrt(
                     pfad,
                     text(Text::EditorOhnePin).to_owned(),
-                )));
-            }
-            (false, Some(_)) => {
-                self.ladevorgang = None;
-                return Some(Ladeausgang::Abgewiesen(gesperrt(
-                    pfad,
-                    text(Text::EditorKeineVerschluesselteDatei).to_owned(),
                 )));
             }
         };
@@ -1775,45 +1731,65 @@ impl Editormodell {
 
     /// Gibt ein laufendes Lesen auf, ohne etwas anderes anzufassen.
     ///
-    /// Der Weg von `Editorbereich::datei_oeffnen`, wenn es fuer
-    /// `secrets.txt` erst nach der PIN fragt: der letzte Befehl des Nutzers
-    /// gilt dieser Datei, also gehoert ein Lesen, das noch fuer eine andere
-    /// laeuft, niemandem mehr. Derselbe Satz wie an [`Self::oeffnen`]:
-    /// hoechstens ein Lesen ist offen, und es ist das zuletzt begonnene.
+    /// Der Weg von `Editorbereich::datei_oeffnen`, wenn eine `secrets.txt` erst
+    /// den Gang hinter der PIN geht: der letzte Befehl des Nutzers gilt dieser
+    /// Datei, also gehoert ein Lesen, das noch fuer eine andere laeuft, niemandem
+    /// mehr. Derselbe Satz wie an [`Self::oeffnen`]: hoechstens ein Lesen ist
+    /// offen, und es ist das zuletzt begonnene.
     pub fn laden_aufgeben(&mut self) {
         self.ladevorgang = None;
     }
 
-    /// Ob der Pfad `secrets.txt` im erkannten Heimordner ist, unter jeder
-    /// Schreibweise.
-    ///
-    /// Die eine Frage, an der Sperre, Uebernahme und Sicherungsweg haengen;
-    /// gestellt ueber [`Heimordner::sonderdatei_genau`], die fuer eine Datei
-    /// namens `secrets.txt` ueber die zwei Pfadformen hinaus Geraet und Inode
-    /// vergleicht
-    /// (`260926-1119_*_bekommt-secrets-txt-unter-einer-dritten-schreibweise-eine-zusatzpruefung-und-gilt-ziehen-als-kopieren.md`).
-    /// **Das ist ein `stat(2)` je Frage fuer genau diesen Namen** und keiner
-    /// fuer jede andere Datei; gefragt wird allein beim Oeffnen und Sichern.
-    /// Einen offenen Deskriptor auf die Datei haelt keiner der drei Frager:
-    /// das Oeffnen fragt vor dem Faden, die Uebernahme nach ihm, und das
-    /// Sichern schreibt ueber eine Nachbardatei und `rename`. Die heissen Wege
-    /// fragen [`Self::nennt_geheimnisdatei`].
-    fn ist_geheimnisdatei(&self, pfad: &Path) -> bool {
-        heimgriff::lesen(&self.heim)
-            .and_then(|heim| heim.sonderdatei_genau(pfad))
-            .is_some_and(|sonderdatei| sonderdatei == Sonderdatei::Geheimnisse)
+    /// Haelt fest, ob fuer das Oeffnen einer `secrets.txt` gerade ein
+    /// Arbeitsfaden laeuft; gefragt von [`Self::schreibgang_gesperrt`].
+    pub fn geheimnisgang_setzen(&mut self, laeuft: bool) {
+        self.geheimnisgang = laeuft;
     }
 
-    /// Ob der Pfadtext `secrets.txt` im erkannten Heimordner nennt, **ohne
-    /// Systemaufruf** ([`Heimordner::sonderdatei`]).
+    /// Nimmt eine geoeffnete `secrets.txt` auf oder haelt sie fuer die
+    /// Nachfrage aus C4 zurueck.
     ///
-    /// Allein fuer [`Self::haelt_geheimnisse`], das bei jedem Tastendruck
-    /// gefragt wird. Unter einer dritten Schreibweise antwortet es nein, und
-    /// das genuegt dort: eine solche Datei haelt der Editor allein mit dem
-    /// Schluessel, weil [`Self::ist_geheimnisdatei`] sie beim Oeffnen erkannt
-    /// hat, und dann antwortet schon der [`Schutz`].
-    fn nennt_geheimnisdatei(&self, pfad: &Path) -> bool {
-        self.nennt_notizgeheimnisse(pfad)
+    /// **Der eine Eingang einer Geheimnisdatei**, und er verlangt ihren
+    /// Schluessel: was hier ankommt, sichert der Editor allein verschluesselt.
+    /// Danach gilt dasselbe wie fuer jede gelesene Datei
+    /// ([`Self::uebernehmen_oder_zurueckhalten`]), also auch, dass ein
+    /// ungesicherter Stand nicht ohne Antwort des Nutzers faellt.
+    pub fn geheimnisse_aufnehmen(&mut self, aufnahme: Geheimnisaufnahme) -> Ladeausgang {
+        let Geheimnisaufnahme {
+            pfad,
+            mut stand,
+            schluessel,
+            kopf_auf_platte,
+            notizdatei,
+            stempel,
+            ..
+        } = aufnahme;
+        self.uebernehmen_oder_zurueckhalten(
+            pfad,
+            Geladen {
+                ergebnis: Ok(Gelesen {
+                    // Herausgenommen und nicht kopiert, wie beim Neuladen.
+                    stand: std::mem::take(&mut *stand),
+                    form: Dateiform::GEHALTEN,
+                    schutz: Schutz::Verschluesselt {
+                        schluessel,
+                        kopf_auf_platte,
+                        notizdatei,
+                    },
+                }),
+                stempel,
+            },
+        )
+    }
+
+    /// Ob der Pfad eine Datei nennt, die allein verschluesselt auf die Platte
+    /// geht: `secrets.txt` an jedem Ort und in jeder Gross- und Kleinschreibung
+    /// ([`ist_geheimnisname`]), **ohne Systemaufruf**.
+    ///
+    /// Die eine Frage, an der Sperre, Uebernahme, Sicherungsweg und
+    /// [`Self::haelt_geheimnisse`] haengen.
+    fn ist_geheimnisdatei(&self, pfad: &Path) -> bool {
+        ist_geheimnisname(pfad)
     }
 
     /// Ob der Pfadtext `secrets.txt` im erkannten Heimordner nennt; die Frage
@@ -1827,7 +1803,8 @@ impl Editormodell {
     /// Uebernimmt, was ein Lesevorgang geliefert hat.
     ///
     /// **Die eine Stelle, an der eine gelesene Datei zum Stand des Editors
-    /// wird.** Ein Weg fuehrt hierher, [`Self::einziehen`] vom Arbeitsfaden;
+    /// wird.** Zwei Wege fuehren hierher: [`Self::einziehen`] vom Arbeitsfaden
+    /// und [`Self::geheimnisse_aufnehmen`] vom Gang hinter der PIN;
     /// bis S24 war es daneben `jetzt_oeffnen` vom rufenden Faden. Zwei
     /// Uebergaenge nebeneinander waeren zwei Wahrheiten darueber, was ein
     /// geoeffneter Editor haelt, und weil beide durch diese Funktion gingen,
@@ -1838,18 +1815,15 @@ impl Editormodell {
     /// beendet, weil seine Versaetze in den neuen nicht mehr passen.
     ///
     /// **Eine im Klartext gelesene `secrets.txt` wird nicht aufgenommen.** Die
-    /// Sperre in [`Self::oeffnen`] fragt die Erkennung beim Start des Lesens;
-    /// ein F2 dazwischen kann die aufgeloeste Form erneuern, und dann erkennt
-    /// die Frage hier, was sie dort noch nicht erkannte. Der Editor hielte
-    /// sonst `secrets.txt` ohne Schluessel, und abgewiesen wird deshalb, bevor
-    /// irgendein Feld sich bewegt.
+    /// Sperre in [`Self::oeffnen`] laesst keine herein; die Frage hier haelt
+    /// dieselbe Regel fuer jeden spaeteren Weg, bevor irgendein Feld sich
+    /// bewegt.
     fn uebernehmen(&mut self, pfad: PathBuf, geladen: Geladen) -> Ladeausgang {
         match geladen.ergebnis {
             Ok(Gelesen {
                 stand,
                 form,
                 schutz,
-                ..
             }) => {
                 if matches!(schutz, Schutz::Klartext) && self.ist_geheimnisdatei(&pfad) {
                     return Ladeausgang::Abgewiesen(gesperrt(
@@ -1857,20 +1831,11 @@ impl Editormodell {
                         text(Text::EditorOhnePin).to_owned(),
                     ));
                 }
-                // Ein Schluessel heisst `secrets.txt`, auch unter einer
-                // dritten Schreibweise, die der Pfadtext nicht erkennt; die
-                // Datei zeigt sich dann dennoch als Tabelle der Geheimnisse.
-                let heim = heimgriff::lesen(&self.heim);
-                self.typ = if matches!(schutz, Schutz::Verschluesselt { .. }) {
-                    Dateityp::Eintraege(Sonderdatei::Geheimnisse)
-                } else {
-                    Dateityp::von_pfad(&pfad, heim.as_ref())
-                };
+                self.typ = Dateityp::von_pfad(&pfad);
                 // Am Pfadtext und ohne Systemaufruf, wie der Typ; ohne
                 // Heimordner ist keine Datei ein Protokoll.
-                self.protokolldatei = heim
-                    .as_ref()
-                    .is_some_and(|heim| heim.ist_protokolldatei(&pfad));
+                self.protokolldatei =
+                    heimgriff::lesen(&self.heim).is_some_and(|heim| heim.ist_protokolldatei(&pfad));
                 self.trenntext = trenntextart(&pfad, self.typ);
                 // Eine Datei, die als Trenntext gelesen wurde und keiner ist,
                 // kommt in die gehaltene Form, damit ihr Stand die Zusage aus
@@ -1974,28 +1939,6 @@ impl Editormodell {
         match vorgang.empfaenger.try_recv() {
             Ok(geladen) => {
                 self.ladevorgang = None;
-                // Ein Schluessel, der beim Oeffnen nicht passt, fuehrt auf das
-                // PIN-Blatt; beim Neuladen bleibt es die Abweisung wie bisher,
-                // denn dort ist es der gehaltene und nicht der gemerkte.
-                if let (Uebernahme::MitNachfrage, Some(form)) =
-                    (uebernahme, geladen.schluessel_abgewiesen)
-                {
-                    return Some(Ladeausgang::SchluesselAbgewiesen {
-                        pfad: geladener_pfad,
-                        form,
-                    });
-                }
-                // Eine eben gepruefte Eingabe wird gemerkt, sobald sie
-                // geprueft ist, auch wenn die Datei auf die Nachfrage aus C4
-                // wartet: die PIN war richtig, gleich wie der Nutzer antwortet.
-                if let Ok(Gelesen {
-                    schutz: Schutz::Verschluesselt { schluessel, .. },
-                    eingegeben: true,
-                    ..
-                }) = &geladen.ergebnis
-                {
-                    self.zu_merken = Some(schluessel.clone());
-                }
                 Some(match uebernahme {
                     Uebernahme::MitNachfrage => {
                         self.uebernehmen_oder_zurueckhalten(geladener_pfad, geladen)
@@ -2160,12 +2103,10 @@ impl Editormodell {
     ///
     /// **Der Klartextweg fragt die Erkennung ein zweites Mal**, unmittelbar vor
     /// dem Schreiben: haelt der Editor keinen Schluessel und ist der Pfad
-    /// trotzdem `secrets.txt`, wird nicht geschrieben. Erreichbar ist das nur,
-    /// wenn die Erkennung sich nach dem Oeffnen geaendert hat; die Frage kostet
-    /// einen Textvergleich und fuer eine Datei namens `secrets.txt` ein
-    /// `stat(2)` fuer Geraet und Inode, auch unter einer dritten Schreibweise
-    /// ([`Self::ist_geheimnisdatei`]), und schliesst den Weg, auf dem Klartext
-    /// in die Datei kaeme.
+    /// trotzdem `secrets.txt`, wird nicht geschrieben, an jedem Ort und in
+    /// jeder Gross- und Kleinschreibung. Die Frage ist ein Namensvergleich ohne
+    /// Systemaufruf ([`Self::ist_geheimnisdatei`]) und schliesst den Weg, auf
+    /// dem Klartext in die Datei kaeme.
     #[must_use = "der Ausgang traegt den Grund eines gescheiterten Sicherns; fallengelassen glaubt der Nutzer, die Datei stehe auf der Platte"]
     pub fn sichern(&mut self) -> Sicherungsausgang {
         self.sichern_ueber(Fremdpruefung::Pruefen, |ziel, chiffrat| {
@@ -2357,14 +2298,24 @@ impl Editormodell {
     /// Zeitpunkt geht Klartext auf die Platte**: der entschluesselte Stand lebt
     /// allein im Speicher, und der Schreibweg nimmt allein ein [`Chiffrat`].
     ///
+    /// **Vor dem Schreiben traegt `register` den neuen Schluessel ein**
+    /// ([`Pinregister`]), und scheitert das, bleibt die Datei, wie sie ist:
+    /// keine Datei liegt je unter einer PIN, die KRK nicht kennt. Scheitert
+    /// danach das Schreiben der Datei, geht der Eintrag zurueck. **Andere
+    /// Dateien bleiben bis zu ihrem naechsten Oeffnen unter der frueheren PIN**,
+    /// und der Gang fragt dann nach ihr.
+    ///
     /// Danach steht der Stempel neu, damit das naechste Sichern keine fremde
     /// Aenderung meldet, der Schutz traegt den neuen Schluessel und
     /// `kopf_auf_platte`, und der neue Schluessel wartet auf
     /// [`Self::eingegebenen_schluessel_nehmen`]. Scheitert ein Schritt, bleibt
     /// alles, wie es war, Platte und Schutz.
     #[must_use]
-    pub fn pinwechsel_einziehen(&mut self) -> Option<Pinwechselausgang> {
-        self.pinwechsel_einziehen_ueber(|ziel, chiffrat| chiffrat.schreiben(ziel))
+    pub fn pinwechsel_einziehen(
+        &mut self,
+        register: Option<&Pinregister>,
+    ) -> Option<Pinwechselausgang> {
+        self.pinwechsel_einziehen_ueber(register, |ziel, chiffrat| chiffrat.schreiben(ziel))
     }
 
     /// [`Self::pinwechsel_einziehen`] mit einem hereingereichten Schreibweg
@@ -2372,6 +2323,7 @@ impl Editormodell {
     /// [`Self::sichern_ueber`].
     fn pinwechsel_einziehen_ueber(
         &mut self,
+        register: Option<&Pinregister>,
         chiffrat_schreiben: impl FnOnce(&Path, &Chiffrat) -> io::Result<()>,
     ) -> Option<Pinwechselausgang> {
         let geliefert = match self.pinwechsel.as_ref()?.empfaenger.try_recv() {
@@ -2402,7 +2354,7 @@ impl Editormodell {
             }
         };
         Some(
-            match self.umschluesseln(&pfad, &neuer, chiffrat_schreiben) {
+            match self.umschluesseln(&pfad, &neuer, register, chiffrat_schreiben) {
                 Ok(()) => {
                     self.stempel = Stempel::von_pfad(&pfad);
                     // Der neue Schluessel ersetzt den gemerkten (Entscheidung
@@ -2427,6 +2379,7 @@ impl Editormodell {
         &self,
         pfad: &Path,
         neuer: &Schluessel,
+        register: Option<&Pinregister>,
         chiffrat_schreiben: impl FnOnce(&Path, &Chiffrat) -> io::Result<()>,
     ) -> Result<(), String> {
         let name = pfad.display();
@@ -2463,7 +2416,18 @@ impl Editormodell {
             datei::einlesen(klartext).ok_or_else(|| mit_name(Text::PinNichtAlsTextLesbar))?;
         let chiffrat =
             Chiffrat::verschliessen(&stand, neuer).map_err(|fehler| mit_grund(fehler.meldung()))?;
+        // Erst das Register, dann die Datei. Ohne Register gibt es keinen Ort
+        // fuer die neue PIN, und dann bleibt die alte.
+        let nicht_eingetragen =
+            |grund: String| mit_pin_bleibt(Text::PinRegisterNichtGeschrieben, &[("grund", &grund)]);
+        let Some(register) = register else {
+            return Err(nicht_eingetragen(
+                text(Text::GeheimnisOhneAblageordner).to_owned(),
+            ));
+        };
+        let eintrag = (register.eintragen)(gehalten, neuer).map_err(nicht_eingetragen)?;
         chiffrat_schreiben(pfad, &chiffrat).map_err(|fehler| {
+            (register.zuruecknehmen)(eintrag);
             mit_pin_bleibt(
                 Text::PinNichtGeschrieben,
                 &[("pfad", &name), ("fehler", &fehler)],
@@ -2498,6 +2462,7 @@ impl Editormodell {
         self.stempel = None;
         self.ladevorgang = None;
         self.zurueckgehalten = None;
+        self.geheimnisgang = false;
     }
 
     /// Ob die gehaltene Datei sich seit dem Oeffnen oder Sichern geaendert hat
@@ -2739,6 +2704,7 @@ mod tests {
     use super::*;
     use crate::pruefordner::Pruefordner;
     use krk_core::ablage::atomar;
+    use krk_core::heimordner::Heimordner;
 
     /// Wartet, bis der Arbeitsfaden geliefert hat.
     ///
@@ -2757,7 +2723,7 @@ mod tests {
     fn geoeffnet(pfad: &Path) -> Editormodell {
         let mut modell = Editormodell::neu(crate::heimgriff::ungelesen());
         assert_eq!(
-            modell.oeffnen(pfad, None),
+            modell.oeffnen(pfad),
             None,
             "eine neue Datei wird auf dem Arbeitsfaden gelesen"
         );
@@ -2980,8 +2946,8 @@ mod tests {
         let zweite = ordner.datei("zweite.txt", "Inhalt der zweiten Datei\n");
 
         let mut modell = Editormodell::neu(crate::heimgriff::ungelesen());
-        assert_eq!(modell.oeffnen(&erste, None), None);
-        assert_eq!(modell.oeffnen(&zweite, None), None);
+        assert_eq!(modell.oeffnen(&erste), None);
+        assert_eq!(modell.oeffnen(&zweite), None);
         assert_eq!(abwarten(&mut modell), Ladeausgang::Geoeffnet);
 
         assert_eq!(modell.pfad(), Some(zweite.as_path()));
@@ -3042,7 +3008,7 @@ mod tests {
         let _ = modell.ansicht_umschalten();
         assert_eq!(modell.ansicht(), Ansicht::Roh);
 
-        assert_eq!(modell.oeffnen(&zweite, None), None);
+        assert_eq!(modell.oeffnen(&zweite), None);
         assert_eq!(abwarten(&mut modell), Ladeausgang::Geoeffnet);
         assert_eq!(
             modell.ansicht(),
@@ -3061,7 +3027,7 @@ mod tests {
         let _ = modell.bearbeiten("guter Inhalt, bearbeitet\n".to_owned());
 
         // Ein Ordner ist der Fall, den die Pruefung namentlich abweist.
-        assert_eq!(modell.oeffnen(ordner.pfad(), None), None);
+        assert_eq!(modell.oeffnen(ordner.pfad()), None);
         let ausgang = abwarten(&mut modell);
         assert!(
             matches!(ausgang, Ladeausgang::Abgewiesen(_)),
@@ -3093,7 +3059,7 @@ mod tests {
             .set_len(datei::EDITORGRENZE + 1)
             .expect("die Pruefdatei laesst sich nicht auf Groesse bringen");
 
-        assert_eq!(modell.oeffnen(&zu_gross, None), None);
+        assert_eq!(modell.oeffnen(&zu_gross), None);
         let ausgang = abwarten(&mut modell);
         assert!(
             matches!(ausgang, Ladeausgang::Abgewiesen(Abweisung::ZuGross { .. })),
@@ -3131,7 +3097,7 @@ mod tests {
 
         let _ = modell.bearbeiten("auf der Platte\nund ungesichert getippt\n".to_owned());
 
-        let ausgang = modell.oeffnen(&pfad, None);
+        let ausgang = modell.oeffnen(&pfad);
 
         // Zuerst der Verlust selbst, damit ein Rueckfall ihn und nicht eine
         // Nebensache meldet.
@@ -3173,7 +3139,7 @@ mod tests {
         assert!(!modell.haelt_bereits(&zweite));
 
         assert_eq!(
-            modell.oeffnen(&zweite, None),
+            modell.oeffnen(&zweite),
             None,
             "die andere Datei geht auf den Arbeitsfaden"
         );
@@ -3201,7 +3167,7 @@ mod tests {
         let zweite = ordner.datei("zweite.txt", "zweite\n");
         let mut modell = geoeffnet(&erste);
 
-        assert_eq!(modell.oeffnen(&zweite, None), None);
+        assert_eq!(modell.oeffnen(&zweite), None);
         assert!(modell.laedt_noch(), "der Arbeitsfaden liest noch");
         assert_eq!(
             modell.pfad(),
@@ -3245,14 +3211,14 @@ mod tests {
         let mut modell = geoeffnet(&gehalten);
 
         assert_eq!(
-            modell.oeffnen(&andere, None),
+            modell.oeffnen(&andere),
             None,
             "die andere Datei geht auf den Arbeitsfaden"
         );
         assert!(modell.laedt_noch(), "der Arbeitsfaden liest noch");
 
         assert_eq!(
-            modell.oeffnen(&gehalten, None),
+            modell.oeffnen(&gehalten),
             Some(Ladeausgang::SchonOffen),
             "waehrend des Lesens nennt der Editor unveraendert die gehaltene Datei, \
              und die Abkuerzung greift"
@@ -3295,7 +3261,7 @@ mod tests {
         let mut modell = geoeffnet(&erste);
         let _ = modell.bearbeiten("erste, bearbeitet\n".to_owned());
 
-        assert_eq!(modell.oeffnen(&zweite, None), None);
+        assert_eq!(modell.oeffnen(&zweite), None);
         assert_eq!(abwarten(&mut modell), Ladeausgang::Zurueckgehalten);
 
         // Dass die gelesene Datei wartet, sagt der Ausgang darueber; was hier
@@ -3325,7 +3291,7 @@ mod tests {
         let mut modell = geoeffnet(&erste);
         let _ = modell.bearbeiten("erste, bearbeitet\n".to_owned());
 
-        assert_eq!(modell.oeffnen(&zweite, None), None);
+        assert_eq!(modell.oeffnen(&zweite), None);
         assert_eq!(abwarten(&mut modell), Ladeausgang::Zurueckgehalten);
 
         assert_eq!(
@@ -3355,7 +3321,7 @@ mod tests {
         let mut modell = geoeffnet(&erste);
         let _ = modell.bearbeiten("erste, bearbeitet\n".to_owned());
 
-        assert_eq!(modell.oeffnen(&zweite, None), None);
+        assert_eq!(modell.oeffnen(&zweite), None);
         assert_eq!(abwarten(&mut modell), Ladeausgang::Zurueckgehalten);
 
         modell.zurueckgehaltenes_fallenlassen();
@@ -3386,7 +3352,7 @@ mod tests {
         let _ = modell.bearbeiten("guter Inhalt, bearbeitet\n".to_owned());
 
         // Ein Ordner ist der Fall, den die Pruefung namentlich abweist.
-        assert_eq!(modell.oeffnen(ordner.pfad(), None), None);
+        assert_eq!(modell.oeffnen(ordner.pfad()), None);
         let ausgang = abwarten(&mut modell);
         assert!(
             matches!(ausgang, Ladeausgang::Abgewiesen(_)),
@@ -3409,7 +3375,7 @@ mod tests {
         let mut modell = geoeffnet(&erste);
         let _ = modell.bearbeiten("erste, bearbeitet\n".to_owned());
 
-        assert_eq!(modell.oeffnen(&zweite, None), None);
+        assert_eq!(modell.oeffnen(&zweite), None);
         assert_eq!(abwarten(&mut modell), Ladeausgang::Zurueckgehalten);
 
         modell.schliessen();
@@ -3597,7 +3563,7 @@ mod tests {
         );
 
         let _ = modell.bearbeiten("erste, bearbeitet\n".to_owned());
-        assert_eq!(modell.oeffnen(&zweite, None), None);
+        assert_eq!(modell.oeffnen(&zweite), None);
         assert_eq!(abwarten(&mut modell), Ladeausgang::Zurueckgehalten);
         assert_eq!(
             modell.sichern(),
@@ -3831,7 +3797,7 @@ mod tests {
         let zweite = ordner.datei("zweite.txt", "zweite\n");
         let mut modell = geoeffnet(&erste);
         let _ = modell.bearbeiten("erste, bearbeitet\n".to_owned());
-        assert_eq!(modell.oeffnen(&zweite, None), None);
+        assert_eq!(modell.oeffnen(&zweite), None);
         assert_eq!(abwarten(&mut modell), Ladeausgang::Zurueckgehalten);
 
         std::fs::write(&erste, "erste, von aussen und laenger\n").expect("schreiben");
@@ -4105,20 +4071,20 @@ mod tests {
     #[test]
     fn der_dateityp_kommt_aus_der_endung() {
         assert_eq!(
-            Dateityp::von_pfad(Path::new("/a/b/lies.md"), None),
+            Dateityp::von_pfad(Path::new("/a/b/lies.md")),
             Dateityp::Markdown
         );
         assert_eq!(
-            Dateityp::von_pfad(Path::new("/a/b/LIES.MARKDOWN"), None),
+            Dateityp::von_pfad(Path::new("/a/b/LIES.MARKDOWN")),
             Dateityp::Markdown,
             "die Endung wird ohne Ruecksicht auf Gross- und Kleinschreibung verglichen"
         );
         assert_eq!(
-            Dateityp::von_pfad(Path::new("/a/b/quelle.rs"), None),
+            Dateityp::von_pfad(Path::new("/a/b/quelle.rs")),
             Dateityp::Sonstiges
         );
         assert_eq!(
-            Dateityp::von_pfad(Path::new("/a/b/Makefile"), None),
+            Dateityp::von_pfad(Path::new("/a/b/Makefile")),
             Dateityp::Sonstiges,
             "ohne Endung ist die Frage nach Markdown mit Nein beantwortet"
         );
@@ -4149,24 +4115,24 @@ mod tests {
     /// daraus folgt, dass der Editor ihr keine Tabelle anbietet und die
     /// Eintragsbefehle vor ihr ausgegraut sind.
     #[test]
-    fn die_eintragsdateien_erkennt_der_dateityp_ueber_den_heimordner() {
+    fn die_eintragsdateien_erkennt_der_dateityp_am_namen() {
         let ordner = Pruefordner::neu("dateityp-eintraege");
-        let (heim, geschrieben, ziel) = pruef_krkhome(&ordner);
+        let (_, geschrieben, ziel) = pruef_krkhome(&ordner);
         for basis in [&geschrieben, &ziel] {
             assert_eq!(
-                Dateityp::von_pfad(&basis.join("notes.txt"), Some(&heim)),
+                Dateityp::von_pfad(&basis.join("notes.txt")),
                 Dateityp::Sonstiges,
                 "notes.txt unter {}",
                 basis.display()
             );
             assert_eq!(
-                Dateityp::von_pfad(&basis.join("tasks.txt"), Some(&heim)),
+                Dateityp::von_pfad(&basis.join("tasks.txt")),
                 Dateityp::Eintraege(Sonderdatei::Aufgaben),
                 "{}",
                 basis.display()
             );
             assert_eq!(
-                Dateityp::von_pfad(&basis.join("secrets.txt"), Some(&heim)),
+                Dateityp::von_pfad(&basis.join("secrets.txt")),
                 Dateityp::Eintraege(Sonderdatei::Geheimnisse),
                 "{}",
                 basis.display()
@@ -4174,46 +4140,40 @@ mod tests {
         }
         let daneben = ordner.datei("tasks.txt", "- [ ] a\n");
         assert_eq!(
-            Dateityp::von_pfad(&daneben, Some(&heim)),
+            Dateityp::von_pfad(&daneben),
             Dateityp::Eintraege(Sonderdatei::Aufgaben),
             "eine tasks.txt neben dem Heimordner ist eine Aufgabenliste"
         );
+        for name in ["secrets.txt", "Secrets.TXT"] {
+            assert_eq!(
+                Dateityp::von_pfad(&ordner.pfad().join(name)),
+                Dateityp::Eintraege(Sonderdatei::Geheimnisse),
+                "{name} haelt an jedem Ort Geheimnisse"
+            );
+        }
         assert_eq!(
-            Dateityp::von_pfad(&geschrieben.join("tasks.txt"), None),
-            Dateityp::Eintraege(Sonderdatei::Aufgaben),
-            "auch ohne Heimordner"
-        );
-        let geheimnis_daneben = ordner.datei("secrets.txt", "");
-        assert_eq!(
-            Dateityp::von_pfad(&geheimnis_daneben, Some(&heim)),
-            Dateityp::Sonstiges,
-            "secrets.txt bleibt am Notizordner"
-        );
-        assert_eq!(
-            Dateityp::von_pfad(&geschrieben.join("lies.md"), Some(&heim)),
+            Dateityp::von_pfad(&geschrieben.join("lies.md")),
             Dateityp::Markdown,
             "eine andere Datei im Heimordner bleibt bei ihrer Endung"
         );
     }
 
-    /// Eine `tasks.txt` an jedem Ort ist eine Aufgabenliste, mit und ohne
-    /// fremden Heimordner; `Tasks.txt` und `secrets.txt` dort sind es nicht.
+    /// `tasks.txt` zaehlt genau geschrieben, `secrets.txt` in jeder Schreibung.
     #[test]
-    fn tasks_txt_ist_an_jedem_ort_eine_aufgabenliste() {
-        let fremd = Heimordner::im_benutzerverzeichnis(Path::new("/Users/probe"));
-        for heim in [None, Some(&fremd)] {
-            assert_eq!(
-                Dateityp::von_pfad(Path::new("/anderswo/tasks.txt"), heim),
-                Dateityp::Eintraege(Sonderdatei::Aufgaben)
-            );
-            assert_eq!(
-                Dateityp::von_pfad(Path::new("/anderswo/Tasks.txt"), heim),
-                Dateityp::Sonstiges
-            );
-            assert_eq!(
-                Dateityp::von_pfad(Path::new("/anderswo/secrets.txt"), heim),
-                Dateityp::Sonstiges
-            );
+    fn tasks_txt_wird_genau_verglichen_und_secrets_txt_gefaltet() {
+        for (pfad, erwartet) in [
+            (
+                "/anderswo/tasks.txt",
+                Dateityp::Eintraege(Sonderdatei::Aufgaben),
+            ),
+            ("/anderswo/Tasks.txt", Dateityp::Sonstiges),
+            (
+                "/anderswo/SECRETS.txt",
+                Dateityp::Eintraege(Sonderdatei::Geheimnisse),
+            ),
+            ("/anderswo/secrets.txt.bak", Dateityp::Sonstiges),
+        ] {
+            assert_eq!(Dateityp::von_pfad(Path::new(pfad)), erwartet, "{pfad}");
         }
     }
 
@@ -4241,7 +4201,7 @@ mod tests {
         let protokoll = geschrieben
             .join(krk_core::heimordner::PROTOKOLLORDNER)
             .join("treffen.md");
-        assert_eq!(modell.oeffnen(&protokoll, None), None);
+        assert_eq!(modell.oeffnen(&protokoll), None);
         assert_eq!(abwarten(&mut modell), Ladeausgang::Geoeffnet);
         assert!(!modell.protokolldatei(), "noch kein Heimordner im Griff");
 
@@ -4251,7 +4211,7 @@ mod tests {
             for name in ["treffen.md", "liste.csv"] {
                 let pfad = minutes.join(name);
                 modell.schliessen();
-                assert_eq!(modell.oeffnen(&pfad, None), None);
+                assert_eq!(modell.oeffnen(&pfad), None);
                 assert_eq!(abwarten(&mut modell), Ladeausgang::Geoeffnet);
                 assert!(modell.protokolldatei(), "{}", pfad.display());
             }
@@ -4261,18 +4221,18 @@ mod tests {
                 minutes.join("2026").join("alt.md"),
             ] {
                 modell.schliessen();
-                assert_eq!(modell.oeffnen(&pfad, None), None);
+                assert_eq!(modell.oeffnen(&pfad), None);
                 assert_eq!(abwarten(&mut modell), Ladeausgang::Geoeffnet);
                 assert!(!modell.protokolldatei(), "{}", pfad.display());
             }
         }
         modell.schliessen();
-        assert_eq!(modell.oeffnen(&anderswo.join("fremd.md"), None), None);
+        assert_eq!(modell.oeffnen(&anderswo.join("fremd.md")), None);
         assert_eq!(abwarten(&mut modell), Ladeausgang::Geoeffnet);
         assert!(!modell.protokolldatei(), "minutes/ in einem fremden Ordner");
 
         modell.schliessen();
-        assert_eq!(modell.oeffnen(&protokoll, None), None);
+        assert_eq!(modell.oeffnen(&protokoll), None);
         assert_eq!(abwarten(&mut modell), Ladeausgang::Geoeffnet);
         assert!(modell.protokolldatei());
         modell.schliessen();
@@ -4289,7 +4249,7 @@ mod tests {
         let mut modell = Editormodell::neu(std::rc::Rc::clone(&griff));
         let notizen = geschrieben.join("notes.txt");
 
-        assert_eq!(modell.oeffnen(&notizen, None), None);
+        assert_eq!(modell.oeffnen(&notizen), None);
         assert_eq!(abwarten(&mut modell), Ladeausgang::Geoeffnet);
         assert_eq!(
             modell.typ(),
@@ -4299,7 +4259,7 @@ mod tests {
 
         heimgriff::ersetzen(&griff, crate::heimgriff::Notizlage::gilt(heim));
         let aufgaben = geschrieben.join("tasks.txt");
-        assert_eq!(modell.oeffnen(&aufgaben, None), None);
+        assert_eq!(modell.oeffnen(&aufgaben), None);
         assert_eq!(abwarten(&mut modell), Ladeausgang::Geoeffnet);
         assert_eq!(modell.typ(), Dateityp::Eintraege(Sonderdatei::Aufgaben));
         assert_eq!(
@@ -4367,7 +4327,7 @@ mod tests {
         ));
 
         modell.schliessen();
-        assert_eq!(modell.oeffnen(&pfad, None), None);
+        assert_eq!(modell.oeffnen(&pfad), None);
         assert_eq!(abwarten(&mut modell), Ladeausgang::Geoeffnet);
         assert_eq!(
             modell.fremdaenderung_melden(),
@@ -4402,9 +4362,26 @@ mod tests {
         Pin::aus_eingabe(ziffern).expect("vier Ziffern")
     }
 
-    /// Eine eingegebene PIN als Mittel des Oeffnens.
-    fn mit_pin(ziffern: &str) -> Option<Oeffnungsmittel> {
-        Some(Oeffnungsmittel::Pin(pin(ziffern)))
+    /// Liest `secrets.txt` mit der PIN und reicht sie dem Modell, wie es am Ende
+    /// des Ganges geschieht. Der Gang selbst und seine Antworten stehen in den
+    /// Proben von `geheimnisgang`.
+    fn geheim_oeffnen(modell: &mut Editormodell, pfad: &Path, ziffern: &str) -> Ladeausgang {
+        let stempel = Stempel::von_pfad(pfad);
+        let notizdatei = heimgriff::lesen(&modell.heim)
+            .is_some_and(|heim| tresorweg::ist_notizdatei(&heim, pfad));
+        match tresorweg::geheimnisse_lesen(pfad, &Oeffnungsmittel::Pin(pin(ziffern))) {
+            Ok(entsperrt) => modell.geheimnisse_aufnehmen(Geheimnisaufnahme {
+                pfad: pfad.to_path_buf(),
+                stand: entsperrt.stand,
+                schluessel: entsperrt.schluessel,
+                kopf_auf_platte: entsperrt.kopf_auf_platte,
+                notizdatei,
+                stempel,
+                ort: None,
+                meldung: None,
+            }),
+            Err(gesperrt) => Ladeausgang::Abgewiesen(gesperrt.abweisung),
+        }
     }
 
     /// Wie [`abwarten`], mit einer Schranke fuer die Ableitung: mit den
@@ -4460,7 +4437,8 @@ mod tests {
     }
 
     /// C7.10 im Modell: ohne PIN weist das Modell `secrets.txt` ab, **bevor
-    /// ein Faden startet**, ueber beide Formen des Heimordners. Die Datei
+    /// ein Faden startet**, ueber beide Formen des Heimordners und ebenso an
+    /// einem anderen Ort in anderer Schreibung, auch im Klartext. Die Datei
     /// traegt Modus `000`: gaebe es ein Lesen, scheiterte es mit einem anderen
     /// Satz. Das ist der Weg von F4 und `cmd+e`, die beide hierher fuehren.
     #[test]
@@ -4472,10 +4450,10 @@ mod tests {
         std::fs::set_permissions(&geschrieben, std::fs::Permissions::from_mode(0o000))
             .expect("Modus 000");
 
-        for pfad in [&geschrieben, &ziel.join("secrets.txt")] {
-            let ausgang = modell
-                .oeffnen(pfad, None)
-                .expect("der Ausgang steht sofort fest");
+        let anderswo = ordner.ordner("anderswo").join("Secrets.TXT");
+        std::fs::copy(ordner.datei("klar.txt", GEHEIM), &anderswo).expect("Klartext anderswo");
+        for pfad in [&geschrieben, &ziel.join("secrets.txt"), &anderswo] {
+            let ausgang = modell.oeffnen(pfad).expect("der Ausgang steht sofort fest");
             let satz = meldung_von(&ausgang);
             assert!(
                 satz.contains("öffnet sich allein mit der PIN"),
@@ -4501,14 +4479,16 @@ mod tests {
         let klartext = format!("## Konto\n{GEHEIM}\n");
         verschlossen_ablegen(&pfad, &klartext, "0417");
 
-        assert_eq!(modell.oeffnen(&pfad, mit_pin("0417")), None);
-        assert_eq!(abwarten_mit_ableitung(&mut modell), Ladeausgang::Geoeffnet);
+        assert_eq!(
+            geheim_oeffnen(&mut modell, &pfad, "0417"),
+            Ladeausgang::Geoeffnet
+        );
         assert_eq!(modell.stand(), klartext);
         assert_eq!(modell.typ(), Dateityp::Eintraege(Sonderdatei::Geheimnisse));
         assert!(!modell.hat_ungesicherten_stand());
         assert!(matches!(modell.schutz, Schutz::Verschluesselt { .. }));
 
-        assert_eq!(modell.oeffnen(&pfad, None), Some(Ladeausgang::SchonOffen));
+        assert_eq!(modell.oeffnen(&pfad), Some(Ladeausgang::SchonOffen));
         assert_eq!(modell.stand(), klartext);
     }
 
@@ -4526,8 +4506,10 @@ mod tests {
         verschlossen_ablegen(&geschrieben, &format!("## Konto\n{GEHEIM}\n"), "0417");
         for pfad in [geschrieben.clone(), ziel.join("secrets.txt")] {
             let mut frisch = Editormodell::neu(modell.heim.clone());
-            assert_eq!(frisch.oeffnen(&pfad, mit_pin("0417")), None);
-            assert_eq!(abwarten_mit_ableitung(&mut frisch), Ladeausgang::Geoeffnet);
+            assert_eq!(
+                geheim_oeffnen(&mut frisch, &pfad, "0417"),
+                Ladeausgang::Geoeffnet
+            );
             assert_eq!(
                 frisch.textmarke_verweigert(),
                 Some(keine_textmarke_in_geheimnissen()),
@@ -4537,8 +4519,10 @@ mod tests {
         }
 
         std::fs::write(&geschrieben, b"").expect("leere secrets.txt");
-        assert_eq!(modell.oeffnen(&geschrieben, mit_pin("0417")), None);
-        assert_eq!(abwarten_mit_ableitung(&mut modell), Ladeausgang::Geoeffnet);
+        assert_eq!(
+            geheim_oeffnen(&mut modell, &geschrieben, "0417"),
+            Ladeausgang::Geoeffnet
+        );
         assert_eq!(
             modell.textmarke_verweigert(),
             Some(keine_textmarke_in_geheimnissen()),
@@ -4547,18 +4531,16 @@ mod tests {
     }
 
     /// Die Gegenprobe: jede andere Datei bekommt ihre Textmarke, auch
-    /// `tasks.txt` und eine `notes.txt` im erkannten Ordner und eine `secrets.txt`
-    /// ausserhalb davon, die eine gewoehnliche Textdatei ist.
+    /// `tasks.txt` und eine `notes.txt` im erkannten Ordner und eine Datei, deren
+    /// Name `secrets.txt` allein enthaelt.
     #[test]
     fn jede_andere_datei_bekommt_ihre_textmarke() {
         let ordner = Pruefordner::neu("geheim-textmarke-gegen");
         let (mut modell, geschrieben, _) = geheimnis_modell(&ordner);
-        let anderswo = ordner.ordner("anderswo");
-        let daneben = anderswo.join("secrets.txt");
-        std::fs::write(&daneben, "kein Geheimnis\n").expect("secrets.txt anderswo");
+        let daneben = ordner.datei("secrets.txt.bak", "kein Geheimnis\n");
         let heim = geschrieben.parent().expect("der Heimordner").to_path_buf();
         for pfad in [heim.join("notes.txt"), heim.join("tasks.txt"), daneben] {
-            assert_eq!(modell.oeffnen(&pfad, None), None, "{}", pfad.display());
+            assert_eq!(modell.oeffnen(&pfad), None, "{}", pfad.display());
             assert_eq!(abwarten(&mut modell), Ladeausgang::Geoeffnet);
             assert_eq!(modell.textmarke_verweigert(), None, "{}", pfad.display());
         }
@@ -4584,14 +4566,13 @@ mod tests {
         let ordner = Pruefordner::neu("geheim-falsch");
         let (mut modell, pfad, _) = geheimnis_modell(&ordner);
         let vorher = ordner.datei("vorher.txt", "der bisherige Stand\n");
-        assert_eq!(modell.oeffnen(&vorher, None), None);
+        assert_eq!(modell.oeffnen(&vorher), None);
         assert_eq!(abwarten(&mut modell), Ladeausgang::Geoeffnet);
 
         verschlossen_ablegen(&pfad, GEHEIM, "0417");
         let original = std::fs::read(&pfad).expect("lesen");
 
-        assert_eq!(modell.oeffnen(&pfad, mit_pin("1234")), None);
-        let falsch = meldung_von(&abwarten_mit_ableitung(&mut modell));
+        let falsch = meldung_von(&geheim_oeffnen(&mut modell, &pfad, "1234"));
         assert!(
             falsch.contains("PIN falsch oder Datei verändert"),
             "{falsch}"
@@ -4605,14 +4586,12 @@ mod tests {
         let letztes = veraendert.len() - 1;
         veraendert[letztes] ^= 0x01;
         std::fs::write(&pfad, &veraendert).expect("schreiben");
-        assert_eq!(modell.oeffnen(&pfad, mit_pin("0417")), None);
-        let geaendert = meldung_von(&abwarten_mit_ableitung(&mut modell));
+        let geaendert = meldung_von(&geheim_oeffnen(&mut modell, &pfad, "0417"));
         assert_eq!(geaendert, falsch, "eine Meldung fuer beide Faelle");
         assert_eq!(std::fs::read(&pfad).expect("lesen"), veraendert);
 
         std::fs::write(&pfad, "kein Kopf").expect("schreiben");
-        assert_eq!(modell.oeffnen(&pfad, mit_pin("0417")), None);
-        let kopf = meldung_von(&abwarten_mit_ableitung(&mut modell));
+        let kopf = meldung_von(&geheim_oeffnen(&mut modell, &pfad, "0417"));
         assert!(kopf.contains("Kopf der Datei ist beschädigt"), "{kopf}");
         assert_eq!(std::fs::read(&pfad).expect("lesen"), b"kein Kopf");
         assert_eq!(modell.pfad(), Some(vorher.as_path()));
@@ -4632,8 +4611,10 @@ mod tests {
             .expect("Kopf")
             .salz();
 
-        assert_eq!(modell.oeffnen(&pfad, mit_pin("0417")), None);
-        assert_eq!(abwarten_mit_ableitung(&mut modell), Ladeausgang::Geoeffnet);
+        assert_eq!(
+            geheim_oeffnen(&mut modell, &pfad, "0417"),
+            Ladeausgang::Geoeffnet
+        );
         let _ = modell.bearbeiten(format!("## Konto\n{GEHEIM}"));
 
         let mut abbild = None;
@@ -4663,8 +4644,10 @@ mod tests {
 
         modell.schliessen();
         assert!(matches!(modell.schutz, Schutz::Klartext));
-        assert_eq!(modell.oeffnen(&pfad, mit_pin("0417")), None);
-        assert_eq!(abwarten_mit_ableitung(&mut modell), Ladeausgang::Geoeffnet);
+        assert_eq!(
+            geheim_oeffnen(&mut modell, &pfad, "0417"),
+            Ladeausgang::Geoeffnet
+        );
         assert_eq!(modell.stand(), format!("## Konto\n{GEHEIM}\n"));
     }
 
@@ -4676,8 +4659,10 @@ mod tests {
         let ordner = Pruefordner::neu("geheim-zweimal");
         let (mut modell, pfad, _) = geheimnis_modell(&ordner);
         verschlossen_ablegen(&pfad, &format!("{GEHEIM}\n"), "0417");
-        assert_eq!(modell.oeffnen(&pfad, mit_pin("0417")), None);
-        assert_eq!(abwarten_mit_ableitung(&mut modell), Ladeausgang::Geoeffnet);
+        assert_eq!(
+            geheim_oeffnen(&mut modell, &pfad, "0417"),
+            Ladeausgang::Geoeffnet
+        );
 
         assert_eq!(modell.sichern(), Sicherungsausgang::Gesichert(pfad.clone()));
         let erste = std::fs::read(&pfad).expect("lesen");
@@ -4699,8 +4684,10 @@ mod tests {
         let ordner = Pruefordner::neu("geheim-fremd");
         let (mut modell, pfad, _) = geheimnis_modell(&ordner);
         verschlossen_ablegen(&pfad, "## A\nx\n", "0417");
-        assert_eq!(modell.oeffnen(&pfad, mit_pin("0417")), None);
-        assert_eq!(abwarten_mit_ableitung(&mut modell), Ladeausgang::Geoeffnet);
+        assert_eq!(
+            geheim_oeffnen(&mut modell, &pfad, "0417"),
+            Ladeausgang::Geoeffnet
+        );
         let _ = modell.bearbeiten(format!("## A\n{GEHEIM}\n"));
 
         std::fs::write(&pfad, b"von aussen, deutlich laenger als vorher").expect("schreiben");
@@ -4727,8 +4714,10 @@ mod tests {
         let salz_vorher = *tresor::Kopf::lesen(&std::fs::read(&pfad).expect("lesen"))
             .expect("Kopf")
             .salz();
-        assert_eq!(modell.oeffnen(&pfad, mit_pin("0417")), None);
-        assert_eq!(abwarten_mit_ableitung(&mut modell), Ladeausgang::Geoeffnet);
+        assert_eq!(
+            geheim_oeffnen(&mut modell, &pfad, "0417"),
+            Ladeausgang::Geoeffnet
+        );
         let _ = modell.bearbeiten(format!("## A\n{GEHEIM}\n"));
 
         std::fs::write(&pfad, b"von aussen, deutlich laenger als vorher").expect("schreiben");
@@ -4762,8 +4751,10 @@ mod tests {
         assert!(!modell.fremd_geaendert());
 
         modell.schliessen();
-        assert_eq!(modell.oeffnen(&pfad, mit_pin("0417")), None);
-        assert_eq!(abwarten_mit_ableitung(&mut modell), Ladeausgang::Geoeffnet);
+        assert_eq!(
+            geheim_oeffnen(&mut modell, &pfad, "0417"),
+            Ladeausgang::Geoeffnet
+        );
         assert_eq!(modell.stand(), format!("## A\n{GEHEIM}\n"));
     }
 
@@ -4775,8 +4766,10 @@ mod tests {
         let ordner = Pruefordner::neu("geheim-neu-laden");
         let (mut modell, pfad, _) = geheimnis_modell(&ordner);
         verschlossen_ablegen(&pfad, "## A\nalt\n", "0417");
-        assert_eq!(modell.oeffnen(&pfad, mit_pin("0417")), None);
-        assert_eq!(abwarten_mit_ableitung(&mut modell), Ladeausgang::Geoeffnet);
+        assert_eq!(
+            geheim_oeffnen(&mut modell, &pfad, "0417"),
+            Ladeausgang::Geoeffnet
+        );
         let _ = modell.bearbeiten(format!("## A\n{GEHEIM}\n"));
 
         verschlossen_ablegen(&pfad, "## B\nvon aussen, mit mehr Zeichen\n", "0417");
@@ -4802,57 +4795,8 @@ mod tests {
             .expect("Ableitung")
     }
 
-    /// Akzeptanz (1) und (3) im Modell, mit einem eingespielten Merker und
-    /// der Wachzeit als Parameter: das erste Oeffnen mit PIN liefert den
-    /// Schluessel zum Merken; innerhalb der Frist oeffnet ein zweites Oeffnen
-    /// mit dem gemerkten Schluessel ohne PIN, und es liefert keinen Schluessel
-    /// zum Merken, verlaengert die Frist also nicht.
-    #[test]
-    fn innerhalb_der_frist_oeffnet_der_gemerkte_schluessel_und_merkt_nicht_neu() {
-        use krk_core::heimordner::schluesselmerker::Schluesselmerker;
-        use std::time::Duration;
-        let ordner = Pruefordner::neu("geheim-merker-frist");
-        let (mut modell, pfad, ziel) = geheimnis_modell(&ordner);
-        verschlossen_ablegen(&pfad, "## A\nx\n", "0417");
-
-        assert_eq!(modell.oeffnen(&pfad, mit_pin("0417")), None);
-        assert_eq!(abwarten_mit_ableitung(&mut modell), Ladeausgang::Geoeffnet);
-        let eingegeben = modell
-            .eingegebenen_schluessel_nehmen()
-            .expect("das Oeffnen mit PIN liefert den Schluessel zum Merken");
-        assert_eq!(eingegeben, abgelegter_schluessel("0417"));
-        assert_eq!(modell.eingegebenen_schluessel_nehmen(), None, "einmal");
-
-        let mut merker = Schluesselmerker::neu();
-        let beginn = Duration::from_secs(1000);
-        merker.merken(eingegeben, beginn);
-        modell.schliessen();
-
-        let jetzt = beginn + Duration::from_secs(599);
-        let gemerkt = merker.gueltiger(jetzt).cloned();
-        let mittel = match geheimnisweg_im_modell(Some(1), gemerkt) {
-            Ok(mittel) => mittel,
-            Err(form) => panic!("innerhalb der Frist geht kein Blatt auf, sondern {form:?}"),
-        };
-        // Ueber die zweite Schreibweise, damit `SchonOffen` nicht greift.
-        let zweite = ziel.join("secrets.txt");
-        assert_eq!(modell.oeffnen(&zweite, Some(mittel)), None);
-        assert_eq!(abwarten_mit_ableitung(&mut modell), Ladeausgang::Geoeffnet);
-        assert_eq!(modell.stand(), "## A\nx\n");
-        assert_eq!(
-            modell.eingegebenen_schluessel_nehmen(),
-            None,
-            "ein Oeffnen mit dem gemerkten Schluessel merkt nicht neu"
-        );
-        assert_eq!(
-            merker.restdauer(jetzt),
-            Some(Duration::from_secs(1)),
-            "die Frist laeuft ab dem Merken weiter"
-        );
-    }
-
-    /// Akzeptanz (2): nach Ablauf gilt der gemerkte Schluessel nicht mehr,
-    /// und der Weg fuehrt auf das PIN-Blatt; eine leere Datei geht auch mit
+    /// Fuer den Verbindungsweg: nach Ablauf gilt der gemerkte Schluessel nicht
+    /// mehr, und der Weg fuehrt auf das PIN-Blatt; eine leere Datei geht auch mit
     /// gueltigem Merker ueber das Festlegen (Entscheidung 6).
     #[test]
     fn nach_ablauf_und_an_einer_leeren_datei_geht_das_pin_blatt_auf() {
@@ -4881,58 +4825,6 @@ mod tests {
         );
     }
 
-    /// Akzeptanz (4) im Modell: ein gemerkter Schluessel mit fremdem Salz
-    /// oeffnet nicht, und der Ausgang ist `SchluesselAbgewiesen` mit der
-    /// Form `Eingeben`; nichts hat sich bewegt. An einer leeren Datei ist die
-    /// Form `Festlegen`. Mit einer falschen PIN bleibt es die Abweisung wie
-    /// bisher. Dass der Empfaenger den Merker leert, haelt
-    /// `der_abgewiesene_schluessel_faellt_vor_dem_blatt` beim
-    /// Anwendungsdelegierten.
-    #[test]
-    fn ein_fremder_gemerkter_schluessel_fuehrt_auf_das_pin_blatt() {
-        let ordner = Pruefordner::neu("geheim-merker-fremd");
-        let (mut modell, pfad, _) = geheimnis_modell(&ordner);
-        verschlossen_ablegen(&pfad, "## A\nx\n", "0417");
-        let klein = tresor::Parameter::neu(64, 1, 1).expect("gueltige Parameter");
-        let fremd = tresor::schluessel_ableiten(&pin("0417"), &[9; tresor::SALZLAENGE], klein)
-            .expect("Ableitung");
-
-        assert_eq!(
-            modell.oeffnen(&pfad, Some(Oeffnungsmittel::Schluessel(fremd.clone()))),
-            None
-        );
-        assert_eq!(
-            abwarten_mit_ableitung(&mut modell),
-            Ladeausgang::SchluesselAbgewiesen {
-                pfad: pfad.clone(),
-                form: Pinform::Eingeben,
-            }
-        );
-        assert!(!modell.haelt_datei());
-        assert_eq!(modell.eingegebenen_schluessel_nehmen(), None);
-
-        std::fs::write(&pfad, b"").expect("leere Datei");
-        assert_eq!(
-            modell.oeffnen(&pfad, Some(Oeffnungsmittel::Schluessel(fremd))),
-            None
-        );
-        assert_eq!(
-            abwarten_mit_ableitung(&mut modell),
-            Ladeausgang::SchluesselAbgewiesen {
-                pfad: pfad.clone(),
-                form: Pinform::Festlegen,
-            }
-        );
-        assert_eq!(std::fs::metadata(&pfad).expect("stat").len(), 0);
-
-        verschlossen_ablegen(&pfad, "## A\nx\n", "0417");
-        assert_eq!(modell.oeffnen(&pfad, mit_pin("1111")), None);
-        assert!(matches!(
-            abwarten_mit_ableitung(&mut modell),
-            Ladeausgang::Abgewiesen(_)
-        ));
-    }
-
     /// [`geheimnisweg`] in der Form, die die Proben vergleichen: `Ok` ist
     /// das Mittel, `Err` die Form des Blattes.
     fn geheimnisweg_im_modell(
@@ -4952,9 +4844,12 @@ mod tests {
     fn nach_dem_aendern_wartet_der_neue_schluessel_aufs_merken() {
         let ordner = Pruefordner::neu("geheim-merker-pin");
         let (mut modell, pfad) = entsperrt(&ordner, "## A\nx\n");
-        let alter = modell
-            .eingegebenen_schluessel_nehmen()
-            .expect("das Oeffnen mit PIN liefert den Schluessel");
+        assert_eq!(
+            modell.eingegebenen_schluessel_nehmen(),
+            None,
+            "beim Oeffnen merkt der Anwendungsdelegierte selbst"
+        );
+        let alter = abgelegter_schluessel("0417");
         assert_eq!(modell.pin_aendern(pin("0417"), pin("8642")), Ok(()));
         assert_eq!(
             pinwechsel_abwarten(&mut modell, alltagsweg),
@@ -4980,8 +4875,10 @@ mod tests {
         let (mut modell, pfad, _) = geheimnis_modell(&ordner);
         std::fs::write(&pfad, b"").expect("leere Datei");
 
-        assert_eq!(modell.oeffnen(&pfad, mit_pin("2468")), None);
-        assert_eq!(abwarten_mit_ableitung(&mut modell), Ladeausgang::Geoeffnet);
+        assert_eq!(
+            geheim_oeffnen(&mut modell, &pfad, "2468"),
+            Ladeausgang::Geoeffnet
+        );
         assert_eq!(modell.stand(), "");
         let Schutz::Verschluesselt { schluessel, .. } = &modell.schutz else {
             panic!("die neue Datei haelt keinen Schluessel");
@@ -4994,8 +4891,10 @@ mod tests {
             "Oeffnen und Schliessen ohne Sichern schreiben nichts"
         );
 
-        assert_eq!(modell.oeffnen(&pfad, mit_pin("2468")), None);
-        assert_eq!(abwarten_mit_ableitung(&mut modell), Ladeausgang::Geoeffnet);
+        assert_eq!(
+            geheim_oeffnen(&mut modell, &pfad, "2468"),
+            Ladeausgang::Geoeffnet
+        );
         let _ = modell.bearbeiten(format!("## Neu\n{GEHEIM}\n"));
         assert_eq!(modell.sichern(), Sicherungsausgang::Gesichert(pfad.clone()));
         let platte = std::fs::read(&pfad).expect("lesen");
@@ -5020,53 +4919,49 @@ mod tests {
         assert!(tresor::oeffnen(&leer, &pin("2468")).is_ok());
     }
 
-    /// Die Sperre haelt auch, wenn die Erkennung sich nach dem Oeffnen
-    /// aendert: eine im Klartext gelesene `secrets.txt` wird nicht
-    /// aufgenommen, und eine im Klartext gehaltene wird nicht im Klartext
-    /// geschrieben. Die Datei bleibt null Bytes.
+    /// Kaeme eine `secrets.txt` am Oeffnen vorbei als Text in den Editor, nimmt
+    /// die Uebernahme sie nicht auf, und das Sichern schreibt keinen Klartext,
+    /// auch nicht ueber „Trotzdem überschreiben“. Beides ist hier von Hand
+    /// hergestellt, denn kein Weg des Programms fuehrt dorthin.
     #[test]
-    fn eine_spaet_erkannte_secrets_txt_wird_weder_aufgenommen_noch_im_klartext_geschrieben() {
-        let ordner = Pruefordner::neu("geheim-spaet");
-        let (heim, geschrieben, _) = pruef_krkhome(&ordner);
-        let pfad = geschrieben.join("secrets.txt");
+    fn klartext_unter_dem_namen_secrets_txt_wird_weder_aufgenommen_noch_geschrieben() {
+        let ordner = Pruefordner::neu("geheim-vorbei");
+        let pfad = ordner.ordner("anderswo").join("Secrets.txt");
         std::fs::write(&pfad, b"").expect("leere Datei");
+        let mut modell = Editormodell::neu(crate::heimgriff::ungelesen());
 
-        // Beim Lesen noch nicht erkannt, beim Aufnehmen schon.
-        let griff = crate::heimgriff::ungelesen();
-        let mut modell = Editormodell::neu(std::rc::Rc::clone(&griff));
-        assert_eq!(modell.oeffnen(&pfad, None), None);
-        heimgriff::ersetzen(&griff, crate::heimgriff::Notizlage::gilt(heim.clone()));
+        modell.ladevorgang = Some(Ladevorgang::starten(
+            pfad.clone(),
+            Leseauftrag::Text,
+            Uebernahme::MitNachfrage,
+        ));
         let satz = meldung_von(&abwarten(&mut modell));
         assert!(satz.contains("öffnet sich allein mit der PIN"), "{satz}");
         assert!(!modell.haelt_datei());
 
-        // Beim Lesen und Aufnehmen nicht erkannt, beim Sichern schon.
-        let griff = crate::heimgriff::ungelesen();
-        let mut modell = Editormodell::neu(std::rc::Rc::clone(&griff));
-        assert_eq!(modell.oeffnen(&pfad, None), None);
+        let frei = ordner.datei("frei.txt", "offen\n");
+        assert_eq!(modell.oeffnen(&frei), None);
         assert_eq!(abwarten(&mut modell), Ladeausgang::Geoeffnet);
         let _ = modell.bearbeiten(format!("{GEHEIM}\n"));
-        heimgriff::ersetzen(&griff, crate::heimgriff::Notizlage::gilt(heim));
-        let Sicherungsausgang::Gescheitert(satz) = modell.sichern() else {
-            panic!("der Klartext wurde geschrieben");
-        };
-        assert!(satz.contains("nicht im Klartext"), "{satz}");
+        modell.pfad = Some(pfad.clone());
+        modell.stempel = Stempel::von_pfad(&pfad);
+        for ausgang in [modell.sichern(), modell.ueberschreiben()] {
+            let Sicherungsausgang::Gescheitert(satz) = ausgang else {
+                panic!("der Klartext wurde geschrieben");
+            };
+            assert!(satz.contains("nicht im Klartext"), "{satz}");
+        }
         assert_eq!(std::fs::metadata(&pfad).expect("stat").len(), 0);
     }
 
-    /// `secrets.txt` unter einer dritten Schreibweise des Heimordners, hier
-    /// ueber einen zweiten Verweis anderswo: ohne PIN weist das Modell ab,
-    /// ohne einen Faden zu starten; mit PIN oeffnet es sie als Geheimnisse und
-    /// sichert allein Chiffrat. Kommt sie am Oeffnen vorbei in den Editor, weil
-    /// der Heimordner erst danach bekannt wird, nimmt die Uebernahme sie nicht
-    /// auf und das Sichern schreibt keinen Klartext. Eine gleichnamige Datei
-    /// mit anderer Inode bleibt eine gewoehnliche
-    /// (`issues/260926-1051_*_eine-leere-secrets-txt-unter-einer-dritten-schreibweise-des-heimordners-geht-ueber-den-klartextweg.md`).
+    /// Eine `secrets.txt` geht an jedem Ort allein mit der PIN auf und allein als
+    /// Chiffrat zurueck: im Notizordner unter einer dritten Schreibweise, hier
+    /// ueber einen zweiten Verweis, und in einem anderen Ordner in anderer
+    /// Gross- und Kleinschreibung.
     #[test]
-    fn secrets_txt_unter_einer_dritten_schreibweise_oeffnet_allein_mit_pin_und_bleibt_chiffrat() {
-        let ordner = Pruefordner::neu("geheim-dritte");
+    fn secrets_txt_an_jedem_ort_oeffnet_allein_mit_pin_und_bleibt_chiffrat() {
+        let ordner = Pruefordner::neu("geheim-jeder-ort");
         let (heim, _, ziel) = pruef_krkhome(&ordner);
-        std::fs::write(ziel.join("secrets.txt"), b"").expect("leere secrets.txt");
         let zweiter = ordner.pfad().join("zweiter-verweis");
         std::os::unix::fs::symlink(&ziel, &zweiter).expect("zweiter Verweis");
         let dritte = zweiter.join("secrets.txt");
@@ -5075,88 +4970,31 @@ mod tests {
             None,
             "der Pfadtext erkennt sie nicht"
         );
-
+        let anderswo = ordner.ordner("anderswo").join("SECRETS.txt");
         let griff = crate::heimgriff::ungelesen();
-        heimgriff::ersetzen(&griff, crate::heimgriff::Notizlage::gilt(heim.clone()));
-        let mut modell = Editormodell::neu(std::rc::Rc::clone(&griff));
+        heimgriff::ersetzen(&griff, crate::heimgriff::Notizlage::gilt(heim));
 
-        // Ohne PIN: sofort abgewiesen, kein Faden.
-        let ausgang = modell
-            .oeffnen(&dritte, None)
-            .expect("der Ausgang steht sofort fest");
-        assert!(meldung_von(&ausgang).contains("öffnet sich allein mit der PIN"));
-        assert!(!modell.laedt_noch());
-        assert!(!modell.haelt_datei());
+        for pfad in [dritte, anderswo] {
+            std::fs::write(&pfad, b"").expect("leere secrets.txt");
+            let mut modell = Editormodell::neu(std::rc::Rc::clone(&griff));
+            let ausgang = modell
+                .oeffnen(&pfad)
+                .expect("der Ausgang steht sofort fest");
+            assert!(meldung_von(&ausgang).contains("öffnet sich allein mit der PIN"));
+            assert!(!modell.laedt_noch() && !modell.haelt_datei());
 
-        // Mit PIN: die Geheimnisse, und gesichert wird allein Chiffrat.
-        assert_eq!(modell.oeffnen(&dritte, mit_pin("0417")), None);
-        assert_eq!(abwarten_mit_ableitung(&mut modell), Ladeausgang::Geoeffnet);
-        assert!(matches!(modell.schutz, Schutz::Verschluesselt { .. }));
-        assert_eq!(modell.typ(), Dateityp::Eintraege(Sonderdatei::Geheimnisse));
-        assert!(modell.haelt_geheimnisse());
-        let _ = modell.bearbeiten(format!("## Konto\n{GEHEIM}\n"));
-        assert_eq!(
-            modell.sichern(),
-            Sicherungsausgang::Gesichert(dritte.clone())
-        );
-        let platte = std::fs::read(&dritte).expect("lesen");
-        assert!(platte.starts_with(&tresor::KENNUNG));
-        assert!(!enthaelt(&platte, GEHEIM), "die Datei traegt Klartext");
-        modell.schliessen();
-
-        // Am Oeffnen vorbei: der Heimordner wird erst nach dem Start bekannt.
-        std::fs::write(&dritte, b"").expect("wieder leer");
-        let spaet = crate::heimgriff::ungelesen();
-        let mut modell = Editormodell::neu(std::rc::Rc::clone(&spaet));
-        assert_eq!(modell.oeffnen(&dritte, None), None);
-        heimgriff::ersetzen(&spaet, crate::heimgriff::Notizlage::gilt(heim.clone()));
-        let satz = meldung_von(&abwarten(&mut modell));
-        assert!(satz.contains("öffnet sich allein mit der PIN"), "{satz}");
-        assert!(!modell.haelt_datei());
-
-        let spaeter = crate::heimgriff::ungelesen();
-        let mut modell = Editormodell::neu(std::rc::Rc::clone(&spaeter));
-        assert_eq!(modell.oeffnen(&dritte, None), None);
-        assert_eq!(abwarten(&mut modell), Ladeausgang::Geoeffnet);
-        let _ = modell.bearbeiten(format!("{GEHEIM}\n"));
-        heimgriff::ersetzen(&spaeter, crate::heimgriff::Notizlage::gilt(heim));
-        let Sicherungsausgang::Gescheitert(satz) = modell.sichern() else {
-            panic!("der Klartext wurde geschrieben");
-        };
-        assert!(satz.contains("nicht im Klartext"), "{satz}");
-        assert_eq!(std::fs::metadata(&dritte).expect("stat").len(), 0);
-
-        // Gleicher Name, andere Inode: eine gewoehnliche Textdatei.
-        let anderswo = ordner.ordner("anderswo");
-        let daneben = anderswo.join("secrets.txt");
-        std::fs::write(&daneben, "kein Geheimnis\n").expect("secrets.txt anderswo");
-        let mut modell = Editormodell::neu(griff);
-        assert_eq!(modell.oeffnen(&daneben, None), None);
-        assert_eq!(abwarten(&mut modell), Ladeausgang::Geoeffnet);
-        assert!(matches!(modell.schutz, Schutz::Klartext));
-        assert!(!modell.haelt_geheimnisse());
-        let _ = modell.bearbeiten("offen und lesbar\n".to_owned());
-        assert_eq!(
-            modell.sichern(),
-            Sicherungsausgang::Gesichert(daneben.clone())
-        );
-        assert_eq!(
-            std::fs::read_to_string(&daneben).expect("lesen"),
-            "offen und lesbar\n"
-        );
-    }
-
-    /// Eine PIN fuer eine gewoehnliche Datei weist ab, statt sie im Klartext
-    /// zu oeffnen.
-    #[test]
-    fn eine_pin_fuer_eine_andere_datei_weist_ab() {
-        let ordner = Pruefordner::neu("geheim-andere");
-        let (mut modell, _, ziel) = geheimnis_modell(&ordner);
-        let ausgang = modell
-            .oeffnen(&ziel.join("notes.txt"), mit_pin("0417"))
-            .expect("der Ausgang steht sofort fest");
-        assert!(meldung_von(&ausgang).contains("keine verschlüsselte Datei"));
-        assert!(!modell.laedt_noch());
+            assert_eq!(
+                geheim_oeffnen(&mut modell, &pfad, "0417"),
+                Ladeausgang::Geoeffnet
+            );
+            assert_eq!(modell.typ(), Dateityp::Eintraege(Sonderdatei::Geheimnisse));
+            assert!(modell.haelt_geheimnisse());
+            let _ = modell.bearbeiten(format!("## Konto\n{GEHEIM}\n"));
+            assert_eq!(modell.sichern(), Sicherungsausgang::Gesichert(pfad.clone()));
+            let platte = std::fs::read(&pfad).expect("lesen");
+            assert!(platte.starts_with(&tresor::KENNUNG));
+            assert!(!enthaelt(&platte, GEHEIM), "die Datei traegt Klartext");
+        }
     }
 
     /// Nach dem Schliessen gilt die PIN nicht mehr: dieselbe Datei ohne PIN
@@ -5167,18 +5005,22 @@ mod tests {
         let ordner = Pruefordner::neu("geheim-fort");
         let (mut modell, pfad, _) = geheimnis_modell(&ordner);
         verschlossen_ablegen(&pfad, "## A\nx\n", "0417");
-        assert_eq!(modell.oeffnen(&pfad, mit_pin("0417")), None);
-        assert_eq!(abwarten_mit_ableitung(&mut modell), Ladeausgang::Geoeffnet);
+        assert_eq!(
+            geheim_oeffnen(&mut modell, &pfad, "0417"),
+            Ladeausgang::Geoeffnet
+        );
         modell.schliessen();
         assert!(matches!(
-            modell.oeffnen(&pfad, None),
+            modell.oeffnen(&pfad),
             Some(Ladeausgang::Abgewiesen(_))
         ));
 
-        assert_eq!(modell.oeffnen(&pfad, mit_pin("0417")), None);
-        assert_eq!(abwarten_mit_ableitung(&mut modell), Ladeausgang::Geoeffnet);
+        assert_eq!(
+            geheim_oeffnen(&mut modell, &pfad, "0417"),
+            Ladeausgang::Geoeffnet
+        );
         let gewoehnlich = ordner.datei("gewoehnlich.txt", "offen\n");
-        assert_eq!(modell.oeffnen(&gewoehnlich, None), None);
+        assert_eq!(modell.oeffnen(&gewoehnlich), None);
         assert_eq!(abwarten(&mut modell), Ladeausgang::Geoeffnet);
         assert!(matches!(modell.schutz, Schutz::Klartext));
         let _ = modell.bearbeiten("offen und lesbar\n".to_owned());
@@ -5236,7 +5078,7 @@ mod tests {
             .find(concat!("Ladevorgang::", "starten("))
             .expect("lesen_beginnen startet den Faden");
         assert!(frage < faden, "die Erkennung steht nach dem Fadenstart");
-        assert!(beginnen.contains(concat!("(false, None) => Leseauftrag::", "Text,")));
+        assert!(beginnen.contains(concat!("(false, _) => Leseauftrag::", "Text,")));
         assert_eq!(
             beginnen.matches(concat!("Leseauftrag::", "Text")).count(),
             1,
@@ -5255,7 +5097,7 @@ mod tests {
         );
         let oeffnen = rumpf_von(&code, concat!("pub fn oeff", "nen(&mut self"));
         assert!(oeffnen.contains(concat!(
-            "self.lesen_beginnen(pfad, mittel, Uebernahme::",
+            "self.lesen_beginnen(pfad, None, Uebernahme::",
             "MitNachfrage)"
         )));
         let neu_laden = rumpf_von(&code, concat!("pub fn neu_", "laden(&mut self"));
@@ -5267,7 +5109,10 @@ mod tests {
         );
 
         let erkennung = rumpf_von(&code, concat!("fn ist_geheimnis", "datei("));
-        assert!(erkennung.contains(concat!(".sonder", "datei_genau(pfad)")));
+        assert!(erkennung.contains(concat!("ist_geheimnis", "name(pfad)")));
+        for systemaufruf in ["sonderdatei_genau", "metadata", "canonicalize", "heimgriff"] {
+            assert!(!erkennung.contains(systemaufruf), "{systemaufruf}");
+        }
 
         let lesen = concat!("datei::", "oeffnen(");
         assert_eq!(
@@ -5280,7 +5125,7 @@ mod tests {
         // Seit dem 261016 liest `tresorweg.rs` die Datei (Schritt 5a des
         // Plans der sechs Felder), und die Probe liest es mit: dort steht
         // kein Klartextweg, und der Geheimnisauftrag erreicht ihn allein ueber
-        // `geheimnisse_laden`.
+        // `geheimnisse_neu_lesen`.
         let weg = code_vor_den_proben("krk-ui/src/tresorweg.rs");
         assert!(!weg.contains(lesen), "der Tresorweg liest nie im Klartext");
         // Verglichen ohne Leerraum, weil `rustfmt` den Ruf mit seinen vier
@@ -5297,13 +5142,13 @@ mod tests {
         );
         assert!(starten.contains(concat!(
             "geheimnisse_",
-            "laden(&fuer_faden, mittel, heim.as_ref())"
+            "neu_lesen(&fuer_faden, schluessel, notizdatei)"
         )));
         assert_eq!(
             code.matches(concat!("tresorweg::geheimnisse_", "lesen("))
                 .count(),
             1,
-            "das Modell liest secrets.txt allein in geheimnisse_laden"
+            "das Modell liest secrets.txt allein in geheimnisse_neu_lesen"
         );
     }
 
@@ -5402,7 +5247,7 @@ mod tests {
         for name in [
             concat!("pub fn sichern", "(&mut self)"),
             concat!("pub fn ueberschreiben", "(&mut self)"),
-            concat!("pub fn pinwechsel_", "einziehen(&mut self)"),
+            concat!("pub fn pinwechsel_", "einziehen(\n        &mut self"),
         ] {
             assert!(rumpf_von(&modell, name).contains(schreibruf), "{name}");
         }
@@ -5464,23 +5309,96 @@ mod tests {
     // „PIN ändern" (Schritt 5.5 des Plans der krkhome-Arbeit)
     // ---------------------------------------------------------------------
 
+    /// Ein Register im Speicher: haelt allein das Pruefstueck.
+    type Probenregister = std::rc::Rc<std::cell::RefCell<Pruefstueck>>;
+
+    /// Das Register, in dem die PIN der Probendateien schon steht, samt dem Weg
+    /// dorthin. `schreibbar` falsch weist jeden Eintrag ab.
+    fn register(schreibbar: bool) -> (Probenregister, Pinregister) {
+        let stand: Probenregister = std::rc::Rc::new(std::cell::RefCell::new(
+            Pruefstueck::aus_schluessel(&abgelegter_schluessel("0417")).expect("Pruefstueck"),
+        ));
+        let (schreibend, zurueck) = (stand.clone(), stand.clone());
+        let weg = Pinregister {
+            eintragen: Box::new(move |gehalten, neuer| {
+                if !schreibbar {
+                    return Err("kein Register".to_owned());
+                }
+                let frueher = schreibend.borrow().clone();
+                assert!(frueher.oeffnet_mit(gehalten));
+                let neu = Pruefstueck::aus_schluessel(neuer).expect("Pruefstueck");
+                *schreibend.borrow_mut() = neu.clone();
+                Ok(Pinregistereintrag { neu, frueher })
+            }),
+            zuruecknehmen: Box::new(move |eintrag| {
+                assert!(*zurueck.borrow() == eintrag.neu);
+                *zurueck.borrow_mut() = eintrag.frueher;
+            }),
+        };
+        (stand, weg)
+    }
+
     /// Holt den Ausgang des PIN-Wechsels ab, mit derselben Schranke wie
     /// [`abwarten_mit_ableitung`]: die Ableitung laeuft mit den Parametern des
     /// Codes. `schreiben` ist der Schreibweg der Naht; jede Runde, in der noch
     /// nichts geliefert ist, ruft ihn nicht.
     fn pinwechsel_abwarten(
         modell: &mut Editormodell,
+        schreiben: impl FnMut(&Path, &Chiffrat) -> io::Result<()>,
+    ) -> Pinwechselausgang {
+        pinwechsel_abwarten_mit(modell, Some(&register(true).1), schreiben)
+    }
+
+    fn pinwechsel_abwarten_mit(
+        modell: &mut Editormodell,
+        register: Option<&Pinregister>,
         mut schreiben: impl FnMut(&Path, &Chiffrat) -> io::Result<()>,
     ) -> Pinwechselausgang {
         for _ in 0..30_000 {
-            if let Some(ausgang) =
-                modell.pinwechsel_einziehen_ueber(|ziel, chiffrat| schreiben(ziel, chiffrat))
+            if let Some(ausgang) = modell
+                .pinwechsel_einziehen_ueber(register, |ziel, chiffrat| schreiben(ziel, chiffrat))
             {
                 return ausgang;
             }
             thread::sleep(std::time::Duration::from_millis(1));
         }
         panic!("der Faden der neuen PIN hat innerhalb von dreissig Sekunden nichts geliefert");
+    }
+
+    /// Das Register steht vor der Datei: laesst es sich nicht schreiben oder
+    /// gibt es keines, wird die Datei nicht angefasst, und die alte PIN gilt.
+    /// Scheitert danach die Datei, steht im Register wieder die alte.
+    #[test]
+    fn der_pin_wechsel_schreibt_erst_das_register_und_nimmt_es_notfalls_zurueck() {
+        let ordner = Pruefordner::neu("geheim-pin-register");
+        let (mut modell, pfad) = entsperrt(&ordner, "## A\nx\n");
+        let vorher = std::fs::read(&pfad).expect("lesen");
+        let (_, gesperrt) = register(false);
+        for weg in [None, Some(&gesperrt)] {
+            assert_eq!(modell.pin_aendern(pin("0417"), pin("8642")), Ok(()));
+            let ausgang = pinwechsel_abwarten_mit(&mut modell, weg, |_, _| {
+                panic!("ohne Eintrag schreibt der Wechsel keine Datei")
+            });
+            let Pinwechselausgang::Gescheitert(grund) = ausgang else {
+                panic!("erwartet war eine Abweisung");
+            };
+            assert!(grund.contains("die PIN bleibt, wie sie war"), "{grund}");
+        }
+
+        let (stand, weg) = register(true);
+        let frueher = stand.borrow().clone();
+        assert_eq!(modell.pin_aendern(pin("0417"), pin("8642")), Ok(()));
+        let ausgang = pinwechsel_abwarten_mit(&mut modell, Some(&weg), |_, _| {
+            assert!(
+                *stand.borrow() != frueher,
+                "beim Schreiben der Datei steht die neue PIN schon im Register"
+            );
+            Err(io::Error::other("Platte voll"))
+        });
+        assert!(matches!(ausgang, Pinwechselausgang::Gescheitert(_)));
+        assert!(*stand.borrow() == frueher);
+        assert_eq!(modell.eingegebenen_schluessel_nehmen(), None);
+        assert_eq!(std::fs::read(&pfad).expect("lesen"), vorher);
     }
 
     /// Der Alltagsweg des Schreibens, fuer [`pinwechsel_abwarten`].
@@ -5493,8 +5411,10 @@ mod tests {
     fn entsperrt(ordner: &Pruefordner, klartext: &str) -> (Editormodell, PathBuf) {
         let (mut modell, pfad, _) = geheimnis_modell(ordner);
         verschlossen_ablegen(&pfad, klartext, "0417");
-        assert_eq!(modell.oeffnen(&pfad, mit_pin("0417")), None);
-        assert_eq!(abwarten_mit_ableitung(&mut modell), Ladeausgang::Geoeffnet);
+        assert_eq!(
+            geheim_oeffnen(&mut modell, &pfad, "0417"),
+            Ladeausgang::Geoeffnet
+        );
         assert!(modell.pin_aenderbar());
         (modell, pfad)
     }
@@ -5669,8 +5589,10 @@ mod tests {
         let ordner = Pruefordner::neu("geheim-pin-leer");
         let (mut modell, pfad, _) = geheimnis_modell(&ordner);
         std::fs::write(&pfad, b"").expect("leere Datei");
-        assert_eq!(modell.oeffnen(&pfad, mit_pin("2468")), None);
-        assert_eq!(abwarten_mit_ableitung(&mut modell), Ladeausgang::Geoeffnet);
+        assert_eq!(
+            geheim_oeffnen(&mut modell, &pfad, "2468"),
+            Ladeausgang::Geoeffnet
+        );
 
         assert!(!modell.pin_aenderbar());
         let grund = modell
@@ -5693,8 +5615,10 @@ mod tests {
         let ordner = Pruefordner::neu("geheim-schreibgang");
         let (mut modell, pfad, _) = geheimnis_modell(&ordner);
         std::fs::write(&pfad, b"").expect("leere Datei");
-        assert_eq!(modell.oeffnen(&pfad, mit_pin("2468")), None);
-        assert_eq!(abwarten_mit_ableitung(&mut modell), Ladeausgang::Geoeffnet);
+        assert_eq!(
+            geheim_oeffnen(&mut modell, &pfad, "2468"),
+            Ladeausgang::Geoeffnet
+        );
         assert!(!modell.hat_ungesicherten_stand());
         assert_eq!(
             modell.schreibgang_gesperrt(),
@@ -5721,15 +5645,15 @@ mod tests {
         let (mut gewoehnlich, secrets, _) = geheimnis_modell(&zweiter);
         let andere = secrets.with_file_name("frei.txt");
         std::fs::write(&andere, b"x\n").expect("schreiben");
-        assert_eq!(gewoehnlich.oeffnen(&andere, None), None);
+        assert_eq!(gewoehnlich.oeffnen(&andere), None);
         assert_eq!(abwarten(&mut gewoehnlich), Ladeausgang::Geoeffnet);
         let _ = gewoehnlich.bearbeiten("y\n".to_owned());
         assert!(gewoehnlich.hat_ungesicherten_stand());
         assert_eq!(gewoehnlich.schreibgang_gesperrt(), None);
     }
 
-    /// Waehrend der Editor eine leere `secrets.txt` mit eben festgelegter PIN
-    /// noch liest (die Ableitung laeuft auf dem Faden), antwortet die Sperre
+    /// Waehrend der Gang fuer eine leere `secrets.txt` mit eben festgelegter PIN
+    /// noch arbeitet (die Ableitung laeuft auf dem Faden), antwortet die Sperre
     /// schon, obwohl der Editor bis dahin eine gewoehnliche Datei haelt; nach
     /// dem Einziehen gilt `OhneKopf`
     /// (`issues/261016-0614_*_verbinden-prueft-die-schreibgangsperre-nur-vor-dem-blatt-und-sieht-einen-laufenden-ladevorgang-des-editors-nicht.md`).
@@ -5740,7 +5664,7 @@ mod tests {
         let (mut modell, pfad, _) = geheimnis_modell(&ordner);
         let andere = pfad.with_file_name("frei.txt");
         std::fs::write(&andere, b"x\n").expect("schreiben");
-        assert_eq!(modell.oeffnen(&andere, None), None);
+        assert_eq!(modell.oeffnen(&andere), None);
         assert_eq!(
             modell.schreibgang_gesperrt(),
             None,
@@ -5750,15 +5674,18 @@ mod tests {
         assert_eq!(modell.schreibgang_gesperrt(), None);
 
         std::fs::write(&pfad, b"").expect("leere Datei");
-        assert_eq!(modell.oeffnen(&pfad, mit_pin("2468")), None);
-        assert!(modell.laedt_noch());
+        modell.geheimnisgang_setzen(true);
         assert_eq!(
             modell.schreibgang_gesperrt(),
             Some(Schreibgangsperre::Laedt),
-            "zwischen Oeffnen und Einziehen antwortet die Sperre"
+            "solange der Gang arbeitet, antwortet die Sperre"
         );
         assert!(!Schreibgangsperre::Laedt.meldung().is_empty());
-        assert_eq!(abwarten_mit_ableitung(&mut modell), Ladeausgang::Geoeffnet);
+        modell.geheimnisgang_setzen(false);
+        assert_eq!(
+            geheim_oeffnen(&mut modell, &pfad, "2468"),
+            Ladeausgang::Geoeffnet
+        );
         assert_eq!(
             modell.schreibgang_gesperrt(),
             Some(Schreibgangsperre::OhneKopf)
@@ -5770,10 +5697,7 @@ mod tests {
     /// Textmarke, sperrt den Schreibgang der Verbindungen aber nicht, auch
     /// ungesichert und zurueckgehalten nicht. Die des Notizordners beantwortet
     /// beide mit ja, auch unter einer dritten Schreibweise, die allein der
-    /// Ladefaden erkennt. Ein Wechsel der PIN aendert an beiden nichts.
-    ///
-    /// Der Ladeauftrag entsteht hier von Hand, weil [`Editormodell::oeffnen`]
-    /// eine `secrets.txt` ausserhalb noch nicht als Geheimnisse erkennt.
+    /// Arbeitsfaden erkennt. Ein Wechsel der PIN aendert an beiden nichts.
     #[test]
     fn geheimnisse_und_die_datei_des_notizordners_sind_zwei_fragen() {
         let ordner = Pruefordner::neu("geheim-zwei-fragen");
@@ -5791,29 +5715,16 @@ mod tests {
             let griff = crate::heimgriff::ungelesen();
             heimgriff::ersetzen(&griff, crate::heimgriff::Notizlage::gilt(heim.clone()));
             let mut modell = Editormodell::neu(griff);
-            let laden = |modell: &mut Editormodell| {
-                modell.ladevorgang = Some(Ladevorgang::starten(
-                    pfad.clone(),
-                    Leseauftrag::Geheimnisse(
-                        mit_pin("0417").expect("eine PIN"),
-                        Some(heim.clone()),
-                    ),
-                    Uebernahme::MitNachfrage,
-                ));
-                assert_eq!(
-                    modell.schreibgang_gesperrt(),
-                    Some(Schreibgangsperre::Laedt),
-                    "{fall}: waehrend des Lesens steht nicht fest, welche es ist"
-                );
-                abwarten_mit_ableitung(modell)
-            };
             let wenn_notizordner = |sperre| im_notizordner.then_some(sperre);
 
             // Zurueckgehalten neben einem ungesicherten Text.
-            assert_eq!(modell.oeffnen(&gewoehnlich, None), None);
+            assert_eq!(modell.oeffnen(&gewoehnlich), None);
             assert_eq!(abwarten(&mut modell), Ladeausgang::Geoeffnet);
             let _ = modell.bearbeiten("y\n".to_owned());
-            assert_eq!(laden(&mut modell), Ladeausgang::Zurueckgehalten);
+            assert_eq!(
+                geheim_oeffnen(&mut modell, pfad, "0417"),
+                Ladeausgang::Zurueckgehalten
+            );
             assert!(!modell.haelt_geheimnisse(), "{fall}");
             assert!(!modell.haelt_notizgeheimnisse(), "{fall}");
             assert_eq!(
@@ -5934,5 +5845,12 @@ mod tests {
             .find(concat!("bis_zur_grenze_", "lesen("))
             .expect("gelesen wird");
         assert!(frage < lesen);
+        let register = umschluesseln
+            .find(concat!("(register.ein", "tragen)("))
+            .expect("das Register wird geschrieben");
+        let datei = umschluesseln
+            .find(concat!("chiffrat_", "schreiben(pfad"))
+            .expect("die Datei wird geschrieben");
+        assert!(register < datei, "das Register steht vor der Datei");
     }
 }

@@ -2178,7 +2178,7 @@ fn laden(
     // mehr herunter, und die naechste Cloud-Vorschau soll nicht darauf warten.
     drop(belegung);
     let gelesen = match gelesen {
-        Ok(gelesen) => Ok(aufbereiten(gelesen, metadaten, pfad, heim, tafel)),
+        Ok(gelesen) => Ok(aufbereiten(gelesen, metadaten, pfad, tafel)),
         // Jeder der Gruende von `Lesehindernis` endet in den Metadaten, auch
         // eine Datei ueber der Grenze ihrer Leseart; welcher es war, fragt die
         // Vorschau allein fuer eine Datei, die nur in der Cloud liegt.
@@ -2262,13 +2262,7 @@ fn roh_lesen(
 /// auf die Metadaten, was keine Anzeige ergibt: eine Textdatei, die kein
 /// UTF-8 ist, also keine Textdatei im Sinne von C6, und JSON-Zeilen oder
 /// Trenntext, aus denen kein Text und keine Tabelle wird.
-fn aufbereiten(
-    gelesen: Rohlesung,
-    metadaten: Metadaten,
-    pfad: &Path,
-    heim: Option<&Heimordner>,
-    tafel: Tafel,
-) -> Inhalt {
+fn aufbereiten(gelesen: Rohlesung, metadaten: Metadaten, pfad: &Path, tafel: Tafel) -> Inhalt {
     match gelesen {
         Rohlesung::Bild(daten) => Inhalt::Bild {
             daten: Arc::new(daten),
@@ -2292,12 +2286,12 @@ fn aufbereiten(
             endzeichen,
             art,
             pfad,
-            Dateityp::von_pfad(pfad, heim),
+            Dateityp::von_pfad(pfad),
             tafel,
         )
         .unwrap_or_else(|| auf_die_metadaten(metadaten)),
         Rohlesung::Text(bytes) => match String::from_utf8(bytes) {
-            Ok(text) => text_als_inhalt(pfad, text, Dateityp::von_pfad(pfad, heim), tafel),
+            Ok(text) => text_als_inhalt(pfad, text, Dateityp::von_pfad(pfad), tafel),
             Err(_) => auf_die_metadaten(metadaten),
         },
     }
@@ -2670,17 +2664,12 @@ fn archiveintrag_laden(
                 art,
                 herkunft,
                 &anzeigename,
-                Dateityp::von_pfad(&anzeigename, None),
+                Dateityp::von_pfad(&anzeigename),
                 tafel,
             )
         }
         Leseart::Text if !voll => String::from_utf8(bytes).ok().map(|text| {
-            text_als_inhalt(
-                &anzeigename,
-                text,
-                Dateityp::von_pfad(&anzeigename, None),
-                tafel,
-            )
+            text_als_inhalt(&anzeigename, text, Dateityp::von_pfad(&anzeigename), tafel)
         }),
         Leseart::Bild | Leseart::Pdf | Leseart::Text => None,
     };
@@ -3437,7 +3426,7 @@ mod tests {
             );
             assert!(text.starts_with("// ── 1 ──\n{\n  \"a\": [\n    1,\n    {}\n  ]\n}\n"));
             assert_eq!(
-                hervorhebung::art(Some(&pfad), Dateityp::von_pfad(&pfad, None)),
+                hervorhebung::art(Some(&pfad), Dateityp::von_pfad(&pfad)),
                 Darstellungsart::Code,
                 "{name} wird eingefaerbt"
             );
@@ -3522,7 +3511,7 @@ mod tests {
             assert_eq!(modell.aktiver_pfad().as_deref(), Some(pfad.as_path()));
             assert!(modell.zeigt_dateitext(), "die Nummernspalte steht");
             assert_eq!(
-                hervorhebung::art(Some(pfad), Dateityp::von_pfad(pfad, None)),
+                hervorhebung::art(Some(pfad), Dateityp::von_pfad(pfad)),
                 Darstellungsart::Code
             );
         }
@@ -4056,8 +4045,8 @@ mod tests {
         assert_eq!(*modell.aktiver_inhalt(), Inhalt::Text(sql.to_owned()));
         assert_eq!(modell.darstellungspfad(), Some(PathBuf::from("grün.sql")));
         assert_eq!(
-            Dateityp::von_pfad(Path::new("grün.sql"), None),
-            Dateityp::von_pfad(Path::new("abfrage.sql"), None),
+            Dateityp::von_pfad(Path::new("grün.sql")),
+            Dateityp::von_pfad(Path::new("abfrage.sql")),
             "eingefaerbt wird wie jede .sql-Datei"
         );
     }
@@ -6002,7 +5991,7 @@ pfad = 'werkbank'
             frei < aufbereiten,
             "der Platz wird vor dem Aufbereiten frei"
         );
-        let aufbereiten = rumpf("\nfn aufbereiten(\n");
+        let aufbereiten = rumpf("\nfn aufbereiten(");
         for leseweg in [
             concat!("anle", "sen("),
             concat!("bis_zur_grenze_", "lesen("),

@@ -44,6 +44,7 @@ mod fenstertitel;
 #[cfg(test)]
 mod fernprobe;
 mod filteranzeige;
+mod geheimnisgang;
 mod gitmodell;
 mod heimgriff;
 mod hervorhebung;

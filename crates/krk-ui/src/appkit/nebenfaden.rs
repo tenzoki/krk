@@ -601,11 +601,7 @@ mod tests {
                 "notizordner_oeffnen",
                 "Plattenbefehl::Notizordner",
             ),
-            (
-                &editor,
-                "geheimnisgroesse_fragen_lassen",
-                "Plattenbefehl::Geheimnis",
-            ),
+            (&anwendung, "geheimnisarbeit", "Plattenbefehl::Geheimnis"),
             (&tabelle, "pfad_pruefen_lassen", "Plattenbefehl::pfadsprung"),
             (
                 &anwendung,
