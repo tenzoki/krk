@@ -1,0 +1,26 @@
+{
+  "schema": "fusion.record/v1",
+  "id": "6e5f29da-60ff-44b9-b772-3911cc6367c7",
+  "workbench_id": "c7696ae5-2068-4e85-968d-64a4d8f23845",
+  "kind": "decision",
+  "narrative": {
+    "path": "work-packages/261215-1927-jede-secrets-txt-passwortgeschuetzt-mit-einer-pin/decisions/261215-1946-wie-kommt-der-nutzer-nach-einer-vergessenen-pin-zu-einer-neuen.md"
+  },
+  "filed_by": {
+    "actor": "implementation-planner",
+    "person": "Kai Stalmann <ks@qantr.com>"
+  },
+  "references": [],
+  "provenance": {
+    "source": "created",
+    "legacy_fields": {}
+  },
+  "extensions": {},
+  "control": {
+    "state": "answered",
+    "answer_ref": "261215-1945-plan-jede-secrets-txt-hinter-einer-gemeinsamen-pin.md",
+    "implementation_ref": null,
+    "superseded_by": null,
+    "deferral": null
+  }
+}
