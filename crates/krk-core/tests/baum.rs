@@ -555,11 +555,9 @@ fn ueber_der_ablage_stehen_genau_zwei_absprachen() {
 /// Jede Prosastelle unter `ablage/`, die eine Zahl von Ablagedateien nennt,
 /// nennt die Zahl, die [`Datei::ALLE`] fuehrt.
 ///
-/// **Die Zahl selbst ist hier nicht ersetzbar, und deshalb steht sie unter
-/// einer Probe.** An etlichen Stellen des Ablagemoduls traegt die Zahl die
-/// Aussage — „sechs Ablagedateien in TOML", „Alle sechs gehen ueber
-/// `Zugang::laden`" —, und ein Zeiger auf `Datei::ALLE` naehme dem
-/// Satz seinen Inhalt. Ohne eine Probe daneben ist eine solche Zahl die zweite
+/// **Seit `protected.toml` nennt das Ablagemodul seine Gesamtzahl nicht mehr,
+/// sondern [`Datei::ALLE`], und diese Probe haelt die Stelle, die es wieder
+/// tut.** Eine solche Zahl ist die zweite
 /// Fassung einer Liste, und die zweite Fassung ist die, die veraltet: fuenf
 /// Erhebungen in Folge haben Stellen mit „vier Dateien" nachgezogen und dabei
 /// jedes Mal welche stehen lassen
@@ -569,7 +567,7 @@ fn ueber_der_ablage_stehen_genau_zwei_absprachen() {
 /// `Datei::ALLE.len()` fuer die Ablagedateien und ebenso fuer die
 /// TOML-Dateien, denn seit der krkhome-Arbeit tragen alle TOML; bis dahin
 /// zaehlte ein Filter ueber das gefallene `Datei::format` die zwei Notizzettel
-/// heraus. Eine siebte Ablagedatei laesst die Probe rot werden und nennt jede
+/// heraus. Eine weitere Ablagedatei laesst die Probe rot werden und nennt jede
 /// Stelle, die nachzuziehen ist.
 ///
 /// # Was gelesen wird
@@ -593,8 +591,7 @@ fn ueber_der_ablage_stehen_genau_zwei_absprachen() {
 ///   gewollte Ausgang, denn eine unbemerkte Ausnahme waere teurer als eine
 ///   Probe, die einmal von Hand zu lesen ist.
 /// - **Ein Zahlwort ohne Hauptwort** („Alle sechs, in fester Reihenfolge")
-///   erreicht die Probe nicht. Die Zeile darunter ist dort das Feldliteral
-///   `[Datei; 6]`, das der Uebersetzer haelt.
+///   erreicht die Probe nicht.
 #[test]
 fn keine_prosastelle_der_ablage_nennt_eine_andere_zahl_von_ablagedateien() {
     use krk_core::ablage::pfade::Datei;

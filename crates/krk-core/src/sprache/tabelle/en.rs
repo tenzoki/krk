@@ -219,6 +219,15 @@ pub(in super::super) const fn text(schluessel: Text) -> &'static str {
         Text::AblageOhneOberstenSchluessel => {
             "the file carries no top-level key at all, and KRK never writes it that way"
         }
+        Text::GeschuetztUnlesbar => {
+            "the content does not have the form in which KRK writes this file"
+        }
+        Text::GeschuetztPruefstueckBeschaedigt => {
+            "In {datei}, the item KRK uses to check the shared PIN is damaged; KRK treats it as if there were none."
+        }
+        Text::GeschuetztOrtKeinUtf8 => {
+            "{pfad} is not a valid UTF-8 sequence, and KRK does not remember this location. After “Change PIN”, the file still opens with the earlier PIN."
+        }
         Text::AblageKeinBenutzerverzeichnis => "the system names no home directory",
         Text::AtomarOhneDateinamen => "{pfad} carries no file name",
         Text::AtomarRechteNichtUebertragen => {

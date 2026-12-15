@@ -359,6 +359,15 @@ pub enum Text {
     /// `Zugang::laden`: der Befund zu einer Ablagedatei ohne obersten
     /// Schluessel.
     AblageOhneOberstenSchluessel,
+    /// `Zugang::laden`: der Befund zu einer `protected.toml`, an der der
+    /// TOML-Leser gescheitert ist. Ohne dessen Meldung, weil sie den Inhalt
+    /// zeigte.
+    GeschuetztUnlesbar,
+    /// `ablage::geschuetzt::laden`: die Datei `{datei}` steht, und ihr
+    /// Pruefstueck laesst sich nicht lesen.
+    GeschuetztPruefstueckBeschaedigt,
+    /// `ablage::geschuetzt::OrtKeinUtf8`; `{pfad}`.
+    GeschuetztOrtKeinUtf8,
     /// `Ablageort::im_benutzerverzeichnis`: der Fehlertext, wenn das System
     /// kein Benutzerverzeichnis nennt.
     AblageKeinBenutzerverzeichnis,
@@ -1911,7 +1920,7 @@ pub enum Text {
 
 impl Text {
     /// Alle Schluessel, in der Reihenfolge der Aufzaehlung.
-    pub const ALLE: [Text; 770] = [
+    pub const ALLE: [Text; 773] = [
         Text::WirkungsbereichDateifenster,
         Text::WirkungsbereichLeiste,
         Text::WirkungsbereichDateibereiche,
@@ -2047,6 +2056,9 @@ impl Text {
         Text::LesenPfadMitNullbyte,
         Text::AblageKeinGueltigesUtf8,
         Text::AblageOhneOberstenSchluessel,
+        Text::GeschuetztUnlesbar,
+        Text::GeschuetztPruefstueckBeschaedigt,
+        Text::GeschuetztOrtKeinUtf8,
         Text::AblageKeinBenutzerverzeichnis,
         Text::AtomarOhneDateinamen,
         Text::AtomarRechteNichtUebertragen,

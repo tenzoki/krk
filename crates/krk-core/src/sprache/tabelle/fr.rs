@@ -253,6 +253,15 @@ pub(in super::super) const fn text(schluessel: Text) -> &'static str {
         Text::AblageOhneOberstenSchluessel => {
             "le fichier ne contient aucune clé de premier niveau, et KRK ne l’écrit jamais ainsi"
         }
+        Text::GeschuetztUnlesbar => {
+            "le contenu n’a pas la forme dans laquelle KRK écrit ce fichier"
+        }
+        Text::GeschuetztPruefstueckBeschaedigt => {
+            "Dans {datei}, l’élément qui permet à KRK de vérifier le code PIN commun est endommagé\u{202f}; KRK fait comme s’il n’existait pas."
+        }
+        Text::GeschuetztOrtKeinUtf8 => {
+            "{pfad} n’est pas une séquence UTF-8 valide, et KRK ne retient pas cet emplacement. Après «\u{a0}Modifier le code PIN\u{a0}», le fichier s’ouvre toujours avec l’ancien code PIN."
+        }
         Text::AblageKeinBenutzerverzeichnis => "le système n’indique aucun dossier de départ",
         Text::AtomarOhneDateinamen => "{pfad} ne porte aucun nom de fichier",
         Text::AtomarRechteNichtUebertragen => {

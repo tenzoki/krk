@@ -30,7 +30,7 @@
 //! [`super::pfade`] beantwortet zwei Fragen je Ablagedatei, jede als
 //! vollstaendige Fallunterscheidung ohne Auffangzweig: Leerbefund und Ersatz.
 //! [`Vergleichsform::fuer`] ist die dritte und von derselben Bauart — eine
-//! siebte Ablagedatei haelt auch hier den Bau an. Bis zur krkhome-Arbeit stand
+//! weitere Ablagedatei haelt auch hier den Bau an. Bis zur krkhome-Arbeit stand
 //! als vierte das Format daneben; es ist mit den Notizzetteln gefallen.
 //!
 //! **Sie steht trotzdem nicht in [`super::pfade`], und das ist keine
@@ -181,7 +181,9 @@ impl Vergleichsform {
                 tisch: "funktion",
                 schluessel: "id",
             },
-            Datei::Lesezeichen | Datei::Sitzung | Datei::Merker => Vergleichsform::Nicht,
+            Datei::Lesezeichen | Datei::Sitzung | Datei::Merker | Datei::Geschuetzt => {
+                Vergleichsform::Nicht
+            }
         }
     }
 
@@ -257,7 +259,7 @@ pub enum Befund {
 /// **Drei Felder und keine Liste ueber [`Datei`].** Es gibt genau drei Leser,
 /// jeder mit eigenem Namen und eigenem Ladeweg, und ein Feld je Leser benennt
 /// sie. [`Leserurteile::ersetzt`] uebersetzt das in die Frage nach einer
-/// [`Datei`], vollstaendig und ohne Auffangzweig: eine siebte Ablagedatei haelt
+/// [`Datei`], vollstaendig und ohne Auffangzweig: eine weitere Ablagedatei haelt
 /// dort den Bau an.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Leserurteile {
@@ -297,7 +299,7 @@ impl Leserurteile {
             Datei::Belegung => self.belegung,
             Datei::Einstellungen => self.einstellungen,
             Datei::Leser => self.leseprofile,
-            Datei::Lesezeichen | Datei::Sitzung | Datei::Merker => false,
+            Datei::Lesezeichen | Datei::Sitzung | Datei::Merker | Datei::Geschuetzt => false,
         }
     }
 }
@@ -578,7 +580,8 @@ const fn eigene_eintraege_moeglich(welche: Datei) -> bool {
         | Datei::Einstellungen
         | Datei::Lesezeichen
         | Datei::Sitzung
-        | Datei::Merker => false,
+        | Datei::Merker
+        | Datei::Geschuetzt => false,
     }
 }
 
@@ -639,7 +642,7 @@ fn auslieferung(welche: Datei) -> Option<&'static toml::Table> {
         Datei::Belegung => Some(&AUSGELIEFERTE_BELEGUNG),
         Datei::Einstellungen => Some(&AUSGELIEFERTE_EINSTELLUNGEN),
         Datei::Leser => Some(&AUSGELIEFERTE_LESEPROFILE),
-        Datei::Lesezeichen | Datei::Sitzung | Datei::Merker => None,
+        Datei::Lesezeichen | Datei::Sitzung | Datei::Merker | Datei::Geschuetzt => None,
     }
 }
 
@@ -838,7 +841,7 @@ const fn preis(welche: Datei) -> Option<Text> {
         Datei::Leser => Some(Text::NeuerungenPreisLeser),
         Datei::Einstellungen => Some(Text::NeuerungenPreisEinstellungen),
         Datei::Belegung => Some(Text::NeuerungenPreisBelegung),
-        Datei::Lesezeichen | Datei::Sitzung | Datei::Merker => None,
+        Datei::Lesezeichen | Datei::Sitzung | Datei::Merker | Datei::Geschuetzt => None,
     }
 }
 

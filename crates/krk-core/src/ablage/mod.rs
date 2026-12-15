@@ -1,7 +1,7 @@
-//! Die Ablage: sechs Ablagedateien in TOML unter
+//! Die Ablage: die Ablagedateien aus [`Datei::ALLE`], alle in TOML, unter
 //! `~/Library/Application Support/KRK/`.
 //!
-//! Alle sechs gehen ueber [`Zugang::laden`] und [`Zugang::sichern`]. Bis zur
+//! Alle gehen ueber [`Zugang::laden`] und [`Zugang::sichern`]. Bis zur
 //! krkhome-Arbeit standen daneben die zwei Notizzettel der Runde 9 als nackter
 //! Text, mit einem eigenen Lade- und Schreibweg; seit die Notizen im
 //! Heimordner liegen, fasst die Ablage sie nicht mehr an, und der Kopf von
@@ -12,18 +12,18 @@
 //!
 //! ```text
 //! pfade ──> mod (Ablage ──> Zugang: laden, sichern, melden) ──> atomar
-//!                   │         ^         ^          ^            ^         ^        ^          ^
-//!                sperre       │         │          │            │         │        │          │
-//!                        lesezeichen sitzung einstellungen leseprofile merker neuerungen werkszustand
+//!                   │         ^         ^          ^            ^         ^        ^          ^           ^
+//!                sperre       │         │          │            │         │        │          │           │
+//!                        lesezeichen sitzung einstellungen leseprofile merker geschuetzt neuerungen werkszustand
 //! ```
 //!
 //! [`pfade`] loest den Ordner auf und legt ihn beim ersten Start an.
 //! [`sperre`] traegt die beiden Absprachen, die zwei gleichzeitig laufende
 //! Instanzen von KRK auseinanderhalten. [`atomar`] schreibt jede Datei ueber
 //! eine Nachbardatei und `rename`. [`sitzung`], [`lesezeichen`],
-//! [`einstellungen`], [`leseprofile`] und [`merker`] halten fuenf der sechs
-//! Inhalte; den sechsten, die Belegung aus `keymap.toml`, baut Schritt 11 und
-//! legt ihn ueber
+//! [`einstellungen`], [`leseprofile`], [`merker`] und [`geschuetzt`] halten je
+//! einen Inhalt; den uebrigen, die Belegung aus `keymap.toml`, baut Schritt 11
+//! und legt ihn ueber
 //! [`Zugang::laden`] und [`Zugang::sichern`] hier ab. Die Ablage ist deshalb
 //! ueber den Inhalt allgemein gehalten: sie kennt Pfad und Fehlerbehandlung,
 //! nicht die Felder.
@@ -40,13 +40,17 @@
 //! [`merker`] steht wiederum neben [`neuerungen`] und traegt die zweite Haelfte
 //! derselben Zusage: `reported.toml` haelt fest, fuer welche Fassung von KRK
 //! schon gemeldet ist, damit die Startzeile **einmal je Fassung** erscheint und
-//! nicht bei jedem Start. Sie ist die zuletzt hinzugekommene Ablagedatei und
-//! die einzige, die keinen Bestand des Nutzers traegt; warum der Wert nicht als
+//! nicht bei jedem Start. Sie ist die einzige
+//! Ablagedatei, die keinen Bestand des Nutzers traegt; warum der Wert nicht als
 //! Feld auf
 //! [`Sitzung`] steht, sagt der Kopf jenes Moduls. Vom 260926 bis zum 261111
 //! trug sie aus demselben Grund eine zweite Auskunft, dass F2 die alten Zettel
 //! schon nach `notes.txt` uebernommen hat; das Feld steht weiter in der Datei
 //! und wird nicht mehr gesetzt (Kopf von [`merker`]).
+//!
+//! [`geschuetzt`] traegt `protected.toml`: woran KRK die gemeinsame PIN jeder
+//! `secrets.txt` prueft und wo die Dateien liegen, die unter ihr stehen. Gelesen
+//! wird sie erst, wenn eine solche Datei aufgeht, und nicht beim Start.
 //!
 //! [`werkszustand`] haelt ebenfalls keinen eigenen Inhalt. Es setzt die von
 //! Hand gepflegten Dateien auf den Zustand eines ersten Starts zurueck,
@@ -100,7 +104,7 @@
 //! unbewachte Aussage ueber den damaligen Baum
 //! (`issues/260813-0540_*_kein-schreibweg-an-der-sperre-vorbei-ist-nicht-typgesichert-und-ungeprueft.md`).
 //!
-//! # Zwei der sechs Ablagedateien gehen nie ueber die Serialisierung
+//! # `settings.toml` und `readers.toml` gehen nie ueber die Serialisierung
 //!
 //! `settings.toml` aus Schritt 18c und, seit der Runde 16, `readers.toml` sind
 //! die von Hand gepflegten Dateien, und sie gehen als einzige **nicht** ueber
@@ -199,8 +203,8 @@
 //!
 //! - **Ein oberster Schluessel, den der Leser nicht kennt**, ist ein `Err` und
 //!   kein stiller Auslieferungszustand. Das leistet
-//!   `#[serde(deny_unknown_fields)]` an der jeweiligen Struktur, und vier der
-//!   sechs Ablagedateien tragen es: `Belegungsdatei`, `Einstellungsdatei`, seit
+//!   `#[serde(deny_unknown_fields)]` an der jeweiligen Struktur, und diese
+//!   Strukturen tragen es: `Belegungsdatei`, `Einstellungsdatei`, seit
 //!   dem 260821 [`Lesezeichenliste`] und seit der Runde 16
 //!   `leseprofil::datei::Profildatei`, ueber die `readers.toml` denselben
 //!   Ladeweg geht. **`session.toml` traegt es nicht, und das ist entschieden
@@ -213,17 +217,19 @@
 //!   eigener Datensatz. **`reported.toml` traegt es aus demselben Grund
 //!   nicht**, und dort ohne offene Frage daneben: eine spaetere Fassung von KRK
 //!   darf dem Merker ein Feld hinzufuegen, ohne dass eine fruehere ihn deshalb
-//!   verwirft und ihre Meldung ein zweites Mal zeigt.
+//!   verwirft und ihre Meldung ein zweites Mal zeigt. **`protected.toml` traegt
+//!   es ebenso nicht**: verworfen kostete sie das Pruefstueck der gemeinsamen
+//!   PIN.
 //! - **Kein einziger oberster Schluessel** heisst je nach Datei etwas anderes,
 //!   und deshalb steht die Antwort in [`pfade::Datei::leerbefund`] — einer
 //!   vollstaendigen Fallunterscheidung ohne Auffangzweig, wie
 //!   [`pfade::Datei::ersatz`] daneben. `bookmarks.toml` und `session.toml`
 //!   tragen dort [`Leerbefund::Beschaedigt`], seit der Runde 24 auch
-//!   `reported.toml`, und der Grund ist bei allen dreien derselbe: KRK schreibt
+//!   `reported.toml` und danach `protected.toml`, und der Grund ist derselbe: KRK schreibt
 //!   sie selbst und hinterlaesst sie dabei nie ohne obersten Schluessel — die
 //!   leere Liste als `eintraege = []`, die aermste Sitzung als fuenf oberste
-//!   Schluessel, der Merker als `gemeldete_fassung`. Die
-//!   drei uebrigen tragen [`Leerbefund::Vorgabe`]: `keymap.toml`,
+//!   Schluessel, der Merker als `gemeldete_fassung`, das Register als
+//!   `orte`. Die uebrigen tragen [`Leerbefund::Vorgabe`]: `keymap.toml`,
 //!   `settings.toml` und `readers.toml` pflegt der Nutzer von Hand und darf sie
 //!   leerraeumen.
 //!
@@ -270,6 +276,7 @@
 
 pub mod atomar;
 pub mod einstellungen;
+pub mod geschuetzt;
 pub mod leseprofile;
 pub mod lesezeichen;
 pub mod merker;
@@ -688,7 +695,7 @@ impl Zugang<'_> {
         self.ort.datei(welche)
     }
 
-    /// Liest eine der sechs Ablagedateien.
+    /// Liest eine der Ablagedateien aus [`Datei::ALLE`].
     ///
     /// Scheitert nie: eine fehlende, nicht lesbare oder beschaedigte Datei
     /// fuehrt zum Auslieferungszustand. Nur die letzten beiden Faelle tragen
@@ -810,7 +817,7 @@ impl Zugang<'_> {
                     ersetzung: Some(Ersetzung {
                         datei: pfad,
                         welche,
-                        grund: Grund::Beschaedigt(einzeilig(&fehler.to_string())),
+                        grund: Grund::Beschaedigt(leserbefund(welche, &fehler)),
                         beiseite,
                     }),
                 }
@@ -818,7 +825,7 @@ impl Zugang<'_> {
         }
     }
 
-    /// Schreibt eine der sechs Ablagedateien, atomar ueber
+    /// Schreibt eine der Ablagedateien aus [`Datei::ALLE`], atomar ueber
     /// [`atomar::schreiben`].
     ///
     /// **Nicht der Weg zu `settings.toml` und nicht der zu `readers.toml`.**
@@ -950,6 +957,24 @@ fn steht_noch_etwas_an(quelle: &mut impl Read) -> bool {
 /// die Meldung des Lesers samt Zeile und Spalte, die hier niemand kennt.
 fn ohne_obersten_schluessel(text: &str) -> bool {
     toml::from_str::<toml::Table>(text).is_ok_and(|dokument| dokument.is_empty())
+}
+
+/// Was die Meldung ueber eine Datei sagt, an der der Leser gescheitert ist.
+///
+/// **Der TOML-Leser zeigt in seiner Meldung die Zeile, an der er haengt, und
+/// manchmal den Wert.** Bei einer von Hand gepflegten Datei findet der Nutzer
+/// damit seinen Tippfehler. Bei `protected.toml` staende so das Pruefstueck der
+/// gemeinsamen PIN in der Statuszeile; dort steht deshalb ein fester Satz.
+fn leserbefund(welche: Datei, fehler: &toml::de::Error) -> String {
+    match welche {
+        Datei::Geschuetzt => text(Text::GeschuetztUnlesbar).to_owned(),
+        Datei::Belegung
+        | Datei::Lesezeichen
+        | Datei::Sitzung
+        | Datei::Einstellungen
+        | Datei::Leser
+        | Datei::Merker => einzeilig(&fehler.to_string()),
+    }
 }
 
 /// Presst eine mehrzeilige Fehlermeldung in eine Zeile.

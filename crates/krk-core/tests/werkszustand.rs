@@ -209,8 +209,8 @@ fn c2_5_ein_zweiter_vorgang_in_derselben_minute_ueberschreibt_nichts() {
     );
 }
 
-/// C2.6: `bookmarks.toml`, `session.toml`, `reported.toml` und eine
-/// vorhandene `*.beschaedigt` sind danach bytegleich.
+/// C2.6: `bookmarks.toml`, `session.toml`, `reported.toml`, `protected.toml` und
+/// eine vorhandene `*.beschaedigt` sind danach bytegleich.
 #[test]
 fn c2_6_die_uebrigen_ablagedateien_bleiben_bytegleich() {
     let ordner = Pruefordner::neu("werk-c2-6");
@@ -220,6 +220,7 @@ fn c2_6_die_uebrigen_ablagedateien_bleiben_bytegleich() {
             (Datei::Lesezeichen, "eintraege = []\n# L\n"),
             (Datei::Sitzung, "aktiv = 1\n# S\n"),
             (Datei::Merker, "gemeldete_fassung = \"2.1.0\"\n"),
+            (Datei::Geschuetzt, "orte = [\"/a/secrets.txt\"]\n# G\n"),
         ],
     );
     let beschaedigt = wurzel.join("bookmarks.toml.beschaedigt");
@@ -228,6 +229,7 @@ fn c2_6_die_uebrigen_ablagedateien_bleiben_bytegleich() {
         ablage.pfad(Datei::Lesezeichen),
         ablage.pfad(Datei::Sitzung),
         ablage.pfad(Datei::Merker),
+        ablage.pfad(Datei::Geschuetzt),
         beschaedigt,
     ]
     .into_iter()

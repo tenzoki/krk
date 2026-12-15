@@ -127,7 +127,7 @@ pub const HOECHSTE_NUMMER: u32 = 99;
 /// Was das Zuruecksetzen an einer Ablagedatei tut.
 ///
 /// **Vollstaendig ueber [`Datei`] und ohne Auffangzweig**, wie
-/// [`Datei::leerbefund`] und [`Datei::ersatz`]: eine siebte Ablagedatei haelt
+/// [`Datei::leerbefund`] und [`Datei::ersatz`]: eine weitere Ablagedatei haelt
 /// den Bau an [`Werkszustand::fuer`] an und erzwingt eine Einordnung.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Werkszustand {
@@ -155,7 +155,11 @@ impl Werkszustand {
             Datei::Einstellungen => Werkszustand::MitNotizordner,
             Datei::Leser => Werkszustand::Wortlaut(leseprofile::AUSLIEFERUNGSTEXT),
             Datei::Belegung => Werkszustand::Fehlt,
-            Datei::Lesezeichen | Datei::Sitzung | Datei::Merker => Werkszustand::Unberuehrt,
+            // `protected.toml` bleibt, weil mit ihr das Pruefstueck fiele und
+            // KRK die gemeinsame PIN jeder `secrets.txt` nicht mehr kennte.
+            Datei::Lesezeichen | Datei::Sitzung | Datei::Merker | Datei::Geschuetzt => {
+                Werkszustand::Unberuehrt
+            }
         }
     }
 

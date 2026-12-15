@@ -231,6 +231,13 @@ pub(in super::super) const fn text(schluessel: Text) -> &'static str {
         Text::AblageOhneOberstenSchluessel => {
             "die Datei trägt keinen einzigen obersten Schlüssel, und KRK schreibt sie nie so"
         }
+        Text::GeschuetztUnlesbar => "der Inhalt hat nicht die Form, in der KRK die Datei schreibt",
+        Text::GeschuetztPruefstueckBeschaedigt => {
+            "In {datei} ist das Prüfstück beschädigt, an dem KRK die gemeinsame PIN erkennt; KRK behandelt es, als gäbe es keines."
+        }
+        Text::GeschuetztOrtKeinUtf8 => {
+            "{pfad} ist keine gültige UTF-8-Folge, und KRK merkt sich diesen Ort nicht. Nach „PIN ändern“ öffnet die Datei weiter mit der früheren PIN."
+        }
         Text::AblageKeinBenutzerverzeichnis => "das System nennt kein Benutzerverzeichnis",
         Text::AtomarOhneDateinamen => "{pfad} trägt keinen Dateinamen",
         Text::AtomarRechteNichtUebertragen => {

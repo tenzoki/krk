@@ -32,6 +32,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use krk_core::ablage::einstellungen::{Ortswert, Schreibausgang, Schreibhindernis};
+use krk_core::ablage::geschuetzt::{self, Geschuetzt, Registerhindernis};
 use krk_core::ablage::merker::{self, LAUFENDE_FASSUNG, Merker};
 use krk_core::ablage::neuerungen::{Befund, Bestand, Leserurteile, Vergleichsform};
 use krk_core::ablage::sitzung::{SITZUNGSTAKT, Sitzungsschreiber};
@@ -43,6 +44,8 @@ use krk_core::ablage::{
     einstellungen, leseprofile, melden, neuerungen, pfade,
 };
 use krk_core::heimordner::ORDNERNAME;
+use krk_core::heimordner::gemeinsam::Pruefstueck;
+use krk_core::heimordner::tresor::{self, Parameter, Pin, SALZLAENGE};
 use krk_core::leseprofil::{Profil, Profile};
 use krk_core::tasten::belegung;
 use krk_core::text::datei::EDITORGRENZE;
@@ -56,7 +59,7 @@ use gemeinsam::{Pruefordner, profilbloecke, rechtesperre_haelt_oder_abbruch};
 // Stellvertreter
 // ---------------------------------------------------------------------------
 
-/// Laedt eine der sechs Ablagedateien so, wie der Betrieb es tut: unter der
+/// Laedt eine der Ablagedateien so, wie der Betrieb es tut: unter der
 /// Schreibsperre.
 ///
 /// Seit der Runde 7 fuehrt jeder Weg auf die Platte durch einen `Zugang`, und
@@ -73,7 +76,7 @@ where
         .expect("die Schreibsperre laesst sich nicht nehmen")
 }
 
-/// Schreibt eine der sechs Ablagedateien unter der Schreibsperre.
+/// Schreibt eine der Ablagedateien unter der Schreibsperre.
 ///
 /// Der Rueckgabewert ist der des Schreibens und nicht der des Durchgangs: die
 /// Proben pruefen ihn, und ein Fehlschlag beim Nehmen der Sperre waere ein
@@ -250,6 +253,16 @@ fn beispielmerker() -> Merker {
     }
 }
 
+/// Ein Register mit Pruefstueck und zwei Orten.
+fn beispielregister() -> Geschuetzt {
+    let mut register = Geschuetzt::default();
+    register.pruefstueck_setzen(&pruefstueck("0417"));
+    for ort in ["/Users/pruefung/krkhome/secrets.txt", STICK] {
+        register.ort_aufnehmen(Path::new(ort)).expect("UTF-8");
+    }
+    register
+}
+
 fn beispiellesezeichen() -> Lesezeichenliste {
     Lesezeichenliste::aus(vec![
         Lesezeichen::neu("Projekte", "/Users/pruefung/Projekte"),
@@ -297,6 +310,7 @@ fn der_ablageordner_liegt_unter_application_support() {
             "settings.toml",
             "readers.toml",
             "reported.toml",
+            "protected.toml",
         ]
     );
 }
@@ -447,7 +461,7 @@ pfad = 'eigenes/verzeichnis$'
 /// Bezeichner geht mit jeder neuen Ablagedatei schief, und der Rundlauf laeuft
 /// ohnehin ueber [`toml_dateien`] und nicht ueber eine Zahl.
 ///
-/// **Zwei der fuenf gehen nicht ueber [`Ablage::sichern`]**: `settings.toml`
+/// **Zwei gehen nicht ueber [`Ablage::sichern`]**: `settings.toml`
 /// und, seit der Runde 16, `readers.toml`. Beide pflegt der Nutzer von Hand,
 /// und ihr Schreibweg ist das atomare Schreiben eines Textes. Geprueft wird
 /// derselbe Rundlauf, allein die Nutzlast ist eine andere.
@@ -467,6 +481,7 @@ fn alle_toml_dateien_ueberstehen_schreiben_und_wiedereinlesen() {
     let belegung = beispielbelegung();
     let lesezeichen = beispiellesezeichen();
     let sitzung = beispielsitzung();
+    let register = beispielregister();
 
     gesichert(&ablage, Datei::Belegung, &belegung)
         .expect("keymap.toml laesst sich nicht schreiben");
@@ -475,6 +490,8 @@ fn alle_toml_dateien_ueberstehen_schreiben_und_wiedereinlesen() {
     gesichert(&ablage, Datei::Sitzung, &sitzung).expect("session.toml laesst sich nicht schreiben");
     gesichert(&ablage, Datei::Merker, &beispielmerker())
         .expect("reported.toml laesst sich nicht schreiben");
+    gesichert(&ablage, Datei::Geschuetzt, &register)
+        .expect("protected.toml laesst sich nicht schreiben");
     // **Unter einem Durchgang und nicht daneben.** `settings.toml` geht als
     // einzige nicht ueber `Zugang::sichern` — sie wird von Hand gepflegt, und
     // die Anlage schreibt einen Text und keine Serialisierung. Der Weg dorthin
@@ -510,16 +527,19 @@ fn alle_toml_dateien_ueberstehen_schreiben_und_wiedereinlesen() {
     let zurueck_lesezeichen: Geladen<Lesezeichenliste> = geladen(&ablage, Datei::Lesezeichen);
     let zurueck_sitzung: Geladen<Sitzung> = geladen(&ablage, Datei::Sitzung);
     let zurueck_merker: Geladen<Merker> = geladen(&ablage, Datei::Merker);
+    let zurueck_register: Geladen<Geschuetzt> = geladen(&ablage, Datei::Geschuetzt);
 
     assert!(!zurueck_belegung.ist_ersetzt());
     assert!(!zurueck_lesezeichen.ist_ersetzt());
     assert!(!zurueck_sitzung.ist_ersetzt());
     assert!(!zurueck_merker.ist_ersetzt());
+    assert!(!zurueck_register.ist_ersetzt());
 
     assert_eq!(zurueck_belegung.wert, belegung);
     assert_eq!(zurueck_lesezeichen.wert, lesezeichen);
     assert_eq!(zurueck_sitzung.wert, sitzung);
     assert_eq!(zurueck_merker.wert, beispielmerker());
+    assert_eq!(zurueck_register.wert, register);
 
     let zurueck_leseprofile = geladene_leseprofile(&ablage);
     assert!(
@@ -1270,6 +1290,7 @@ fn eine_kaputte_datei_fuehrt_zum_auslieferungszustand_und_zu_einer_meldung() {
     let merker = ablage
         .durchgang(merker::laden)
         .expect("die Schreibsperre laesst sich nicht nehmen");
+    let register: Geladen<Geschuetzt> = geladen(&ablage, Datei::Geschuetzt);
 
     assert_eq!(belegung.wert, BelegungStellvertreter::default());
     assert_eq!(lesezeichen.wert, Lesezeichenliste::default());
@@ -1280,6 +1301,7 @@ fn eine_kaputte_datei_fuehrt_zum_auslieferungszustand_und_zu_einer_meldung() {
     // aus, warum die zwei von Hand gepflegten Dateien hier auseinandergehen.
     assert_eq!(profile.wert.zahl(), 0);
     assert_eq!(merker.wert, Merker::default());
+    assert_eq!(register.wert, Geschuetzt::default());
 
     for (welche, ersetzung) in [
         (Datei::Belegung, belegung.ersetzung),
@@ -1288,6 +1310,7 @@ fn eine_kaputte_datei_fuehrt_zum_auslieferungszustand_und_zu_einer_meldung() {
         (Datei::Einstellungen, eingestellt.ersetzung),
         (Datei::Leser, profile.ersetzung),
         (Datei::Merker, merker.ersetzung),
+        (Datei::Geschuetzt, register.ersetzung),
     ] {
         pruefe_meldung(&ablage, welche, ersetzung, true);
 
@@ -1336,8 +1359,8 @@ fn eine_nicht_lesbare_datei_fuehrt_ebenso_zum_auslieferungszustand() {
 /// Prueft, dass eine Ersetzung gemeldet wird und die Datei benennt.
 ///
 /// **Der Satzteil ueber den Ersatz haengt an der Datei und nicht an dieser
-/// Stelle.** Fuenf der sechs bekommen den Auslieferungszustand, `readers.toml`
-/// bekommt nichts; die erwarteten Woerter stehen hier ausgeschrieben und werden
+/// Stelle.** `readers.toml` bekommt nichts, jede andere den
+/// Auslieferungszustand; die erwarteten Woerter stehen hier ausgeschrieben und werden
 /// nicht aus [`Ersatz`] geholt, damit die Probe den Wortlaut haelt und nicht
 /// den Aufruf wiederholt, den sie pruefen soll.
 fn pruefe_meldung(ablage: &Ablage, welche: Datei, ersetzung: Option<Ersetzung>, beschaedigt: bool) {
@@ -1411,6 +1434,7 @@ fn ersetzungen_der_toml_dateien(ablage: &Ablage) -> Vec<Option<Ersetzung>> {
     let merker = ablage
         .durchgang(merker::laden)
         .expect("die Schreibsperre laesst sich nicht nehmen");
+    let register: Geladen<Geschuetzt> = geladen(ablage, Datei::Geschuetzt);
     vec![
         belegung.ersetzung,
         lesezeichen.ersetzung,
@@ -1418,6 +1442,7 @@ fn ersetzungen_der_toml_dateien(ablage: &Ablage) -> Vec<Option<Ersetzung>> {
         eingestellt.ersetzung,
         profile.ersetzung,
         merker.ersetzung,
+        register.ersetzung,
     ]
 }
 
@@ -1812,13 +1837,13 @@ fn die_meldung_zu_readers_toml_verspricht_keinen_auslieferungszustand() {
         let daneben = bau(Datei::Einstellungen, beiseite).to_string();
         assert!(
             daneben.contains("und wird durch den Auslieferungszustand ersetzt"),
-            "die sechs uebrigen Dateien verlieren ihren Satzteil: {daneben}"
+            "die uebrigen Dateien verlieren ihren Satzteil: {daneben}"
         );
         assert_ne!(text, daneben);
     }
 }
 
-/// Genau eine der sechs Ablagedateien traegt [`Ersatz::Nichts`].
+/// Genau eine Ablagedatei traegt [`Ersatz::Nichts`].
 ///
 /// Die Zaehlprobe zu der Aussage, die der Doc-Kommentar von [`Datei::ersatz`]
 /// macht. Sie laeuft ueber [`Datei::ALLE`] und kann keine vergessen; eine
@@ -4753,7 +4778,7 @@ fn erhobene_neuerungen(ablage: &Ablage) -> Bestand {
 
 /// Die Ablagedateien, die ueberhaupt einen Unterschied tragen koennen.
 ///
-/// **Eine abgeleitete Frage und keine zweite Liste**: eine siebte Ablagedatei
+/// **Eine abgeleitete Frage und keine zweite Liste**: eine weitere Ablagedatei
 /// mit einer Vergleichsform steht hier von selbst, und eine von Hand gepflegte
 /// Liste koennte es nicht.
 fn verglichene_dateien() -> impl Iterator<Item = Datei> {
@@ -4764,14 +4789,14 @@ fn verglichene_dateien() -> impl Iterator<Item = Datei> {
 
 /// Die eingebettete Auslieferungsfassung einer verglichenen Ablagedatei.
 ///
-/// Vollstaendig ueber [`Datei`]: eine siebte Ablagedatei haelt auch diese Probe
+/// Vollstaendig ueber [`Datei`]: eine weitere Ablagedatei haelt auch diese Probe
 /// an, statt still an einer Datei weniger zu pruefen.
 fn auslieferungstext(welche: Datei) -> &'static str {
     match welche {
         Datei::Belegung => belegung::AUSLIEFERUNGSTEXT,
         Datei::Einstellungen => einstellungen::AUSLIEFERUNGSTEXT,
         Datei::Leser => leseprofile::AUSLIEFERUNGSTEXT,
-        Datei::Lesezeichen | Datei::Sitzung | Datei::Merker => panic!(
+        Datei::Lesezeichen | Datei::Sitzung | Datei::Merker | Datei::Geschuetzt => panic!(
             "{} wird nicht verglichen und hat keine eingebettete Auslieferungsfassung",
             welche.dateiname()
         ),
@@ -4895,7 +4920,7 @@ fn eine_nutzerdatei_die_es_nicht_gibt_liefert_keine_neuerung() {
 /// **Was der Uebersetzer hier nicht haelt.** `Vergleichsform::fuer` und die
 /// private `auslieferung` in `ablage/neuerungen.rs` sind je fuer sich
 /// vollstaendig ueber `Datei`; dass sie **dieselben** Dateien bejahen, sagt
-/// keine der beiden. Eine siebte Ablagedatei mit einer Vergleichsform, aber ohne
+/// keine der beiden. Eine weitere Ablagedatei mit einer Vergleichsform, aber ohne
 /// eingebettete Fassung liesse sich nicht vergleichen und faellt aus dem
 /// Bestand heraus, ohne dass jemand es merkt.
 #[test]
@@ -5743,9 +5768,8 @@ fn eine_namensliste_jenseits_der_kuerzungsgrenze_endet_mit_und_n_weitere() {
 // ---------------------------------------------------------------------------
 //
 // `reported.toml` traegt die Fassung, fuer die die Startzeile aus
-// `ablage::neuerungen` zuletzt gelaufen ist. Der Merker ist die zuletzt
-// hinzugekommene Ablagedatei und die zweite Haelfte der Zusage „einmal je Fassung"; die
-// Wahl gegen ein Feld auf `Sitzung` steht im Kopf von `ablage::merker`.
+// `ablage::neuerungen` zuletzt gelaufen ist. Der Merker ist die zweite
+// Haelfte der Zusage „einmal je Fassung"; die Wahl gegen ein Feld auf `Sitzung` steht im Kopf von `ablage::merker`.
 
 /// Der Merker geht unter der Schreibsperre auf die Platte und zurueck.
 fn gelesener_merker(ablage: &Ablage) -> Geladen<Merker> {
@@ -5978,4 +6002,268 @@ fn ablage_ohne_feld() -> (Pruefordner, Ablage) {
     )
     .expect("reported.toml ohne Zettelfeld");
     (ordner, ablage)
+}
+
+// ---------------------------------------------------------------------------
+// protected.toml: das Pruefstueck der gemeinsamen PIN und die Orte
+// ---------------------------------------------------------------------------
+
+const STICK: &str = "/Volumes/Stick/secrets.txt";
+
+/// Ein Pruefstueck zu dieser PIN, mit kleinen Parametern abgeleitet.
+fn pruefstueck(ziffern: &str) -> Pruefstueck {
+    let schluessel = tresor::schluessel_ableiten(
+        &Pin::aus_eingabe(ziffern).expect("vier Ziffern"),
+        &[3; SALZLAENGE],
+        Parameter::neu(64, 1, 1).expect("die kleinen Parameter sind gueltig"),
+    )
+    .expect("Ableitung");
+    Pruefstueck::aus_schluessel(&schluessel).expect("Pruefstueck")
+}
+
+/// Liest das Register unter der Schreibsperre.
+fn register(ablage: &Ablage) -> (Geschuetzt, Option<String>) {
+    ablage
+        .durchgang(geschuetzt::laden)
+        .expect("die Schreibsperre laesst sich nicht nehmen")
+        .expect("protected.toml ist nicht lesbar")
+}
+
+/// Aendert das Register unter der Schreibsperre.
+fn geaendert<T>(ablage: &Ablage, aenderung: impl FnOnce(&mut Geschuetzt) -> T) -> T {
+    ablage
+        .durchgang(|zugang| geschuetzt::aendern(zugang, aenderung))
+        .expect("die Schreibsperre laesst sich nicht nehmen")
+        .expect("protected.toml laesst sich nicht aendern")
+        .0
+}
+
+fn aufgenommen(ablage: &Ablage, ort: &str) {
+    geaendert(ablage, |register| register.ort_aufnehmen(Path::new(ort))).expect("UTF-8");
+}
+
+fn orte(register: &Geschuetzt) -> Vec<&str> {
+    register.orte().filter_map(Path::to_str).collect()
+}
+
+/// Zwei Instanzen halten je ihre eigene `Ablage` und schreiben abwechselnd;
+/// danach stehen die Orte beider da, jeder einmal, und das Pruefstueck auch.
+#[test]
+fn zwei_ablagen_verlieren_keinen_ort_und_kein_pruefstueck() {
+    let (ordner, eine) = ablage("register-zwei-ablagen");
+    let andere = Ablage::oeffnen(Ablageort::an(ordner.pfad())).expect("zweite Ablage");
+
+    aufgenommen(&eine, "/a/secrets.txt");
+    aufgenommen(&andere, "/b/secrets.txt");
+    let gemeinsames = pruefstueck("0417");
+    geaendert(&eine, |register| register.pruefstueck_setzen(&gemeinsames));
+    aufgenommen(&andere, "/a/secrets.txt");
+    aufgenommen(&eine, "/c/secrets.txt");
+    geaendert(&andere, |register| {
+        register.orte_austragen(&[PathBuf::from("/b/secrets.txt"), PathBuf::from("/nie")]);
+    });
+
+    for ablage in [&eine, &andere] {
+        let (gelesen, meldung) = register(ablage);
+        assert_eq!(orte(&gelesen), ["/a/secrets.txt", "/c/secrets.txt"]);
+        assert_eq!(gelesen.pruefstueck(), Some(gemeinsames.clone()));
+        assert_eq!(meldung, None);
+    }
+}
+
+/// Dasselbe gleichzeitig: ohne das Lesen unter der Sperre gingen Orte verloren.
+#[test]
+fn zwei_gleichzeitige_schreiber_verlieren_keinen_ort() {
+    let (ordner, ablage) = ablage("register-gleichzeitig");
+    std::thread::scope(|faeden| {
+        for faden in 0..2 {
+            let ort = Ablageort::an(ordner.pfad());
+            faeden.spawn(move || {
+                let eigene = Ablage::oeffnen(ort).expect("eigene Ablage");
+                for lauf in 0..20 {
+                    aufgenommen(&eigene, &format!("/{faden}/{lauf}/secrets.txt"));
+                }
+            });
+        }
+    });
+    assert_eq!(register(&ablage).0.orte().count(), 40);
+}
+
+/// Das Lesen legt die Datei nicht an, und eine Aenderung, die nichts aendert,
+/// schreibt sie nicht.
+#[test]
+fn ohne_aenderung_entsteht_keine_protected_toml() {
+    let (_ordner, ablage) = ablage("register-fehlt");
+    assert_eq!(register(&ablage), (Geschuetzt::default(), None));
+    geaendert(&ablage, |register| register.orte_austragen(&[]));
+    assert!(!ablage.pfad(Datei::Geschuetzt).exists());
+}
+
+/// Das eigene Pruefstueck geht zurueck, ein fremdes bleibt stehen.
+#[test]
+fn zurueckgesetzt_wird_allein_das_eigene_pruefstueck() {
+    let (_ordner, ablage) = ablage("register-zuruecksetzen");
+    let [frueher, eigenes, fremdes] = ["0417", "1111", "2222"].map(pruefstueck);
+    let stand = || register(&ablage).0.pruefstueck();
+    let zurueck = |frueher: Option<&Pruefstueck>| {
+        geaendert(&ablage, |register| {
+            register.pruefstueck_zuruecksetzen(&eigenes, frueher)
+        })
+    };
+
+    assert!(!zurueck(Some(&frueher)), "ohne Pruefstueck");
+    assert_eq!(stand(), None);
+
+    geaendert(&ablage, |register| register.pruefstueck_setzen(&eigenes));
+    assert!(zurueck(Some(&frueher)));
+    assert_eq!(stand(), Some(frueher.clone()));
+
+    geaendert(&ablage, |register| register.pruefstueck_setzen(&fremdes));
+    assert!(!zurueck(Some(&frueher)), "ein fremdes");
+    assert_eq!(stand(), Some(fremdes));
+
+    // Vor der Aenderung stand keines, und danach steht wieder keines.
+    geaendert(&ablage, |register| register.pruefstueck_setzen(&eigenes));
+    assert!(zurueck(None));
+    assert_eq!(stand(), None);
+}
+
+/// Ein beschaedigtes Pruefstueck gilt als keines und wird gemeldet. Die Orte
+/// bleiben, und wer einen aufnimmt, laesst auch den beschaedigten Text stehen.
+/// Weder Meldung noch `Debug` zeigen ihn.
+#[test]
+fn ein_beschaedigtes_pruefstueck_ist_keines_und_wird_gemeldet() {
+    let (_ordner, ablage) = ablage("register-pruefstueck-beschaedigt");
+    let beschaedigt = pruefstueck("0417").als_hex().replacen("4b", "00", 1);
+    let inhalt = format!("pruefstueck = \"{beschaedigt}\"\norte = [\"{STICK}\"]\n");
+    fs::write(ablage.pfad(Datei::Geschuetzt), &inhalt).expect("schreiben gescheitert");
+
+    let (gelesen, meldung) = register(&ablage);
+    assert_eq!(gelesen.pruefstueck(), None);
+    assert_eq!(orte(&gelesen), [STICK]);
+    let meldung = meldung.expect("ohne Meldung");
+    assert!(meldung.contains("protected.toml"), "{meldung}");
+    for text in [meldung, format!("{gelesen:?}")] {
+        assert!(!text.contains(&beschaedigt[..24]), "{text}");
+    }
+
+    aufgenommen(&ablage, "/a/secrets.txt");
+    let danach = fs::read_to_string(ablage.pfad(Datei::Geschuetzt)).expect("lesen gescheitert");
+    assert!(danach.contains(&beschaedigt), "{danach}");
+
+    geaendert(&ablage, |register| {
+        register.pruefstueck_setzen(&pruefstueck("1111"));
+    });
+    let (geheilt, meldung) = register(&ablage);
+    assert!(geheilt.pruefstueck().is_some());
+    assert_eq!(orte(&geheilt), [STICK, "/a/secrets.txt"]);
+    assert_eq!(meldung, None);
+}
+
+/// Die Meldung zu einer Datei, die der TOML-Leser abweist, traegt weder die
+/// Zeile noch den Wert, an dem er haengt: beides waere das Pruefstueck.
+#[test]
+fn keine_meldung_zu_protected_toml_zeigt_das_pruefstueck() {
+    let hex = pruefstueck("0417").als_hex();
+    for inhalt in [
+        format!("pruefstueck = \"{hex}\norte = []\n"),
+        format!("pruefstueck = {hex}\n"),
+        format!("pruefstueck = [\"{hex}\"]\n"),
+        format!("orte = \"{hex}\"\n"),
+    ] {
+        let (_ordner, ablage) = ablage("register-ohne-form");
+        fs::write(ablage.pfad(Datei::Geschuetzt), &inhalt).expect("schreiben gescheitert");
+        let (gelesen, meldung) = register(&ablage);
+        assert_eq!(gelesen, Geschuetzt::default());
+        let meldung = meldung.expect("ohne Meldung");
+        assert!(!meldung.contains(&hex[..8]), "{meldung}");
+        assert_eq!(
+            fs::read_to_string(beiseitepfad(&ablage, Datei::Geschuetzt)).expect("beiseite"),
+            inhalt
+        );
+    }
+    let mut ganz = Geschuetzt::default();
+    ganz.pruefstueck_setzen(&pruefstueck("0417"));
+    assert!(!format!("{ganz:?}").contains(&hex[..8]), "{ganz:?}");
+}
+
+/// Eine Datei, die dasteht und sich nicht lesen laesst, ist ein Hindernis und
+/// nicht der leere Bestand, und keine Aenderung laeuft gegen sie.
+#[test]
+fn eine_nicht_lesbare_protected_toml_ist_ein_hindernis() {
+    let (_ordner, ablage) = ablage("register-nicht-lesbar");
+    fs::create_dir(ablage.pfad(Datei::Geschuetzt)).expect("Ordner laesst sich nicht anlegen");
+
+    let gelesen = ablage.durchgang(geschuetzt::laden).expect("Sperre");
+    assert!(
+        matches!(&gelesen, Err(Registerhindernis::NichtLesbar(grund)) if !grund.is_empty()),
+        "{gelesen:?}"
+    );
+    let ergebnis = ablage
+        .durchgang(|zugang| {
+            geschuetzt::aendern(zugang, |_| panic!("die Aenderung laeuft trotzdem"))
+        })
+        .expect("Sperre");
+    assert!(
+        matches!(ergebnis, Err(Registerhindernis::NichtLesbar(_))),
+        "{ergebnis:?}"
+    );
+}
+
+/// Ein Pfad, der kein UTF-8 ist, wird nicht aufgenommen und gemeldet.
+#[test]
+fn ein_ort_ohne_utf_8_wird_gemeldet_und_nicht_aufgenommen() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let mut register = Geschuetzt::default();
+    let pfad = Path::new(std::ffi::OsStr::from_bytes(b"/a\xff/secrets.txt"));
+    let abgewiesen = register.ort_aufnehmen(pfad).expect_err("aufgenommen");
+    assert!(abgewiesen.meldung().contains("/secrets.txt"));
+    assert_eq!(register.orte().count(), 0);
+}
+
+/// Ein Feld aus einer spaeteren Fassung von KRK kostet weder Pruefstueck noch
+/// Orte.
+#[test]
+fn ein_unbekanntes_feld_in_protected_toml_beschaedigt_sie_nicht() {
+    let (_ordner, ablage) = ablage("register-spaetere-fassung");
+    let hex = pruefstueck("0417").als_hex();
+    fs::write(
+        ablage.pfad(Datei::Geschuetzt),
+        format!("spaeter = 1\npruefstueck = \"{hex}\"\norte = [\"{STICK}\"]\n"),
+    )
+    .expect("schreiben gescheitert");
+    let (gelesen, meldung) = register(&ablage);
+    assert_eq!(gelesen.pruefstueck().map(|p| p.als_hex()), Some(hex));
+    assert_eq!(orte(&gelesen), [STICK]);
+    assert_eq!(meldung, None);
+}
+
+/// Die Messung, an der `Leerbefund::Beschaedigt` fuer `protected.toml` haengt:
+/// auch der aermste Bestand traegt einen obersten Schluessel. Umgekehrt gilt
+/// eine leere Datei als beschaedigt.
+#[test]
+fn jede_geschriebene_protected_toml_traegt_einen_obersten_schluessel() {
+    let (_ordner, ablage) = ablage("register-oberster-schluessel");
+    gesichert(&ablage, Datei::Geschuetzt, &Geschuetzt::default()).expect("schreiben gescheitert");
+    let pfad = ablage.pfad(Datei::Geschuetzt);
+    assert_eq!(
+        fs::read_to_string(&pfad).expect("lesen gescheitert"),
+        "orte = []\n"
+    );
+    assert_eq!(register(&ablage).1, None);
+
+    fs::write(&pfad, "").expect("schreiben gescheitert");
+    assert!(register(&ablage).1.is_some(), "leer und ohne Meldung");
+}
+
+/// Die Erhebung beim Start vergleicht die Datei nicht, liest sie also auch
+/// nicht: eine beschaedigte liegt danach nicht beiseite.
+#[test]
+fn die_erhebung_beim_start_liest_protected_toml_nicht() {
+    let (_ordner, ablage) = ablage("register-start");
+    fs::write(ablage.pfad(Datei::Geschuetzt), KAPUTT).expect("schreiben gescheitert");
+    let bestand = erhobene_neuerungen(&ablage);
+    assert!(bestand.fuer(Datei::Geschuetzt).is_none());
+    assert!(!beiseitepfad(&ablage, Datei::Geschuetzt).exists());
 }

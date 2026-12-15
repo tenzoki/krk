@@ -1,11 +1,11 @@
-//! Wo die sechs Ablagedateien liegen und wie der Ordner beim ersten Start
+//! Wo die Ablagedateien aus [`Datei::ALLE`] liegen und wie der Ordner beim ersten Start
 //! entsteht.
 //!
 //! Zwei abgeleitete Fragen stehen daneben, je eine vollstaendige
 //! Fallunterscheidung ohne Auffangzweig: [`Datei::leerbefund`] sagt, was eine
 //! Datei ohne einen einzigen obersten Schluessel bedeutet, und
 //! [`Datei::ersatz`], was an die Stelle einer beschaedigten tritt. Wer eine
-//! siebte Ablagedatei aufnimmt, beantwortet beide, sonst haelt der Uebersetzer
+//! weitere Ablagedatei aufnimmt, beantwortet beide, sonst haelt der Uebersetzer
 //! ihn an.
 //!
 //! **Eine weitere je Datei beantwortete Frage steht nicht hier**, und wer nur
@@ -18,7 +18,7 @@
 //!
 //! # Ein Format
 //!
-//! Alle sechs tragen TOML und gehen ueber [`super::Zugang::laden`] und
+//! Alle tragen TOML und gehen ueber [`super::Zugang::laden`] und
 //! [`super::Zugang::sichern`]. Bis zur krkhome-Arbeit standen daneben die zwei
 //! Notizzettel der Runde 9 als nackter Text, und mit ihnen eine Aufzaehlung
 //! `Format` samt der Frage `Datei::format`, ueber die sich beide Sorten
@@ -135,7 +135,7 @@ impl Ersatz {
     }
 }
 
-/// Die sechs Ablagedateien, die KRK unter `Application Support` ablegt.
+/// Die Ablagedateien, die KRK unter `Application Support` ablegt.
 ///
 /// Eine Aufzaehlung statt loser Namen: wer alle anfassen muss, laeuft
 /// ueber [`Datei::ALLE`] und kann keine vergessen. Eine Ablagedatei, die in
@@ -178,17 +178,24 @@ pub enum Datei {
     /// als Feld einer anderen Datei; die Begruendung steht im Kopf von
     /// [`super::merker`] und der Ausschlag war die zweite Instanz.
     Merker,
+    /// `protected.toml`: das Pruefstueck der gemeinsamen PIN und die Orte der
+    /// Dateien, die unter ihr liegen, siehe [`super::geschuetzt`].
+    ///
+    /// Beim Start wird sie nicht gelesen, sondern erst, wenn eine `secrets.txt`
+    /// aufgeht.
+    Geschuetzt,
 }
 
 impl Datei {
-    /// Alle sechs, in fester Reihenfolge.
-    pub const ALLE: [Datei; 6] = [
+    /// Alle, in fester Reihenfolge.
+    pub const ALLE: [Datei; 7] = [
         Datei::Belegung,
         Datei::Lesezeichen,
         Datei::Sitzung,
         Datei::Einstellungen,
         Datei::Leser,
         Datei::Merker,
+        Datei::Geschuetzt,
     ];
 
     /// Der Dateiname unterhalb des Ablageordners.
@@ -204,6 +211,7 @@ impl Datei {
             Datei::Einstellungen => "settings.toml",
             Datei::Leser => "readers.toml",
             Datei::Merker => "reported.toml",
+            Datei::Geschuetzt => "protected.toml",
         }
     }
 
@@ -211,7 +219,7 @@ impl Datei {
     /// Schluessel kommt.
     ///
     /// Eine abgeleitete Frage neben [`Datei::ersatz`]: vollstaendig, ohne
-    /// Auffangzweig, damit eine siebte Ablagedatei den Bau anhaelt und eine
+    /// Auffangzweig, damit eine weitere Ablagedatei den Bau anhaelt und eine
     /// bewusste Einordnung erzwingt. Wer sie beantwortet, beantwortet sie **je Datei** und leitet
     /// sie nicht von einer anderen ab.
     ///
@@ -248,7 +256,11 @@ impl Datei {
     /// woertlich als Auslieferungsfassung, also kann eine Datei ohne obersten
     /// Schluessel hier kein Zeichen fuer einen Schaden sein.
     ///
-    /// **Die drei uebrigen tragen [`Leerbefund::Vorgabe`]**, und die Trennung
+    /// **`reported.toml` und `protected.toml` stehen aus demselben Grund
+    /// daneben**: beide schreibt allein KRK, und der aermste Bestand traegt bei
+    /// beiden einen obersten Schluessel, `gemeldete_fassung` und `orte`.
+    ///
+    /// **Die uebrigen tragen [`Leerbefund::Vorgabe`]**, und die Trennung
     /// folgt einem Kriterium: schreibt KRK die Datei selbst, oder pflegt der Nutzer sie von Hand?
     /// `keymap.toml`, `settings.toml` und `readers.toml` aendert der Nutzer von
     /// Hand und darf sie bis auf ihre Kommentare leerraeumen — das heisst dort
@@ -257,7 +269,9 @@ impl Datei {
     /// Moeglichkeit 2).
     pub const fn leerbefund(self) -> Leerbefund {
         match self {
-            Datei::Lesezeichen | Datei::Sitzung | Datei::Merker => Leerbefund::Beschaedigt,
+            Datei::Lesezeichen | Datei::Sitzung | Datei::Merker | Datei::Geschuetzt => {
+                Leerbefund::Beschaedigt
+            }
             Datei::Belegung | Datei::Einstellungen | Datei::Leser => Leerbefund::Vorgabe,
         }
     }
@@ -266,11 +280,11 @@ impl Datei {
     ///
     /// Die abgeleitete Frage neben [`Datei::leerbefund`], und sie steht aus
     /// demselben Grund hier: vollstaendig, ohne Auffangzweig, damit eine
-    /// siebte Ablagedatei den Bau anhaelt und eine bewusste Einordnung
+    /// weitere Ablagedatei den Bau anhaelt und eine bewusste Einordnung
     /// erzwingt.
     ///
     /// **`readers.toml` ist die eine mit [`Ersatz::Nichts`]** (C1.6 der
-    /// Runde 16). Fuer die fuenf uebrigen gibt es einen Zustand, der einspringt
+    /// Runde 16). Fuer die uebrigen gibt es einen Zustand, der einspringt
     /// — ein Vorgabewert oder die eingebettete Auslieferungsfassung —, und die
     /// Meldung darf ihn versprechen. Fuer `readers.toml`
     /// gibt es ihn nicht: eine beschaedigte Datei fuehrt dort zu gar keinem
@@ -283,7 +297,8 @@ impl Datei {
             | Datei::Lesezeichen
             | Datei::Sitzung
             | Datei::Einstellungen
-            | Datei::Merker => Ersatz::Auslieferungszustand,
+            | Datei::Merker
+            | Datei::Geschuetzt => Ersatz::Auslieferungszustand,
         }
     }
 }
@@ -361,7 +376,7 @@ pub fn gekuerzt_fuer_anzeige(pfad: &Path, benutzerverzeichnis: Option<&Path>) ->
     }
 }
 
-/// Der Ordner, in dem die sechs Ablagedateien liegen.
+/// Der Ordner, in dem die Ablagedateien aus [`Datei::ALLE`] liegen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ablageort {
     wurzel: PathBuf,
@@ -398,7 +413,7 @@ impl Ablageort {
         &self.wurzel
     }
 
-    /// Der Pfad einer der sechs Ablagedateien.
+    /// Der Pfad einer der Ablagedateien aus [`Datei::ALLE`].
     pub fn datei(&self, welche: Datei) -> PathBuf {
         self.wurzel.join(welche.dateiname())
     }
