@@ -38,7 +38,7 @@
 //! (also nicht die Zeitfelder `0x5455` und `0x5855`, ohne die KRK jeden
 //! kopierten Eintrag auf 1970 zeigte) noch das Typkennzeichen einer
 //! Verknuepfung, die danach eine gewoehnliche Datei waere (gelesen in der
-//! Quelle von `zip-8.6.0`, `ZipFile::options` und `FileOptions::normalize`).
+//! Quelle von `zip` 8.6, `ZipFile::options` und `FileOptions::normalize`).
 //! Die Saetze liest und schreibt deshalb [`Zentralsatz`] selbst, das Ende des
 //! Archivs samt ZIP64 [`ende_lesen`] und [`ende_schreiben`]; neue Eintraege
 //! packt weiter die Kiste.

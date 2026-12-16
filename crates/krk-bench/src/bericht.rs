@@ -839,7 +839,7 @@ mod tests {
         Kopf {
             zeitpunkt: "2026-08-02T18:00:00Z".to_owned(),
             hw_model: "MacBookPro15,1".to_owned(),
-            sw_vers: "macOS 15.7.7 24G720".to_owned(),
+            sw_vers: "macOS 4.12.1 24G720".to_owned(),
             bildwiederholrate: "60 Hz".to_owned(),
             startwert: "1".to_owned(),
             eintraege_laut_steckbrief: "10000".to_owned(),
@@ -855,7 +855,7 @@ mod tests {
             "hw.model",
             "MacBookPro15,1",
             "sw_vers",
-            "macOS 15.7.7",
+            "macOS 4.12.1",
             "Cache-Zustand",
             "warm",
             "Wiederholungen",

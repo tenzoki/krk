@@ -1429,7 +1429,7 @@ fn ein_rechnername_mit_musterzeichen_kommt_nicht_nach_known_hosts() {
     for gut in [
         "ssh.strato.de",
         "[::1]:2222",
-        "10.0.0.1",
+        "192.0.2.1",
         "fe80::1%en0",
         "a_b-c",
     ] {
@@ -1459,7 +1459,7 @@ fn ein_rechnername_mit_musterzeichen_kommt_nicht_nach_known_hosts() {
     for gut in [
         "ssh.strato.de",
         "[::1]:2222",
-        "10.0.0.1",
+        "192.0.2.1",
         "[example.test]:2222",
     ] {
         let konfiguration = scankonfiguration(22, None, &datei);

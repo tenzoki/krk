@@ -1015,7 +1015,7 @@ mod tests {
         ));
         for zeile in [
             "ssh: Could not resolve hostname nirgends.test: nodename nor servname provided, or not known",
-            "ssh: connect to host 10.0.0.1 port 22: Operation timed out",
+            "ssh: connect to host 192.0.2.1 port 22: Operation timed out",
             "ssh: connect to host localhost port 2: Connection refused",
         ] {
             assert!(

@@ -6258,7 +6258,7 @@ fn ein_merker_mit_anderer_fassung_heisst_melden_und_mit_derselben_nicht() {
         "derselbe Merker verlangt eine zweite Meldung"
     );
 
-    for fremde in ["0.0.1", "999.0.0"] {
+    for fremde in ["0.0.1", "994.0.0"] {
         merker_vermerken(&ablage, fremde);
         let geladen = gelesener_merker(&ablage);
         assert_eq!(geladen.wert.gemeldete_fassung, fremde);
@@ -6349,7 +6349,7 @@ fn ein_gesetzter_zettelmerker_ueberlebt_das_vermerken_der_fassung() {
         }
     );
 
-    for fassung in ["9.9.9", LAUFENDE_FASSUNG] {
+    for fassung in ["0.0.2", LAUFENDE_FASSUNG] {
         merker_vermerken(&ablage, fassung);
         let danach = gelesener_merker(&ablage);
         assert!(!danach.ist_ersetzt(), "{:?}", danach.ersetzung);
@@ -6375,7 +6375,7 @@ fn ein_gesetzter_zettelmerker_ueberlebt_das_vermerken_der_fassung() {
     let gelesen = gelesener_merker(&ohne);
     assert!(!gelesen.ist_ersetzt(), "{:?}", gelesen.ersetzung);
     assert!(!gelesen.wert.zettel_uebernommen);
-    merker_vermerken(&ohne, "9.9.9");
+    merker_vermerken(&ohne, "0.0.2");
     assert!(!gelesener_merker(&ohne).wert.zettel_uebernommen);
 }
 

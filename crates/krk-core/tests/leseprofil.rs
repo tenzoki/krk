@@ -202,10 +202,13 @@ kennzeichen = '^\.fusion-setup$'
         } => {
             assert!(ort.teile().is_empty());
             assert!(datei.is_match(".fusion-setup"));
+            // Die Fassung ist hier und weiter unten kleiner als jede kuenftige
+            // von KRK: `die_versionszahl_steht_in_keiner_quelldatei` wuerde
+            // sonst rot, sobald KRK dieselbe Zahl traegt.
             let treffer = feldmuster
-                .captures(r#"{"plugin_version":"5.3.1","setup_at":"260801"}"#)
+                .captures(r#"{"plugin_version":"0.3.1","setup_at":"260801"}"#)
                 .expect("das Feldmuster greift nicht");
-            assert_eq!(&treffer[1], "5.3.1");
+            assert_eq!(&treffer[1], "0.3.1");
         }
         anderer => panic!("die dritte Zeile traegt kein Feld: {anderer:?}"),
     }
@@ -1231,7 +1234,7 @@ fn werkbankgestalt(zweck: &str) -> Pruefordner {
     );
     ordner.datei(
         ".fusion-setup",
-        r#"{"setup_at":"260801-0900","setup_pwd":"/Users/k/krk","plugin_version":"5.3.1"}"#,
+        r#"{"setup_at":"260801-0900","setup_pwd":"/Users/k/krk","plugin_version":"0.3.1"}"#,
     );
     // Kein Text: die Bausteine, die Dateien lesen, muessen daran vorbeikommen.
     ordner.datei("README", [0xff, 0xfe, 0x00, 0x01]);
@@ -1768,7 +1771,7 @@ fn das_feld_zieht_die_erste_fanggruppe_des_ersten_treffers() {
     assert_eq!(
         werte(&zusammenfassung),
         [
-            ("Fassung", &Wert::Text("5.3.1".to_owned())),
+            ("Fassung", &Wert::Text("0.3.1".to_owned())),
             ("Projekt", &Wert::Text("krk".to_owned())),
             (
                 "Directive",
@@ -2184,7 +2187,7 @@ fn der_text_setzt_einzeilige_werte_hinter_und_mehrzeilige_unter_die_beschriftung
             Zusammenfassungszeile::neu("Eintraege".to_owned(), Wert::UeberGrenze(1)),
             Zusammenfassungszeile::neu("Spec liegt vor".to_owned(), Wert::Vorhanden(true)),
             Zusammenfassungszeile::neu("Plan liegt vor".to_owned(), Wert::Vorhanden(false)),
-            Zusammenfassungszeile::neu("Fassung".to_owned(), Wert::Text("5.3.1".to_owned())),
+            Zusammenfassungszeile::neu("Fassung".to_owned(), Wert::Text("0.3.1".to_owned())),
             Zusammenfassungszeile::neu(
                 "Directive".to_owned(),
                 Wert::Text("Erste Zeile\nzweite Zeile".to_owned()),
@@ -2205,7 +2208,7 @@ fn der_text_setzt_einzeilige_werte_hinter_und_mehrzeilige_unter_die_beschriftung
          Eintraege: mindestens 1 (Lesung bei 2000 Einträgen abgebrochen)\n\
          Spec liegt vor: ja\n\
          Plan liegt vor: nein\n\
-         Fassung: 5.3.1\n\
+         Fassung: 0.3.1\n\
          Directive:\n\
          \x20   Erste Zeile\n\
          \x20   zweite Zeile\n\
@@ -3085,7 +3088,7 @@ fn werkbankbestand(wurzel: &Path) {
     schreiben(
         wurzel,
         ".fusion-setup",
-        r#"{"setup_at":"260801-0900","setup_pwd":"/Users/k/krk","plugin_version":"5.3.1"}"#,
+        r#"{"setup_at":"260801-0900","setup_pwd":"/Users/k/krk","plugin_version":"0.3.1"}"#,
     );
 
     let circles = wurzel.join("work-packages");
@@ -4278,7 +4281,7 @@ fn die_mitgelieferten_profile_bleiben_unter_den_zahlen_ihrer_abnahmekriterien() 
         [
             Wert::Text("krk".to_owned()),
             Wert::Text("260801-0900".to_owned()),
-            Wert::Text("5.3.1".to_owned()),
+            Wert::Text("0.3.1".to_owned()),
             Wert::Zahl(3),
             Wert::Zahl(2),
             Wert::Zahl(1),
@@ -4447,7 +4450,7 @@ fn die_mitgelieferten_profile_bleiben_unter_den_zahlen_ihrer_abnahmekriterien() 
         [
             Wert::Text("krk".to_owned()),
             Wert::Text("260801-0900".to_owned()),
-            Wert::Text("5.3.1".to_owned()),
+            Wert::Text("0.3.1".to_owned()),
             Wert::Zahl(3),
             Wert::Zahl(2),
             Wert::Zahl(1),
