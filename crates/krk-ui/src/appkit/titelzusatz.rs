@@ -311,6 +311,52 @@ mod tests {
         );
     }
 
+    /// Ob `zahl` irgendwo in `text` als ganze Versionsnummer steht und nicht
+    /// als Ausschnitt einer laengeren.
+    ///
+    /// Ein Vorkommen ist ein Ausschnitt, wenn davor eine Ziffer oder eine Ziffer
+    /// mit Punkt steht oder danach eine Ziffer oder ein Punkt mit Ziffer. Ein
+    /// Punkt am Satzende und ein `v` davor machen es zu keinem.
+    fn steht_als_ganze_zahl(text: &str, zahl: &str) -> bool {
+        let endet_auf_ziffer = |teil: &str| teil.ends_with(|z: char| z.is_ascii_digit());
+        let beginnt_mit_ziffer = |teil: &str| teil.starts_with(|z: char| z.is_ascii_digit());
+        text.match_indices(zahl).any(|(stelle, _)| {
+            let davor = &text[..stelle];
+            let danach = &text[stelle + zahl.len()..];
+            !endet_auf_ziffer(davor.strip_suffix('.').unwrap_or(davor))
+                && !beginnt_mit_ziffer(danach.strip_prefix('.').unwrap_or(danach))
+        })
+    }
+
+    /// Die Regel von [`steht_als_ganze_zahl`], an jeder Grenze einzeln.
+    ///
+    /// **Jede Zahl hier beginnt mit 0 oder 90**, also mit einer, die KRK als
+    /// Version nie mehr oder nie traegt; sonst faende die Probe darunter eines
+    /// Tages diese Beispiele.
+    #[test]
+    fn nur_die_ganze_versionsnummer_ist_ein_treffer() {
+        let zahl = "0.3.1";
+        for treffer in [
+            "0.3.1",
+            "\"0.3.1\"",
+            "v0.3.1",
+            "kiste-0.3.1-neu",
+            "steht auf 0.3.1.",
+            "steht auf 0.3.1. Danach",
+            "am Ende 0.3.1",
+            "0.3.1 am Anfang",
+            "Satzende.0.3.1",
+            "erst 90.3.1 und 0.3.10, dann 0.3.1",
+        ] {
+            assert!(steht_als_ganze_zahl(treffer, zahl), "{treffer}");
+        }
+        for ausschnitt in [
+            "", "90.3.1", "0.0.3.1", "0.3.10", "0.3.1.0", "0.3.1.0.", "0.3",
+        ] {
+            assert!(!steht_als_ganze_zahl(ausschnitt, zahl), "{ausschnitt}");
+        }
+    }
+
     /// Die Versionszahl steht in keiner `.rs`-Datei unter `crates/` als
     /// Zeichenkette (C1.2).
     ///
@@ -329,17 +375,22 @@ mod tests {
     /// und nicht hingeschrieben; deshalb findet die Probe sich nicht selbst,
     /// und deshalb zieht sie mit jeder Versionsaenderung von allein mit.
     ///
-    /// **Was sie nicht unterscheiden kann:** eine Zeichenkette mit der Version
-    /// und eine beliebige andere Fundstelle derselben Ziffernfolge, etwa in
-    /// einer Messtafel. Wird sie eines Tages daran rot, ist das ein Anlass
-    /// hinzusehen und nicht einer, die Nadel zu verengen — der Baum fuehrt
-    /// heute keine solche Stelle.
+    /// **Getroffen wird allein die ganze Zahl** ([`steht_als_ganze_zahl`]).
+    /// Ein Ausschnitt einer laengeren Zahl zaehlt nicht, etwa das Ende einer
+    /// macOS-Fassung in einem Messbeleg oder der Anfang einer IP-Adresse; bis
+    /// zum 261216 zaehlte er, und der Baum fuehrt solche Stellen.
+    ///
+    /// **Was sie weiter nicht unterscheiden kann:** die Version von KRK und
+    /// eine fremde Fassung mit genau derselben ganzen Zahl, etwa die einer
+    /// Kiste in einer Belegstelle. Wird sie daran rot, ist das ein Anlass, die
+    /// Stelle im Baum zu pruefen und umzuschreiben, und keiner, die Regel ein
+    /// weiteres Mal zu verengen.
     #[test]
     fn die_versionszahl_steht_in_keiner_quelldatei() {
         let zahl = env!("CARGO_PKG_VERSION");
         let treffer: Vec<String> = quelldateien()
             .into_iter()
-            .filter(|(_, inhalt)| inhalt.contains(zahl))
+            .filter(|(_, inhalt)| steht_als_ganze_zahl(inhalt, zahl))
             .map(|(name, _)| name)
             .collect();
         assert!(
