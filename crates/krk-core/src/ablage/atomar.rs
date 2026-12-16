@@ -69,7 +69,8 @@
 //! ```text
 //!  vorbereiten, schreiben            <ziel>.neu             hoechstens ein Schreiber zugleich
 //!  vorbereiten_je_vorgang,
-//!  schreiben_je_vorgang              <ziel>.<16 hex>.neu    beliebig viele, jeder mit eigener Datei
+//!  schreiben_je_vorgang,
+//!  schreiben_in_fremdem_ordner       <ziel>.<16 hex>.neu    beliebig viele, jeder mit eigener Datei
 //! ```
 //!
 //! **Der feste Name setzt voraus, dass an einem Ziel hoechstens einer
@@ -83,17 +84,46 @@
 //! Vorgang seinen eigenen Namen ([`vorbereiten_je_vorgang`]). **Umbenannt wird
 //! dann allein, was der Vorgang selbst ganz geschrieben hat**, gleich ob der
 //! andere ein Faden, ein zweiter Prozess oder ein anderer Rechner an derselben
-//! Freigabe ist und unter welchem Pfad er die Datei kennt. Das gilt fuer
-//! `secrets.txt` (`tresorweg::Chiffrat` in `krk-ui`). Jede andere Datei, die der
-//! Editor sichert, geht weiter ueber den festen Namen, obwohl auch an ihr zwei
-//! KRK-Instanzen zugleich schreiben koennen.
+//! Freigabe ist und unter welchem Pfad er die Datei kennt. Das gilt fuer jede
+//! Datei ausserhalb des Ablageordners: `secrets.txt` (`tresorweg::Chiffrat` in
+//! `krk-ui`), jede andere Datei, die der Editor oder die Quicknote sichert
+//! (`text::datei::sichern`), und die Markdown-Ausgabe der Tastenbelegung.
+//!
+//! # Zwei Wege, weil ein Rest nicht ueberall gleich erkannt wird
+//!
+//! Ein Absturz laesst die Nachbardatei liegen, und ein spaeteres Schreiben
+//! raeumt sie ab, sobald sie aelter als [`LIEGEZEIT`] ist. Wer schreibt, waehlt
+//! den Weg danach, wem der Ordner gehoert:
+//!
+//! ```text
+//!                                 schreiben_je_vorgang    schreiben_in_fremdem_ordner
+//!  Rufer                          secrets.txt             jede andere Datei des Nutzers
+//!  <ziel>.<16 hex>.neu            abgeraeumt              abgeraeumt
+//!  <ziel>.neu (frueherer Name)    abgeraeumt              bleibt
+//!  gelesen wird der Ordner        bei jedem Schreiben,    je Ziel hoechstens einmal in LIEGEZEIT,
+//!                                 vor der Rueckkehr       auf einem eigenen Faden
+//! ```
+//!
+//! **Der feste Name bleibt neben einer beliebigen Datei stehen**, weil
+//! `notiz.txt.neu` ebenso gut eine Datei des Nutzers ist und sich am Namen nicht
+//! entscheiden laesst, welche von beiden. Den Rest einer frueheren Fassung
+//! entfernt dort der Nutzer. Neben `secrets.txt` kann er das Chiffrat einer
+//! frueheren PIN sein, und dort faellt er weiter.
+//!
+//! **Der Ordner wird nebenher gelesen**, weil der Editor auf dem Hauptfaden
+//! sichert: bei 100.000 Eintraegen kostete das Lesen auf dem internen
+//! Datentraeger je Sichern rund 50 ms neben rund 5 ms fuer das Schreiben
+//! (gemessen am 261216), und eine Freigabe antwortet langsamer.
 
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs;
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::{Mutex, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use crate::sprache::{Text, satz};
 
@@ -178,7 +208,32 @@ const NAMENSVERSUCHE: usize = 8;
 /// Die Stellen der Kennung eines Vorgangs im Namen seiner Nachbardatei.
 const KENNUNGSLAENGE: usize = 16;
 
-/// Ein Nachbarname, den kein anderer Vorgang traegt: `<ziel>.<16 hex>.neu`.
+/// Ab wie vielen Zeichen ein Zielname im eigenen Nachbarnamen gekuerzt wird.
+/// Weit unter der Grenze jedes Dateisystems und weit ueber [`KENNUNGSLAENGE`].
+const UNGEKUERZT: usize = 100;
+
+/// Der Anfang eines eigenen Nachbarnamens: der Name des Ziels, ein langer um die
+/// Zeichen gekuerzt, die die Kennung mit ihrem Punkt braucht.
+///
+/// Damit ist der eigene Name nie laenger als der feste, gleich ob ein
+/// Dateisystem Zeichen oder Bytes zaehlt. Sonst liesse sich eine Datei nicht
+/// mehr sichern, deren Name nahe an der Grenze liegt.
+fn stamm(zielname: &OsStr) -> &OsStr {
+    let Some(text) = zielname.to_str() else {
+        return zielname;
+    };
+    if text.chars().count() <= UNGEKUERZT {
+        return zielname;
+    }
+    let ende = text
+        .char_indices()
+        .nth_back(KENNUNGSLAENGE)
+        .map_or(text.len(), |(stelle, _)| stelle);
+    OsStr::new(&text[..ende])
+}
+
+/// Ein Nachbarname, den kein anderer Vorgang traegt: `<ziel>.<16 hex>.neu`, bei
+/// einem langen Namen mit seinem [`stamm`].
 ///
 /// Der Zufall kommt aus dem Anfangswert, den die Standardbibliothek fuer ihre
 /// Hashtabellen vom System holt, die Prozessnummer geht mit ein. Verlangt ist
@@ -188,29 +243,43 @@ fn nachbarpfad_je_vorgang(ziel: &Path) -> io::Result<PathBuf> {
     let mut zahl = RandomState::new().build_hasher();
     zahl.write_u32(std::process::id());
     let kennung = zahl.finish();
-    mit_endung(ziel, &format!("{kennung:016x}.{NACHBARENDUNG}"))
+    let gekuerzt = ziel.file_name().map_or_else(
+        || ziel.to_path_buf(),
+        |name| ziel.with_file_name(stamm(name)),
+    );
+    mit_endung(&gekuerzt, &format!("{kennung:016x}.{NACHBARENDUNG}"))
 }
 
-/// Ob `name` der einer Nachbardatei von `zielname` ist, mit festem oder mit
-/// eigenem Namen.
-fn ist_nachbarname(name: &OsStr, zielname: &OsStr) -> bool {
-    let Some(mitte) = name
-        .as_encoded_bytes()
-        .strip_prefix(zielname.as_encoded_bytes())
-        .and_then(|rest| rest.strip_suffix(NACHBARENDUNG.as_bytes()))
-    else {
-        return false;
+/// Welche Namen neben einem Ziel als Rest gelten, siehe den Modulkopf.
+#[derive(Clone, Copy)]
+enum Reste {
+    /// Allein `<ziel>.<16 hex>.neu`.
+    Eigene,
+    /// Daneben der feste Name `<ziel>.neu` aus frueheren Fassungen.
+    EigeneUndFester,
+}
+
+/// Ob `name` der einer Nachbardatei von `zielname` ist.
+fn ist_nachbarname(name: &OsStr, zielname: &OsStr, reste: Reste) -> bool {
+    let mitte_nach = |anfang: &OsStr| {
+        name.as_encoded_bytes()
+            .strip_prefix(anfang.as_encoded_bytes())
+            .and_then(|rest| rest.strip_suffix(NACHBARENDUNG.as_bytes()))
     };
-    match mitte {
-        b"." => true,
-        [b'.', kennung @ .., b'.'] => {
+    let fester = match reste {
+        Reste::Eigene => false,
+        Reste::EigeneUndFester => mitte_nach(zielname) == Some(b"."),
+    };
+    let eigener = match mitte_nach(stamm(zielname)) {
+        Some([b'.', kennung @ .., b'.']) => {
             kennung.len() == KENNUNGSLAENGE
                 && kennung
                     .iter()
                     .all(|zeichen| matches!(zeichen, b'0'..=b'9' | b'a'..=b'f'))
         }
         _ => false,
-    }
+    };
+    fester || eigener
 }
 
 /// Entfernt die Nachbardateien eines Ziels, die ein Absturz hinterlassen hat:
@@ -220,7 +289,7 @@ fn ist_nachbarname(name: &OsStr, zielname: &OsStr) -> bool {
 /// noch lebt, und auf einer Freigabe kann er auf einem anderen Rechner sein.
 /// Jeder Fehler faellt weg: ein liegender Rest kostet Platz, das Ziel steht schon
 /// fertig da.
-fn liegengebliebene_abraeumen(ziel: &Path) {
+fn liegengebliebene_abraeumen(ziel: &Path, reste: Reste) {
     let (Some(ordner), Some(zielname)) = (ziel.parent(), ziel.file_name()) else {
         return;
     };
@@ -233,7 +302,7 @@ fn liegengebliebene_abraeumen(ziel: &Path) {
         return;
     };
     for eintrag in eintraege.flatten() {
-        if !ist_nachbarname(&eintrag.file_name(), zielname) {
+        if !ist_nachbarname(&eintrag.file_name(), zielname, reste) {
             continue;
         }
         // `DirEntry::metadata` folgt keiner Verknuepfung.
@@ -249,6 +318,48 @@ fn liegengebliebene_abraeumen(ziel: &Path) {
             let _ = fs::remove_file(eintrag.path());
         }
     }
+}
+
+/// Neben welchen Zielen dieser Prozess wann zuletzt nach Resten gesehen hat.
+static NACHGESEHEN: Mutex<Option<HashMap<PathBuf, Instant>>> = Mutex::new(None);
+
+/// Ob neben `ziel` wieder nach Resten zu sehen ist, und merkt es vor.
+///
+/// Ein Rest ist erst nach [`LIEGEZEIT`] einer; oefter nachzusehen faende allein,
+/// was seit dem letzten Mal alt geworden ist. Nach [`LIEGEZEIT`] faellt ein
+/// Eintrag wieder heraus, und der Bestand waechst nicht ueber die Dateien einer
+/// Stunde hinaus. Ein Rest, der beim ersten Nachsehen noch zu jung war, kommt so
+/// auch in einem lange laufenden Prozess weg.
+fn nachsehen_faellig(stand: &mut HashMap<PathBuf, Instant>, ziel: &Path, jetzt: Instant) -> bool {
+    stand.retain(|_, zuletzt| jetzt.saturating_duration_since(*zuletzt) <= LIEGEZEIT);
+    if stand.contains_key(ziel) {
+        return false;
+    }
+    stand.insert(ziel.to_path_buf(), jetzt);
+    true
+}
+
+/// [`liegengebliebene_abraeumen`] auf einem eigenen Faden, wenn es faellig ist,
+/// allein fuer die eigenen Namen.
+///
+/// Niemand wartet auf den Faden. Endet der Prozess vorher oder laesst er sich
+/// nicht starten, bleibt der Rest bis zu einem spaeteren Schreiben liegen.
+fn nebenher_abraeumen(ziel: &Path) {
+    let faellig = nachsehen_faellig(
+        NACHGESEHEN
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_or_insert_default(),
+        ziel,
+        Instant::now(),
+    );
+    if !faellig {
+        return;
+    }
+    let ziel = ziel.to_path_buf();
+    let _ = thread::Builder::new()
+        .name("krk-abraeumen".to_owned())
+        .spawn(move || liegengebliebene_abraeumen(&ziel, Reste::Eigene));
 }
 
 /// Haengt eine Endung an den Dateinamen eines Ziels.
@@ -447,7 +558,7 @@ pub fn schreiben(ziel: &Path, quelle: &mut impl Read) -> io::Result<()> {
 ///
 /// **Entfernt wird hier nichts**: eine Datei, die ein Absturz hinterlassen hat,
 /// steht unter ihrem eigenen Namen nicht im Weg. Abgeraeumt wird sie in
-/// [`schreiben_je_vorgang`].
+/// [`schreiben_je_vorgang`] und [`schreiben_in_fremdem_ordner`].
 pub fn vorbereiten_je_vorgang(ziel: &Path, quelle: &mut impl Read) -> io::Result<Nachbardatei> {
     let mut versuch = 1;
     loop {
@@ -470,8 +581,48 @@ pub fn vorbereiten_je_vorgang(ziel: &Path, quelle: &mut impl Read) -> io::Result
 /// Danach raeumt es ab, was ein Absturz neben dem Ziel hinterlassen hat, sobald
 /// es aelter als [`LIEGEZEIT`] ist. Danach und nicht davor, weil der Rufer
 /// womoeglich eben geprueft hat, dass das Ziel noch das gelesene ist.
+///
+/// **Der Weg fuer `secrets.txt`**: abgeraeumt wird vor der Rueckkehr und auch
+/// unter dem frueheren festen Namen. Fuer jede andere Datei steht
+/// [`schreiben_in_fremdem_ordner`]; den Unterschied sagt der Modulkopf.
 pub fn schreiben_je_vorgang(ziel: &Path, quelle: &mut impl Read) -> io::Result<()> {
     vorbereiten_je_vorgang(ziel, quelle)?.umbenennen()?;
-    liegengebliebene_abraeumen(ziel);
+    liegengebliebene_abraeumen(ziel, Reste::EigeneUndFester);
     Ok(())
+}
+
+/// [`schreiben_je_vorgang`] fuer eine beliebige Datei des Nutzers in einem
+/// beliebigen Ordner.
+///
+/// Geschrieben wird genauso. Das Abraeumen haelt den Rufer nicht auf
+/// ([`nebenher_abraeumen`]) und laesst `<ziel>.neu` stehen; beide Gruende nennt
+/// der Modulkopf.
+pub fn schreiben_in_fremdem_ordner(ziel: &Path, quelle: &mut impl Read) -> io::Result<()> {
+    vorbereiten_je_vorgang(ziel, quelle)?.umbenennen()?;
+    nebenher_abraeumen(ziel);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Nachgesehen wird je Ziel hoechstens einmal in [`LIEGEZEIT`], und danach
+    /// wieder.
+    #[test]
+    fn nachgesehen_wird_je_ziel_einmal_in_der_liegezeit() {
+        let mut stand = HashMap::new();
+        let beginn = Instant::now();
+        let (a, b) = (Path::new("/x/a.txt"), Path::new("/x/b.txt"));
+        assert!(nachsehen_faellig(&mut stand, a, beginn));
+        assert!(!nachsehen_faellig(&mut stand, a, beginn));
+        assert!(nachsehen_faellig(&mut stand, b, beginn + LIEGEZEIT));
+        assert!(!nachsehen_faellig(&mut stand, a, beginn + LIEGEZEIT));
+        let spaeter = beginn + LIEGEZEIT + Duration::from_secs(1);
+        assert!(nachsehen_faellig(&mut stand, a, spaeter));
+        assert!(!nachsehen_faellig(&mut stand, b, spaeter));
+        // Beide Vormerkungen sind abgelaufen, also bleibt allein die neue.
+        assert!(nachsehen_faellig(&mut stand, a, spaeter + 2 * LIEGEZEIT));
+        assert_eq!(stand.len(), 1);
+    }
 }

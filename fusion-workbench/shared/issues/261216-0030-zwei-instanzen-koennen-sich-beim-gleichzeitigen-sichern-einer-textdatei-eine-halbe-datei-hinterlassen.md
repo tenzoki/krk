@@ -9,3 +9,5 @@ Jede Datei, die der Editor sichert, außer `secrets.txt`, geht über die Nachbar
 **Bestand:** Der Mangel besteht schon in 5.2.1 und kommt nicht aus der Arbeit an `secrets.txt`.
 
 **Abnahme:** Der Schreibweg des Editors benutzt für jede Datei `atomar::schreiben_je_vorgang` oder eine gleichwertige Trennung der Schreiber, und eine Probe mit zwei Schreibern an einer gewöhnlichen Textdatei ist am alten Stand rot und danach grün. Die Dateien des Ablageordners stehen unter der Schreibsperre und brauchen es nicht.
+
+**Behoben:** `datei::sichern` und die Ausgabe der Tastenbelegung schreiben über `atomar::schreiben_in_fremdem_ordner`, jeder Vorgang mit eigener Nachbardatei. Die Probe `ein_mitten_im_sichern_gestorbener_bringt_keine_halbe_textdatei_an_das_ziel` ist am alten Stand rot und am neuen grün. Ein Rest `<name>.neu` einer früheren Fassung bleibt neben einer Textdatei liegen.

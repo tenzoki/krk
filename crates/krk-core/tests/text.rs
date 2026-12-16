@@ -332,8 +332,13 @@ fn die_drei_abweichungen_verschwinden_beim_lesen_und_kommen_nicht_zurueck() {
     );
 
     // Und die Nachbardatei aus `ablage::atomar` liegt nicht herum.
-    assert!(
-        !pfad.with_file_name("windows.txt.neu").exists(),
+    let namen: Vec<_> = fs::read_dir(ordner.pfad())
+        .expect("der Pruefordner laesst sich nicht lesen")
+        .map(|eintrag| eintrag.expect("Eintrag").file_name())
+        .collect();
+    assert_eq!(
+        namen,
+        ["windows.txt"],
         "die Nachbardatei ist liegengeblieben"
     );
 }

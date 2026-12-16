@@ -1365,11 +1365,16 @@ pub fn in_dateiform(stand: &str, form: Dateiform) -> Cow<'_, str> {
 
 /// Schreibt den Stand des Editors in die Datei.
 ///
-/// Geschrieben wird ueber [`crate::ablage::atomar`], denselben Weg, den jede
-/// Ablagedatei aus [`crate::ablage::pfade::Datei::ALLE`] nimmt: erst
-/// vollstaendig in eine Nachbardatei, dann
-/// `rename`. Ein Absturz mittendrin laesst die alte Datei stehen, wie sie war,
-/// und ein zweiter Schreibweg im Programm entsteht nicht.
+/// Geschrieben wird ueber [`crate::ablage::atomar`]: erst vollstaendig in eine
+/// Nachbardatei, dann `rename`. Ein Absturz mittendrin laesst die alte Datei
+/// stehen, wie sie war.
+///
+/// **Jedes Sichern hat seine eigene Nachbardatei**
+/// ([`crate::ablage::atomar::schreiben_in_fremdem_ordner`]), anders als eine
+/// Ablagedatei: an einer Datei des Nutzers haelt KRK keine Sperre, und zwei
+/// Instanzen koennen sie zugleich sichern. Am Ziel steht dann immer eine ganze
+/// Datei, die des letzten. Was ein Absturz neben ihr hinterlaesst, raeumt ein
+/// spaeteres Sichern nebenher ab, ohne den Rufer aufzuhalten.
 ///
 /// Eine Bytefolgenmarke und andere Zeilenenden als `\n` schreibt diese Stelle
 /// allein, wenn `form` sie verlangt ([`in_dateiform`]); mit
@@ -1379,5 +1384,5 @@ pub fn in_dateiform(stand: &str, form: Dateiform) -> Cow<'_, str> {
 /// Stand traegt dort keine Marke, weil [`einlesen`] sie abgeschnitten hat.
 pub fn sichern(ziel: &Path, stand: &str, form: Dateiform) -> io::Result<()> {
     let bytes = in_dateiform(stand, form);
-    crate::ablage::atomar::schreiben(ziel, &mut bytes.as_bytes())
+    crate::ablage::atomar::schreiben_in_fremdem_ordner(ziel, &mut bytes.as_bytes())
 }

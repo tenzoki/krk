@@ -48,7 +48,7 @@ use krk_core::heimordner::gemeinsam::Pruefstueck;
 use krk_core::heimordner::tresor::{self, Parameter, Pin, SALZLAENGE};
 use krk_core::leseprofil::{Profil, Profile};
 use krk_core::tasten::belegung;
-use krk_core::text::datei::EDITORGRENZE;
+use krk_core::text::datei::{self, Dateiform, EDITORGRENZE, Zeilenenden};
 use krk_core::verzeichnis::sys::{self, Sperrversuch};
 use krk_core::verzeichnis::{Richtung, Schluessel, Sortierung};
 
@@ -3339,15 +3339,25 @@ const AUFTRAG_SCHREIBER: &str = "KRK_PROBE_SCHREIBER";
 /// Wie viele Bytes ein Schreiber hinlegt, alle gleich.
 const SCHREIBMENGE: usize = 300_000;
 
-/// Zwei Prozesse, also zwei KRK-Instanzen, sichern dieselbe Datei um die Wette:
-/// jeder Vorgang gelingt, und wer dazwischen liest, sieht eine ganze.
+/// Zwei Prozesse, also zwei KRK-Instanzen, sichern dieselbe `secrets.txt` um die
+/// Wette: jeder Vorgang gelingt, und wer dazwischen liest, sieht eine ganze.
 #[test]
 fn zwei_prozesse_hinterlassen_nie_eine_halbe_datei() {
+    zwei_kinder_um_die_wette("secrets.txt", "kind_schreibt_je_vorgang");
+}
+
+/// Dasselbe fuer eine gewoehnliche Textdatei auf dem Weg, den der Editor und die
+/// Quicknote nehmen, also ueber `datei::sichern`.
+#[test]
+fn zwei_prozesse_sichern_eine_textdatei_und_hinterlassen_nie_eine_halbe() {
+    zwei_kinder_um_die_wette("notiz.txt", "kind_sichert_eine_textdatei");
+}
+
+fn zwei_kinder_um_die_wette(dateiname: &str, kindname: &str) {
     let ordner = Pruefordner::neu("zwei-prozesse");
-    let ziel = ordner.pfad().join("secrets.txt");
+    let ziel = ordner.pfad().join(dateiname);
     fs::write(&ziel, vec![b'x'; SCHREIBMENGE]).expect("schreiben gescheitert");
-    let mut kinder =
-        [(); 2].map(|()| kind_starten("kind_schreibt_je_vorgang", AUFTRAG_SCHREIBER, &ziel));
+    let mut kinder = [(); 2].map(|()| kind_starten(kindname, AUFTRAG_SCHREIBER, &ziel));
     let mut gesehen = std::collections::BTreeSet::new();
     let ganze = |gesehen: &mut std::collections::BTreeSet<u8>| {
         let bytes = fs::read(&ziel).expect("lesen gescheitert");
@@ -3372,7 +3382,7 @@ fn zwei_prozesse_hinterlassen_nie_eine_halbe_datei() {
         );
     }
     assert!(gesehen.len() > 1, "die Probe hat keinen Schreiber gesehen");
-    assert_eq!(dateinamen(ordner.pfad()), ["secrets.txt"]);
+    assert_eq!(dateinamen(ordner.pfad()), [dateiname]);
 }
 
 #[test]
@@ -3386,6 +3396,198 @@ fn kind_schreibt_je_vorgang() {
     for _ in 0..60 {
         atomar::schreiben_je_vorgang(Path::new(&ziel), &mut inhalt.as_slice())
             .expect("schreiben gescheitert");
+    }
+}
+
+/// Die Form, in der `datei::sichern` den Stand Byte fuer Byte schreibt.
+const WIE_GELESEN: Dateiform = Dateiform {
+    marke: false,
+    zeilenenden: Zeilenenden::WieGelesen,
+};
+
+#[test]
+#[ignore = "Kindprobe, vom Elternteil ueber KRK_PROBE_SCHREIBER gestartet"]
+fn kind_sichert_eine_textdatei() {
+    let Some(ziel) = std::env::var_os(AUFTRAG_SCHREIBER) else {
+        return;
+    };
+    let zeichen = char::from(b'a' + u8::try_from(std::process::id() % 26).expect("passt"));
+    let stand = zeichen.to_string().repeat(SCHREIBMENGE);
+    for _ in 0..60 {
+        datei::sichern(Path::new(&ziel), &stand, WIE_GELESEN).expect("sichern gescheitert");
+    }
+}
+
+/// Wie viele Bytes der angehaltene Schreiber hinlegt: so viele, dass er sich
+/// zwischen Schreiben und Umbenennen antreffen laesst, und unter der Grenze des
+/// Editors.
+const GROSSE_MENGE: u64 = 15_000_000;
+
+#[test]
+#[ignore = "Kindprobe, vom Elternteil ueber KRK_PROBE_SCHREIBER gestartet"]
+fn kind_sichert_einmal_viel() {
+    let Some(ziel) = std::env::var_os(AUFTRAG_SCHREIBER) else {
+        return;
+    };
+    let stand = "a".repeat(usize::try_from(GROSSE_MENGE).expect("passt"));
+    datei::sichern(Path::new(&ziel), &stand, WIE_GELESEN).expect("sichern gescheitert");
+}
+
+/// Schickt einem Kind ein Signal.
+fn signal_schicken(signal: &str, kind: &std::process::Child) {
+    let _ = Command::new("/bin/kill")
+        .args([signal, &kind.id().to_string()])
+        .status()
+        .expect("kill startet");
+}
+
+/// Der Schaden selbst: der eine Schreiber ist mit seiner Nachbardatei fertig und
+/// noch vor dem Umbenennen, der andere stirbt mitten in seiner, und der erste
+/// benennt um. Am Ziel steht dann die ganze Datei des ersten; mit einem
+/// gemeinsamen Nachbarnamen stuende dort auf Dauer die halbe des zweiten.
+///
+/// Beide sind eigene Prozesse, weil `datei::sichern` keine Naht zwischen
+/// Schreiben und Umbenennen hat. Den ersten haelt `SIGSTOP` an, sobald seine
+/// Nachbardatei die volle Laenge hat. Den zweiten toetet `SIGXFSZ` an seiner
+/// Grenze fuer die Dateigroesse. Beides kann danebengehen, weil der erste
+/// schneller ist oder der schreibende Faden des zweiten seine halbe Datei noch
+/// wegraeumt, bevor das Signal wirkt; dann gilt ein neuer Versuch.
+#[test]
+fn ein_mitten_im_sichern_gestorbener_bringt_keine_halbe_textdatei_an_das_ziel() {
+    for _ in 0..50 {
+        let ordner = Pruefordner::neu("gestorbener-schreiber");
+        let ziel = ordner.pfad().join("notiz.txt");
+        fs::write(&ziel, "alt").expect("schreiben gescheitert");
+        let daneben_liegt = |trifft: &dyn Fn(u64) -> bool| {
+            fs::read_dir(ordner.pfad())
+                .expect("lesen gescheitert")
+                .flatten()
+                .filter(|eintrag| eintrag.path() != ziel)
+                .any(|eintrag| {
+                    eintrag
+                        .metadata()
+                        .is_ok_and(|angaben| trifft(angaben.len()))
+                })
+        };
+        let ganz = |laenge: u64| laenge == GROSSE_MENGE;
+        let halb = |laenge: u64| laenge > 0 && laenge < GROSSE_MENGE;
+
+        let mut erster = kind_starten("kind_sichert_einmal_viel", AUFTRAG_SCHREIBER, &ziel);
+        while !daneben_liegt(&ganz) && erster.try_wait().expect("warten").is_none() {}
+        signal_schicken("-STOP", &erster);
+        // Ein Systemaufruf laeuft noch zu Ende, bevor der Prozess steht.
+        std::thread::sleep(Duration::from_millis(50));
+        let steht = daneben_liegt(&ganz)
+            && (0..200).any(|_| {
+                let zweiter = Command::new("/bin/sh")
+                    .args(["-c", "ulimit -f 2000; exec \"$0\" \"$@\""])
+                    .arg(std::env::current_exe().expect("die Testdatei kennt ihren Pfad"))
+                    .args(["--exact", "--ignored", "kind_sichert_einmal_viel"])
+                    .env(AUFTRAG_SCHREIBER, &ziel)
+                    .output()
+                    .expect("der zweite startet");
+                assert!(!zweiter.status.success(), "der zweite ist nicht gestorben");
+                daneben_liegt(&halb)
+            });
+        signal_schicken("-CONT", &erster);
+        let erster = erster.wait().expect("warten");
+        if !steht {
+            continue;
+        }
+        assert_eq!(
+            fs::metadata(&ziel).expect("lesen gescheitert").len(),
+            GROSSE_MENGE,
+            "am Ziel steht nicht die ganze Datei des ersten"
+        );
+        assert!(erster.success(), "das Sichern des ersten ist gescheitert");
+        return;
+    }
+    panic!("das Anhalten hat nie getroffen, die Probe hat nichts geprueft");
+}
+
+/// Neben einer beliebigen Textdatei faellt allein der Rest mit eigenem Namen,
+/// und `<name>.neu` bleibt, gleich wie alt: das kann eine Datei des Nutzers sein.
+///
+/// Nachgesehen wird nebenher und je Datei hoechstens einmal in der Liegezeit.
+/// Der zweite Rest bleibt deshalb nach dem zweiten Sichern stehen; laese jedes
+/// Sichern den Ordner vor der Rueckkehr, waere er fort.
+#[test]
+fn neben_einer_textdatei_faellt_allein_der_eigene_rest() {
+    let ordner = Pruefordner::neu("nachbar-text");
+    let ziel = ordner.pfad().join("notiz.txt");
+    let vergangen = std::time::SystemTime::now() - atomar::LIEGEZEIT - Duration::from_secs(60);
+    let anlegen = |name: &str, alt: bool| {
+        let datei = fs::File::create(ordner.pfad().join(name)).expect("anlegen gescheitert");
+        if alt {
+            datei.set_modified(vergangen).expect("Zeit");
+        }
+    };
+    anlegen("notiz.txt.0123456789abcdef.neu", true);
+    anlegen("notiz.txt.00000000000000ff.neu", false);
+    anlegen("notiz.txt.neu", true);
+    anlegen("andere.txt.0123456789abcdef.neu", true);
+
+    datei::sichern(&ziel, "eins", WIE_GELESEN).expect("sichern gescheitert");
+
+    let rest = ordner.pfad().join("notiz.txt.0123456789abcdef.neu");
+    let frist = std::time::Instant::now() + Duration::from_secs(20);
+    while rest.exists() {
+        assert!(std::time::Instant::now() < frist, "der Rest bleibt liegen");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    anlegen("notiz.txt.fedcba9876543210.neu", true);
+    datei::sichern(&ziel, "zwei", WIE_GELESEN).expect("sichern gescheitert");
+    assert_eq!(
+        dateinamen(ordner.pfad()),
+        [
+            "andere.txt.0123456789abcdef.neu",
+            "notiz.txt",
+            "notiz.txt.00000000000000ff.neu",
+            "notiz.txt.fedcba9876543210.neu",
+            "notiz.txt.neu",
+        ]
+    );
+}
+
+/// Das Sichern einer Textdatei erhaelt ihre Rechte, und ein `444`-Ziel laesst
+/// sich sichern, weil allein der Ordner beschreibbar sein muss.
+#[test]
+fn das_sichern_einer_textdatei_erhaelt_ihre_rechte() {
+    let ordner = Pruefordner::neu("rechte-sichern");
+    for modus in [0o600, 0o755, 0o444] {
+        let ziel = ordner.pfad().join(format!("{modus:o}.txt"));
+        fs::write(&ziel, "alt").expect("schreiben gescheitert");
+        rechte_setzen(&ziel, modus);
+        datei::sichern(&ziel, "neu", WIE_GELESEN).expect("sichern gescheitert");
+        assert_eq!(fs::read(&ziel).expect("lesen gescheitert"), b"neu");
+        assert_eq!(rechte(&ziel), modus, "{modus:o} ist verlorengegangen");
+    }
+}
+
+/// Der eigene Nachbarname ist nie laenger als der feste: ein Name, der fuer
+/// `<name>.neu` noch Platz laesst, laesst sich sichern, und sein Rest wird am
+/// gekuerzten Anfang erkannt.
+#[test]
+fn auch_ein_langer_dateiname_laesst_sich_sichern() {
+    let ordner = Pruefordner::neu("langer-name");
+    for zeichen in ["a", "\u{e4}"] {
+        // Mit `.neu` genau 255 Zeichen, die Grenze von APFS.
+        let name = zeichen.repeat(251);
+        let ziel = ordner.pfad().join(&name);
+        fs::write(&ziel, "alt").expect("der Name passt");
+        let rest = format!("{}.0123456789abcdef.neu", zeichen.repeat(251 - 17));
+        let rest = ordner.pfad().join(rest);
+        fs::File::create(&rest)
+            .expect("der Nachbarname passt")
+            .set_modified(std::time::SystemTime::now() - 2 * atomar::LIEGEZEIT)
+            .expect("Zeit");
+        datei::sichern(&ziel, "neu", WIE_GELESEN).expect("sichern gescheitert");
+        assert_eq!(fs::read(&ziel).expect("lesen gescheitert"), b"neu");
+        let frist = std::time::Instant::now() + Duration::from_secs(20);
+        while rest.exists() {
+            assert!(std::time::Instant::now() < frist, "der Rest bleibt liegen");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 }
 

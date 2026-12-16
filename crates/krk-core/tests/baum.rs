@@ -277,8 +277,8 @@ fn keine_code_zeile_unter_leseprofil_erreicht_den_ausblendeschalter() {
 ///
 /// **Die eine Luecke im Satz „kein Schreibweg an der Sperre vorbei".** Der
 /// Modulkopf von `krk_core::ablage` schreibt aus, was die Typen halten und was
-/// nicht: `atomar::schreiben` ist `pub`, weil zwei Schreiber ausserhalb des
-/// Ablageordners es brauchen, und `Ablage::pfad` liefert den Pfad jeder
+/// nicht: `atomar::schreiben` und seine Geschwister mit eigener Nachbardatei
+/// sind `pub`, weil Schreiber ausserhalb des Ablageordners sie brauchen, und `Ablage::pfad` liefert den Pfad jeder
 /// Ablagedatei ohne Durchgang. Beides zusammen ergibt einen Schreibweg an der
 /// Sperre vorbei, den kein Typ versperrt.
 ///

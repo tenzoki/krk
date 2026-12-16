@@ -70,10 +70,11 @@
 //! **Was die Typen halten, und was sie nicht halten.** Sie halten, dass **aus
 //! der Ablage heraus** kein Weg an der Sperre vorbeifuehrt: die Lade- und
 //! Schreibmethoden haengen an einem `Zugang`, und den gibt es nur im Durchgang.
-//! Sie versperren die anderen Wege nicht. [`atomar::schreiben`] ist `pub`, weil
-//! zwei Schreiber **ausserhalb** des Ablageordners es brauchen — die
-//! Markdown-Ausgabe der Tastenbelegung nach `~/Downloads` und das Sichern der
-//! Editordatei —, und [`Ablage::pfad`] liefert den Pfad **jeder** Ablagedatei
+//! Sie versperren die anderen Wege nicht. [`atomar`] ist `pub`, weil die
+//! Schreiber **ausserhalb** des Ablageordners es brauchen — die
+//! Markdown-Ausgabe der Tastenbelegung nach `~/Downloads`, das Sichern der
+//! Editordatei und der Quicknote und `secrets.txt`, alle mit einer eigenen
+//! Nachbardatei je Vorgang statt unter der Schreibsperre —, und [`Ablage::pfad`] liefert den Pfad **jeder** Ablagedatei
 //! aus [`pfade::Datei::ALLE`] ohne Durchgang, weil etliche Meldungen und Proben
 //! ihn zum **Lesen** brauchen. Wer beides zusammennimmt, kann an der Sperre
 //! vorbeischreiben; der Uebersetzer haelt ihn nicht auf.

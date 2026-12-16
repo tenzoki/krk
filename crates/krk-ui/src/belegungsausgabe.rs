@@ -16,7 +16,7 @@
 //!  Anwendungsdelegierter::tastenbelegungSichern:
 //!        │  leiht ivars().belegung — die Belegung des Betriebs
 //!        ▼
-//!  ausgeben ──> markdown ──> atomar::schreiben ──> ~/Downloads/KRK-Tastenbelegung.md
+//!  ausgeben ──> markdown ──> atomar::schreiben_in_fremdem_ordner ──> ~/Downloads/KRK-Tastenbelegung.md
 //!        │
 //!        └────> Ausgang::meldung ──> Statuszeile, oberster Rang
 //! ```
@@ -98,21 +98,15 @@
 //!
 //! # Warum die Datei unteilbar geschrieben wird
 //!
-//! Ueber [`atomar::schreiben`], denselben Weg, den `krk_core::text::datei`
-//! beim Sichern des Editors und die Ablagedateien gehen. Wie viele es sind,
-//! sagt `krk_core::ablage::pfade::Datei::ALLE`, und keine Zahl an dieser
-//! Stelle: sie stand hier auf vier, war seit der fuenften Ablagedatei falsch
-//! und war zuletzt die einzige verbliebene der neun Stellen des Defekts
-//! `260814-0912`. Die Prosa unter `krk-core/src/ablage/` haelt die Zahl unter
-//! einer Probe (`keine_prosastelle_der_ablage_nennt_eine_andere_zahl_von_
-//! ablagedateien`); diese Datei liegt ausserhalb ihres Blickfelds, also traegt
-//! sie hier keine. Ein zweiter
-//! Schreibweg im Programm entsteht damit nicht, und C2 bekommt, was es
-//! verlangt: eine halb geschriebene Datei bleibt in keinem Fall zurueck. Der
-//! Preis ist eine kurzlebige Nachbardatei `KRK-Tastenbelegung.md.neu` im
-//! Downloads-Ordner; sie traegt einen festen Namen ohne Laufnummer, sodass ein
-//! Absturz hoechstens eine einzige liegenlaesst, und der naechste Aufruf
-//! ueberschreibt sie.
+//! Ueber [`atomar::schreiben_in_fremdem_ordner`], denselben Weg, den
+//! `krk_core::text::datei` beim Sichern des Editors geht. C2 bekommt damit, was
+//! es verlangt: am Ziel steht nie eine halb geschriebene Datei, auch nicht, wenn
+//! zwei Instanzen von KRK zugleich ausgeben, denn eine Sperre haelt KRK an
+//! diesem Ordner nicht. Der Preis ist eine kurzlebige Nachbardatei
+//! `KRK-Tastenbelegung.md.<16 Hexziffern>.neu` im Downloads-Ordner. Laesst ein
+//! Absturz sie liegen, raeumt eine spaetere Ausgabe sie ab, sobald sie eine
+//! Stunde alt ist (`atomar::LIEGEZEIT`); eine `KRK-Tastenbelegung.md.neu` aus
+//! einer frueheren Fassung bleibt stehen.
 //!
 //! # Warum der Fehlerfall am Ergebnis haengt und nicht an einer Vorabpruefung
 //!
@@ -510,7 +504,7 @@ pub fn ausgeben(belegung: &Belegung) -> Ausgang {
 fn in_ordner_schreiben(belegung: &Belegung, zielordner: &Path) -> Ausgang {
     let ziel = zielordner.join(DATEINAME);
     let text = markdown(belegung);
-    match atomar::schreiben(&ziel, &mut text.as_bytes()) {
+    match atomar::schreiben_in_fremdem_ordner(&ziel, &mut text.as_bytes()) {
         Ok(()) => Ausgang::Geschrieben(ziel),
         // Am Rueckgabewert unterschieden und nicht an einer Vorabpruefung,
         // siehe den Modulkopf. `io::ErrorKind` ist `#[non_exhaustive]` und
@@ -1140,18 +1134,14 @@ mod tests {
             markdown(&belegung)
         );
 
-        let mit_diesem_namen = std::fs::read_dir(ordner.pfad())
+        // Auch die Nachbardatei des atomaren Schreibens bleibt nicht liegen,
+        // gleich welchen Namen sie trug.
+        let namen: Vec<_> = std::fs::read_dir(ordner.pfad())
             .expect("der Pruefordner laesst sich nicht lesen")
             .filter_map(Result::ok)
-            .filter(|eintrag| eintrag.file_name() == DATEINAME)
-            .count();
-        assert_eq!(mit_diesem_namen, 1);
-
-        // Die Nachbardatei des atomaren Schreibens bleibt nicht liegen.
-        assert!(
-            !ordner.unter(&format!("{DATEINAME}.neu")).exists(),
-            "die Nachbardatei ist nach dem Umbenennen fort"
-        );
+            .map(|eintrag| eintrag.file_name())
+            .collect();
+        assert_eq!(namen, [DATEINAME]);
     }
 
     /// Ein fehlender Ordner und ein Ordner ohne Schreibrecht sind
@@ -1186,13 +1176,12 @@ mod tests {
             "ein Ordner ohne Schreibrecht kommt als PermissionDenied zurueck — \
              laeuft der Lauf unter root?"
         );
-        assert!(
-            !verschlossen.unter(DATEINAME).exists(),
-            "es ist keine Datei entstanden"
-        );
-        assert!(
-            !verschlossen.unter(&format!("{DATEINAME}.neu")).exists(),
-            "es ist auch keine halbe Datei entstanden"
+        assert_eq!(
+            std::fs::read_dir(verschlossen.pfad())
+                .expect("der Pruefordner laesst sich nicht lesen")
+                .count(),
+            0,
+            "es ist keine Datei entstanden, auch keine halbe"
         );
 
         let zuhause = Path::new("/Users/kai");

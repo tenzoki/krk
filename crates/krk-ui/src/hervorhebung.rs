@@ -1247,7 +1247,7 @@ fn rechnen(
                 //
                 // `stand` faellt hier, und das ist der ganze Fehlerzweig. Er
                 // ist auf dem Weg zum `Err` schon veraendert worden
-                // (`syntect-5.3.0/src/parsing/parser.rs:229` setzt
+                // (`syntect`, `src/parsing/parser.rs:229`, setzt
                 // `first_line` vor dem ersten `?`), gehoert also zu keiner
                 // Zeile mehr — auch nicht zu dieser.
                 Err(_) => {}

@@ -959,6 +959,13 @@ Im Hauptmenü zeigt „Im Terminal bearbeiten“ unter „Dateioperation“ das
 Kürzel `⌥⌘E`, und „Editor schließen“ steht ohne Kürzel da. Mit dem Fokus im
 Editor schließt `opt+cmd+e` den Editor trotzdem wie bisher.
 
+**Sichern zwei laufende KRK-Instanzen dieselbe Datei zugleich, steht am Ende
+eine der beiden Fassungen da, ganz.** Stürzt KRK genau beim Sichern ab, kann neben
+der Datei eine `<name>.<16 Zeichen>.neu` liegen bleiben, etwa
+`notiz.txt.3f0c9a1b7d2e4856.neu`; KRK liest sie nicht und räumt sie bei einem
+späteren Sichern derselben Datei weg, sobald sie eine Stunde alt ist. Eine
+`notiz.txt.neu` fasst KRK dagegen nicht an.
+
 Der PDF-Betrachter der Vorschau kennt außer den drei Zoombefehlen keine eigenen
 Tasten. Bild-auf, Bild-ab, Pos1 und Ende sind dort keine Befehle von KRK; sie
 laufen an AppKit weiter und blättern.
