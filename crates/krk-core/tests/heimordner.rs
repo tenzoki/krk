@@ -4336,6 +4336,34 @@ fn finden_trifft_keinen_einen_oder_mehrdeutig() {
     assert_eq!(geheimnisse::finden("", "NAS"), Err(Suchfehler::Keiner));
 }
 
+/// Die Saetze eines Hindernisses folgen dem Zweck: `cmd+d` nennt das
+/// Lesezeichen, das nicht entsteht, `opt+return` nennt keines, denn der Nutzer
+/// hat keines verlangt.
+#[test]
+fn ein_hindernis_beim_verbinden_spricht_nicht_vom_lesezeichen() {
+    use geheimnisse::{Markenhindernis, Namenszweck};
+    let name = || "NAS".to_owned();
+    for hindernis in [
+        Markenhindernis::KeinEintrag,
+        Markenhindernis::NameLeer,
+        Markenhindernis::OhneProtokoll { name: name() },
+        Markenhindernis::UnbekanntesProtokoll {
+            name: name(),
+            protokoll: "gopher".to_owned(),
+        },
+        Markenhindernis::Mehrdeutig {
+            name: name(),
+            zahl: 2,
+        },
+    ] {
+        let marke = hindernis.meldung(Namenszweck::Lesezeichen);
+        let verbinden = hindernis.meldung(Namenszweck::Verbinden);
+        assert!(marke.contains("Lesezeichen"), "{marke}");
+        assert!(!verbinden.contains("Lesezeichen"), "{verbinden}");
+        assert!(!verbinden.contains('{'), "{verbinden}");
+    }
+}
+
 /// `verbindungsname` liefert fuer `cmd+d` in der Tabelle von `secrets.txt`
 /// allein den getrimmten Namen, und jeder Fall, in dem ein Klick nicht
 /// verbaende, ist ein Hindernis: kein Eintrag, kein Name, kein oder ein
@@ -4345,7 +4373,7 @@ fn finden_trifft_keinen_einen_oder_mehrdeutig() {
 /// Notizen; die Probe sucht die Werte des Eintrags in jeder Ausgabe.
 #[test]
 fn verbindungsname_liefert_allein_den_namen_oder_ein_hindernis() {
-    use geheimnisse::Markenhindernis;
+    use geheimnisse::{Markenhindernis, Namenszweck};
     let stand = "Vorspann\n## NAS \nprotocol: smb\naddress: nas.local\naccount: kai\npassword: Xq7\nGeheime Notiz\n\
                  ##   \nprotocol: smb\n\
                  ## Ohne\nprotocol:\naddress: a.b\n\
@@ -4399,7 +4427,11 @@ fn verbindungsname_liefert_allein_den_namen_oder_ein_hindernis() {
     let ausgaben: Vec<String> = (0..8)
         .map(|stelle| match geheimnisse::verbindungsname(stand, stelle) {
             Ok(name) => name,
-            Err(hindernis) => format!("{hindernis:?} {}", hindernis.meldung()),
+            Err(hindernis) => format!(
+                "{hindernis:?} {} {}",
+                hindernis.meldung(Namenszweck::Lesezeichen),
+                hindernis.meldung(Namenszweck::Verbinden)
+            ),
         })
         .collect();
     for ausgabe in &ausgaben {

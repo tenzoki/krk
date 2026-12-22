@@ -581,8 +581,23 @@ pub fn finden(stand: &str, name: &str) -> Result<Verbindungsdaten, Suchfehler> {
     })
 }
 
-/// Warum der Eintrag an einer Stelle kein Lesezeichen in der Gruppe
-/// „Verbindungen“ bekommt ([`verbindungsname`]).
+/// Wofuer ein Befehl in der Tabelle von `secrets.txt` den Namen des
+/// gewaehlten Eintrags braucht ([`verbindungsname`]).
+///
+/// Die Regel ist fuer beide dieselbe, denn beide finden den Eintrag allein
+/// ueber den Namen; verschieden ist allein der Satz, der einen Fehlschlag
+/// meldet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Namenszweck {
+    /// `cmd+d` legt ein Lesezeichen in der Gruppe „Verbindungen“ an.
+    Lesezeichen,
+    /// `opt+return` stellt die Verbindung sofort her, ohne Lesezeichen.
+    Verbinden,
+}
+
+/// Warum der Eintrag an einer Stelle sich nicht ueber seinen Namen verbinden
+/// laesst und deshalb auch kein Lesezeichen in der Gruppe „Verbindungen“
+/// bekommt ([`verbindungsname`]).
 ///
 /// Jeder Wert nennt allein den Namen des Eintrags und, beim unbekannten
 /// Protokoll, dessen Text: kein Wert traegt Adresse, Konto, Passwort oder
@@ -618,19 +633,38 @@ pub enum Markenhindernis {
 
 impl Markenhindernis {
     /// Der Satz fuer die Statuszeile; der Wortlaut steht in der Sprachtabelle
-    /// (`crate::sprache`), hier je Wert sein Schluessel.
+    /// (`crate::sprache`), hier je Wert und Zweck sein Schluessel.
     #[must_use]
-    pub fn meldung(&self) -> String {
+    pub fn meldung(&self, zweck: Namenszweck) -> String {
+        let schluessel = |marke: Text, verbinden: Text| match zweck {
+            Namenszweck::Lesezeichen => marke,
+            Namenszweck::Verbinden => verbinden,
+        };
         match self {
-            Markenhindernis::KeinEintrag => text(Text::VerbindungsmarkeKeineAuswahl).to_owned(),
-            Markenhindernis::NameLeer => text(Text::VerbindungsmarkeNameLeer).to_owned(),
-            Markenhindernis::OhneProtokoll { name } => {
-                satz(Text::VerbindungsmarkeOhneProtokoll, &[("name", name)])
-            }
+            Markenhindernis::KeinEintrag => text(schluessel(
+                Text::VerbindungsmarkeKeineAuswahl,
+                Text::VerbindungAusEintragKeineAuswahl,
+            ))
+            .to_owned(),
+            Markenhindernis::NameLeer => text(schluessel(
+                Text::VerbindungsmarkeNameLeer,
+                Text::VerbindungAusEintragNameLeer,
+            ))
+            .to_owned(),
+            Markenhindernis::OhneProtokoll { name } => satz(
+                schluessel(
+                    Text::VerbindungsmarkeOhneProtokoll,
+                    Text::VerbindungAusEintragOhneProtokoll,
+                ),
+                &[("name", name)],
+            ),
             Markenhindernis::UnbekanntesProtokoll { name, protokoll } => {
                 let bekannte: Vec<&str> = Protokoll::ALLE.iter().map(|p| p.name()).collect();
                 satz(
-                    Text::VerbindungsmarkeProtokollUnbekannt,
+                    schluessel(
+                        Text::VerbindungsmarkeProtokollUnbekannt,
+                        Text::VerbindungAusEintragProtokollUnbekannt,
+                    ),
                     &[
                         ("name", name),
                         ("protokoll", protokoll),
@@ -639,7 +673,7 @@ impl Markenhindernis {
                 )
             }
             Markenhindernis::Mehrdeutig { name, zahl } => satz(
-                Text::VerbindungsmarkeMehrdeutig,
+                schluessel(Text::VerbindungsmarkeMehrdeutig, Text::VerbindungMehrdeutig),
                 &[("name", name), ("zahl", zahl)],
             ),
         }
@@ -648,7 +682,8 @@ impl Markenhindernis {
 
 /// Der Name, unter dem ein Lesezeichen der Gruppe „Verbindungen“ den Eintrag
 /// an `stelle` findet, oder warum keines entsteht (`cmd+d` in der Tabelle von
-/// `secrets.txt`, 261017).
+/// `secrets.txt`, 261017). Unter demselben Namen verbindet `opt+return` dort
+/// ohne Lesezeichen; den Unterschied im Wortlaut traegt [`Namenszweck`].
 ///
 /// **Die Antwort ist allein der Name**, ohne Leerraum an den Enden, wie
 /// [`finden`] ihn vergleicht; Protokoll, Adresse, Konto, Passwort und Notizen

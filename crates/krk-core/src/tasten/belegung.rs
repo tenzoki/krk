@@ -424,6 +424,17 @@ pub enum Wirkungsbereich {
     /// Die Form selbst fragt der Wert nicht: auch in der Rohansicht haelt der
     /// Editor dieselbe Datei mit derselben PIN.
     Geheimnisse,
+    /// Wirkt nur, wenn der Fokus im Editor steht und der Editor die Tabelle
+    /// einer `secrets.txt` zeigt.
+    ///
+    /// Der Wert allein von [`Kommando::VerbindungAusEintrag`], das eine
+    /// gewaehlte Zeile braucht. **Nicht [`Wirkungsbereich::Geheimnisse`]**:
+    /// der fragt nach der PIN auf der Platte und wirkt auch in der
+    /// Rohansicht, in der keine Zeile gewaehlt ist. Ob der Editor die Tabelle
+    /// zeigt, fragt `krk_ui` ueber die Form, wie bei
+    /// [`Wirkungsbereich::Trenntext`]; ob die Datei die des Notizordners ist,
+    /// fragt erst die Ausfuehrung, weil sie den Grund meldet.
+    Geheimnistabelle,
     /// Wirkt nur, wenn der Fokus im Editor steht und der Editor die Quicknote
     /// zeigt (Q2 des Spec
     /// `260926-2300_*_spec-f10-oeffnet-quicknote-mit-fluechtigem-puffer.md`).
@@ -612,6 +623,7 @@ impl Wirkungsbereich {
             Wirkungsbereich::Aufgaben => text(Text::WirkungsbereichAufgaben),
 
             Wirkungsbereich::Geheimnisse => text(Text::WirkungsbereichGeheimnisse),
+            Wirkungsbereich::Geheimnistabelle => text(Text::WirkungsbereichGeheimnistabelle),
             Wirkungsbereich::Quicknote => text(Text::WirkungsbereichQuicknote),
             Wirkungsbereich::Notiztext => text(Text::WirkungsbereichNotiztext),
             Wirkungsbereich::Tabbereich => text(Text::WirkungsbereichTabbereich),
@@ -642,6 +654,7 @@ impl Wirkungsbereich {
             | Wirkungsbereich::Eintragsdatei
             | Wirkungsbereich::Aufgaben
             | Wirkungsbereich::Geheimnisse
+            | Wirkungsbereich::Geheimnistabelle
             | Wirkungsbereich::Quicknote
             | Wirkungsbereich::Notiztext
             | Wirkungsbereich::Trenntext
@@ -708,6 +721,7 @@ impl Wirkungsbereich {
             | Wirkungsbereich::Eintraege
             | Wirkungsbereich::Aufgaben
             | Wirkungsbereich::Geheimnisse
+            | Wirkungsbereich::Geheimnistabelle
             | Wirkungsbereich::Quicknote
             | Wirkungsbereich::Notiztext
             | Wirkungsbereich::Tabbereich
@@ -1072,6 +1086,14 @@ pub enum Kommando {
     /// verbindet nicht (Entscheidung 12 des Plans
     /// `261016-0306_*_plan-secrets-mit-sechs-feldern-schluesselmerker-und-verbindungen.md`).
     VerbindungHerstellen,
+    /// Die Verbindung des Eintrags herstellen, der in der Tabelle von
+    /// `secrets.txt` gewaehlt ist, ohne ein Lesezeichen anzulegen.
+    ///
+    /// Teilt sich ab Werk die Taste mit [`Self::VerbindungHerstellen`]: der
+    /// eine Befehl wirkt allein in der Leiste, der andere allein im Editor.
+    /// Zwei Befehle und nicht einer, weil ein Befehl genau einen
+    /// Wirkungsbereich traegt.
+    VerbindungAusEintrag,
     /// Den Eingabefokus in die Lesezeichen- und Geraeteleiste setzen (C5).
     FokusLeiste,
     /// Den Eingabefokus zurueck in das aktive Dateifenster setzen (C5).
@@ -1485,7 +1507,7 @@ const _: () = assert!(Kommando::KENNUNGEN.len() <= u16::MAX as usize);
 impl Kommando {
     /// Die Kennung, unter der die Belegungsdatei die zugehoerige Funktion
     /// fuehrt, je Kommando.
-    pub const KENNUNGEN: [(Kommando, &'static str); 112] = [
+    pub const KENNUNGEN: [(Kommando, &'static str); 113] = [
         (Kommando::AuswahlHoch, "auswahl_hoch"),
         (Kommando::AuswahlRunter, "auswahl_runter"),
         (Kommando::SeiteHoch, "seite_hoch"),
@@ -1562,6 +1584,7 @@ impl Kommando {
         (Kommando::LesezeichenHoch, "lesezeichen_hoch"),
         (Kommando::LesezeichenRunter, "lesezeichen_runter"),
         (Kommando::VerbindungHerstellen, "verbindung_herstellen"),
+        (Kommando::VerbindungAusEintrag, "verbindung_aus_eintrag"),
         (Kommando::FokusLeiste, "fokus_leiste"),
         (Kommando::FokusDateifenster, "fokus_dateifenster"),
         (Kommando::FokusVorschau, "fokus_vorschau"),
@@ -1930,6 +1953,9 @@ impl Kommando {
             // entsperrten `secrets.txt`, deren PIN schon in einem Kopf steht;
             // ob das so ist, fragt `krk_ui`.
             Kommando::PinAendern => Wirkungsbereich::Geheimnisse,
+            // Der gewaehlte Eintrag der Tabelle; in der Rohansicht ist keiner
+            // gewaehlt, und `opt+return` gehoert dort dem Text.
+            Kommando::VerbindungAusEintrag => Wirkungsbereich::Geheimnistabelle,
             // Allein am Puffer der offenen Quicknote (Q2 des Spec der
             // Quicknote); ob sie offen ist, fragt `krk_ui` ueber die Form.
             Kommando::QuicknoteLeeren => Wirkungsbereich::Quicknote,
@@ -2186,6 +2212,7 @@ impl Kommando {
             | Kommando::LesezeichenHoch
             | Kommando::LesezeichenRunter
             | Kommando::VerbindungHerstellen
+            | Kommando::VerbindungAusEintrag
             | Kommando::FokusLeiste
             | Kommando::FokusDateifenster
             | Kommando::FokusVorschau

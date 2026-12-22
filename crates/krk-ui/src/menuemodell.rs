@@ -1217,6 +1217,51 @@ mod tests {
         );
     }
 
+    /// `opt+return` zeigt im Menue allein „Verbindung herstellen“; „Verbindung
+    /// aus secrets.txt herstellen“ steht unmittelbar darunter, ohne Kuerzel.
+    ///
+    /// Damit bleibt das Kuerzel, wo es vor dem zweiten Befehl stand. Der
+    /// Menueweg reicht ausserdem keinen Anschlag herein und fragt nicht, ob
+    /// eine Zelle laeuft ([`crate::kommandos::zellentaste`]); ohne Kuerzel am
+    /// zweiten Eintrag haengt der Zeilenumbruch in der Zelle nicht daran, ob
+    /// AppKit eine Kombination ohne `cmd` im Menue sucht.
+    #[test]
+    fn opt_return_zeigt_im_menue_allein_die_leiste() {
+        let belegung = Belegung::auslieferung();
+        let leiste = aufbau(&belegung);
+        let mut gefunden: Vec<(&str, Option<Kombination>)> = Vec::new();
+        for obermenue in &leiste {
+            for paar in obermenue.eintraege.windows(2) {
+                if let [
+                    Eintrag::Befehl {
+                        kennung: "verbindung_herstellen",
+                        kombination: erste,
+                        ..
+                    },
+                    Eintrag::Befehl {
+                        kennung,
+                        kombination: zweite,
+                        ..
+                    },
+                ] = paar
+                {
+                    gefunden.push(("verbindung_herstellen", *erste));
+                    gefunden.push((kennung, *zweite));
+                }
+            }
+        }
+        assert_eq!(
+            gefunden,
+            [
+                (
+                    "verbindung_herstellen",
+                    Some(Kombination::lesen("opt+return").expect("eine Kombination"))
+                ),
+                ("verbindung_aus_eintrag", None)
+            ]
+        );
+    }
+
     /// C5.1 des Spec
     /// `261111-0809-spec-menue-navigation-und-notizordner-mit-minutes.md`: das
     /// Menue „Home“ fuehrt „Protokoll anlegen“ unmittelbar hinter „Notizordner

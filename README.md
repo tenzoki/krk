@@ -393,10 +393,11 @@ Eintrag am Ende der `secrets.txt` im Notizordner und ein Lesezeichen in der Grup
 „Verbindungen“ der Leiste, die zwischen den Lesezeichen und den Geräten steht,
 sobald es eine Verbindung gibt. **Ein Mausklick auf ein solches Lesezeichen
 oder `opt+return` mit dem Fokus in der Leiste stellt sie her**; die Pfeiltasten
-wählen nur. Welcher Eintrag gemeint ist, sagt allein sein Name, und stehen zwei
+wählen nur. Ohne Lesezeichen verbindet `opt+return` am gewählten Eintrag in der
+Tabelle der `secrets.txt` des Notizordners. Welcher Eintrag gemeint ist, sagt allein sein Name, und stehen zwei
 Einträge unter demselben Namen, verbindet KRK nicht. Liegt die Datei im Klartext
-da oder unter einer anderen als der gemeinsamen PIN, stellen beide Wege sie nicht
-um, sondern verweisen auf `f4`.
+da oder unter einer anderen als der gemeinsamen PIN, stellt keiner dieser Wege
+sie um, sondern verweist auf `f4`.
 
 | Protokoll | Weg |
 |---|---|

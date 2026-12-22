@@ -592,10 +592,11 @@ fn ort_passt(bedarf: Ortsbedarf, ort: Ortsart, fokus: Fokus) -> bool {
 /// `Editor` und `Geheimnisse` nein, weil die Datei darunter nicht zu sehen
 /// ist, und allein `Quicknote` und `Notiztext` sagen ja.
 ///
-/// **Neun Bereiche fragen hier etwas**, je einer oder zwei in einem Zweig:
-/// `Editortext`, `Eintraege`, `Eintragsdatei`, `Aufgaben`, `Quicknote`,
-/// `Notiztext`, `Editor`, `Geheimnisse` und das Paar `Trenntext` und `Csv` in
-/// einem. Jeder andere steht im letzten Zweig und bekommt ja.
+/// **Etwas fragen hier die Bereiche mit eigenem Zweig**, je einer oder zwei
+/// darin: `Editortext`, `Eintraege`, `Eintragsdatei`, `Aufgaben`, `Quicknote`,
+/// `Notiztext`, `Editor`, `Geheimnisse`, `Geheimnistabelle` und das Paar
+/// `Trenntext` und `Csv` in einem. Jeder andere steht im letzten Zweig und
+/// bekommt ja.
 ///
 /// Die Form fragt allein nach dem Editor und nicht nach dem Fokus. Das ist
 /// ohne Folgen, weil jeder Bereich, der hier nein sagen kann, von
@@ -684,6 +685,15 @@ fn form_passt(bereich: Wirkungsbereich, form: Editorform) -> bool {
             | Editorform::Trenntext => true,
             Editorform::Quicknote => false,
         },
+        // Verbunden wird der gewaehlte Eintrag, und gewaehlt ist einer allein
+        // in der Tabelle.
+        Wirkungsbereich::Geheimnistabelle => match form {
+            Editorform::Text
+            | Editorform::Aufgaben
+            | Editorform::Trenntext
+            | Editorform::Quicknote => false,
+            Editorform::Geheimnisse => true,
+        },
         // Die Befehle allein der Tabelle einer CSV und das Trennzeichen
         // wirken allein, solange der Editor sie zeigt (E14 des Plans der
         // CSV-Tabelle); ob die Datei eine `.csv` ist, fragt `datei_passt`.
@@ -748,6 +758,7 @@ fn datei_passt(bereich: Wirkungsbereich, lage: Lage) -> bool {
         | Wirkungsbereich::Editortext
         | Wirkungsbereich::Eintraege
         | Wirkungsbereich::Aufgaben
+        | Wirkungsbereich::Geheimnistabelle
         | Wirkungsbereich::Quicknote
         | Wirkungsbereich::Tabbereich
         | Wirkungsbereich::Navigator
@@ -779,6 +790,7 @@ fn folge_passt(bereich: Wirkungsbereich, bildfolge: bool) -> bool {
         | Wirkungsbereich::Eintragsdatei
         | Wirkungsbereich::Aufgaben
         | Wirkungsbereich::Geheimnisse
+        | Wirkungsbereich::Geheimnistabelle
         | Wirkungsbereich::Quicknote
         | Wirkungsbereich::Notiztext
         | Wirkungsbereich::Tabbereich
@@ -1016,7 +1028,7 @@ mod tests {
     /// wird, und die Probe `jeder_wirkungsbereich_hat_einen_stellvertreter`
     /// darunter, die die Zahl der Zeilen gegen die Aufzaehlung im Quelltext
     /// haelt.
-    const STELLVERTRETER: [(Wirkungsbereich, Kommando); 18] = [
+    const STELLVERTRETER: [(Wirkungsbereich, Kommando); 19] = [
         (Wirkungsbereich::Dateifenster, Kommando::Oeffnen),
         (Wirkungsbereich::Leiste, Kommando::LesezeichenLoeschen),
         (Wirkungsbereich::Dateibereiche, Kommando::EditorRundweg),
@@ -1050,6 +1062,11 @@ mod tests {
         // Der Bereich der drei Befehle an Quicknote und Protokoll, aus
         // demselben Grund am Ende (E3 des Plans der Protokollknoepfe).
         (Wirkungsbereich::Notiztext, Kommando::QuicknoteFormat),
+        // Die Tabelle der Geheimnisse, aus demselben Grund am Ende.
+        (
+            Wirkungsbereich::Geheimnistabelle,
+            Kommando::VerbindungAusEintrag,
+        ),
     ];
 
     /// Jede Variante von [`Wirkungsbereich`] hat genau einen Stellvertreter.
@@ -1319,7 +1336,7 @@ mod tests {
         // gegen `Fokus::ALLE`.
         //
         // Die Zeilen stehen in der Reihenfolge von STELLVERTRETER.
-        const IN_DER_TEXTFLAECHE: [[bool; 6]; 18] = [
+        const IN_DER_TEXTFLAECHE: [[bool; 6]; 19] = [
             [true, false, false, false, false, false],
             [false, true, false, false, false, false],
             [true, false, true, true, false, false],
@@ -1348,8 +1365,10 @@ mod tests {
             [false, false, false, false, false, false],
             // Notiztext: ohne `protokolldatei` nirgends
             [false, false, false, false, false, false],
+            // Geheimnistabelle: allein in der Tabelle der Geheimnisse
+            [false, false, false, false, false, false],
         ];
-        const IN_DER_AUFGABENTABELLE: [[bool; 6]; 18] = [
+        const IN_DER_AUFGABENTABELLE: [[bool; 6]; 19] = [
             [true, false, false, false, false, false],
             [false, true, false, false, false, false],
             [true, false, true, true, false, false],
@@ -1377,11 +1396,13 @@ mod tests {
             // Csv: ohne `csv` nirgends
             [false, false, false, false, false, false],
             // Notiztext: in keiner Tabellenform
+            [false, false, false, false, false, false],
+            // Geheimnistabelle: allein in der Tabelle der Geheimnisse
             [false, false, false, false, false, false],
         ];
         // Wie die Aufgabentabelle, nur ohne die Zeile `Aufgaben`: die
         // Geheimnistabelle traegt keine Kaestchen.
-        const IN_DER_GEHEIMNISTABELLE: [[bool; 6]; 18] = [
+        const IN_DER_GEHEIMNISTABELLE: [[bool; 6]; 19] = [
             [true, false, false, false, false, false],
             [false, true, false, false, false, false],
             [true, false, true, true, false, false],
@@ -1410,12 +1431,14 @@ mod tests {
             [false, false, false, false, false, false],
             // Notiztext: in keiner Tabellenform
             [false, false, false, false, false, false],
+            // Geheimnistabelle: allein in der Tabelle der Geheimnisse
+            [false, false, false, true, false, false],
         ];
         // Wie die Textflaeche, nur dass jede Zeile, die an der Datei darunter
         // arbeitet, ueberall nein sagt und allein die Zeile `Quicknote` mit
         // dem Fokus im Editor ja (Schritt 2 des Plans der Quicknote,
         // Entscheidung 7).
-        const IN_DER_QUICKNOTE: [[bool; 6]; 18] = [
+        const IN_DER_QUICKNOTE: [[bool; 6]; 19] = [
             [true, false, false, false, false, false],
             [false, true, false, false, false, false],
             [true, false, true, true, false, false],
@@ -1445,11 +1468,13 @@ mod tests {
             [false, false, false, false, false, false],
             // Notiztext: hier immer, mit dem Fokus im Editor
             [false, false, false, true, false, false],
+            // Geheimnistabelle: allein in der Tabelle der Geheimnisse
+            [false, false, false, false, false, false],
         ];
         // Wie die Geheimnistabelle, dazu die Zeile `Trenntext`: die Befehle allein
         // der Tabelle einer CSV wirken hier und sonst nirgends (E14 des Plans
         // der CSV-Tabelle). Die Zeile `Csv` bleibt ohne `csv` leer.
-        const IN_DER_TRENNTEXTTABELLE: [[bool; 6]; 18] = [
+        const IN_DER_TRENNTEXTTABELLE: [[bool; 6]; 19] = [
             [true, false, false, false, false, false],
             [false, true, false, false, false, false],
             [true, false, true, true, false, false],
@@ -1478,8 +1503,10 @@ mod tests {
             [false, false, false, false, false, false],
             // Notiztext: in keiner Tabellenform
             [false, false, false, false, false, false],
+            // Geheimnistabelle: allein in der Tabelle der Geheimnisse
+            [false, false, false, false, false, false],
         ];
-        const ALLES_ABGEWIESEN: [[bool; 6]; 18] = [[false; 6]; 18];
+        const ALLES_ABGEWIESEN: [[bool; 6]; 19] = [[false; 6]; 19];
 
         // Je Form die Tafel ohne Sperre. Ein `match` und keine Liste, damit
         // eine weitere Form den Bau hier anhaelt.
@@ -1500,7 +1527,7 @@ mod tests {
         for form in JEDE_FORM {
             // blatt_steht, ersthelfer_gehoert_appkit,
             // schluesselfenster_gehoert_krk, und welches Achtel gilt.
-            let achtel: [(bool, bool, bool, [[bool; 6]; 18]); 8] = [
+            let achtel: [(bool, bool, bool, [[bool; 6]; 19]); 8] = [
                 (false, false, true, ohne_sperre(form)),
                 (false, false, false, ALLES_ABGEWIESEN),
                 (false, true, true, ALLES_ABGEWIESEN),
@@ -2589,6 +2616,47 @@ mod tests {
                     zulaessig(kommando, Lage { csv: false, ..lage }),
                     "{kommando:?} fragt csv"
                 );
+            }
+        }
+    }
+
+    /// „Verbindung aus secrets.txt herstellen“ wirkt allein mit dem Fokus im
+    /// Editor und in der Tabelle der Geheimnisse, und auf der geteilten
+    /// `opt+return` geht in der Leiste „Verbindung herstellen“ vor. In jeder
+    /// anderen Form ist keiner der zwei Befehle zulaessig, der Anschlag geht
+    /// also an AppKit: daran haengt der Zeilenumbruch in den Zellen der
+    /// Aufgaben- und der CSV-Tabelle und in der Rohansicht. Fuer die Zellen der
+    /// Geheimnistabelle selbst steht die Regel in
+    /// [`super::super::zellentaste`].
+    #[test]
+    fn opt_return_verbindet_in_der_leiste_und_in_der_geheimnistabelle() {
+        let (leiste, tabelle) = (
+            Kommando::VerbindungHerstellen,
+            Kommando::VerbindungAusEintrag,
+        );
+        let (blatt, appkit, krk) = OHNE_HINDERNIS;
+        for form in JEDE_FORM {
+            for fokus in JEDER_FOKUS {
+                let lage = lage_in(blatt, appkit, krk, fokus, form);
+                let in_der_tabelle = fokus == Fokus::Editor && form == Editorform::Geheimnisse;
+                assert_eq!(
+                    zulaessig(tabelle, lage),
+                    in_der_tabelle,
+                    "{fokus:?} bei {form:?}"
+                );
+                assert_eq!(zulaessig(leiste, lage), fokus == Fokus::Leiste);
+                let gewaehlt = waehlen(leiste, tabelle, lage);
+                assert_eq!(gewaehlt, if in_der_tabelle { tabelle } else { leiste });
+                assert_eq!(
+                    zulaessig(gewaehlt, lage),
+                    in_der_tabelle || fokus == Fokus::Leiste
+                );
+                for (blatt, appkit, krk) in HINDERNISSE {
+                    assert!(!zulaessig(
+                        tabelle,
+                        lage_in(blatt, appkit, krk, fokus, form)
+                    ));
+                }
             }
         }
     }

@@ -438,6 +438,7 @@ pub fn wirkt(bereich: Wirkungsbereich, fokus: Fokus) -> bool {
         | Wirkungsbereich::Eintragsdatei
         | Wirkungsbereich::Aufgaben
         | Wirkungsbereich::Geheimnisse
+        | Wirkungsbereich::Geheimnistabelle
         | Wirkungsbereich::Quicknote
         | Wirkungsbereich::Notiztext
         | Wirkungsbereich::Trenntext
@@ -514,7 +515,7 @@ mod tests {
         // Eine Zeile je Wirkungsbereich; die Spalten stehen in der Reihenfolge
         // von JEDER_FOKUS: Dateifenster, Leiste, Vorschau, Editor, Git,
         // Anderswo.
-        const TAFEL: [(Wirkungsbereich, [bool; 6]); 18] = [
+        const TAFEL: [(Wirkungsbereich, [bool; 6]); 19] = [
             (
                 Wirkungsbereich::Dateifenster,
                 [true, false, false, false, false, false],
@@ -549,6 +550,10 @@ mod tests {
             ),
             (
                 Wirkungsbereich::Geheimnisse,
+                [false, false, false, true, false, false],
+            ),
+            (
+                Wirkungsbereich::Geheimnistabelle,
                 [false, false, false, true, false, false],
             ),
             (
@@ -1009,6 +1014,7 @@ mod tests {
                 | Wirkungsbereich::Eintragsdatei
                 | Wirkungsbereich::Aufgaben
                 | Wirkungsbereich::Geheimnisse
+                | Wirkungsbereich::Geheimnistabelle
                 | Wirkungsbereich::Quicknote
                 | Wirkungsbereich::Notiztext
                 | Wirkungsbereich::Trenntext

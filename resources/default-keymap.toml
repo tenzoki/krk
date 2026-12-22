@@ -39,7 +39,7 @@
 #
 # Eine Funktion traegt genau einen Eintrag, auch wenn sie mehrere
 # Kombinationen hat. Das ist die Ein-Zeilen-Regel der Belegungsansicht aus C3.
-# Ausgeliefert sind 119 Funktionen mit zusammen 118 Kombinationen.
+# Ausgeliefert sind 120 Funktionen mit zusammen 119 Kombinationen.
 #
 # Die Reihenfolge der Bloecke ist nicht gleichgueltig. `belegungsmodell::
 # nach_bereichen` gibt die Funktionen einer Gruppe in der Reihenfolge zurueck,
@@ -618,6 +618,20 @@ tasten = ["opt+down"]
 [[funktion]]
 id = "verbindung_herstellen"
 tasten = ["opt+return"]
+
+[[funktion]]
+id = "verbindung_aus_eintrag"
+tasten = ["opt+return"]
+# Verbindet mit dem Eintrag, der in der Tabelle von secrets.txt gewaehlt ist,
+# ohne ein Lesezeichen anzulegen. Die Taste ist mit "verbindung_herstellen"
+# geteilt, denn der eine Befehl wirkt allein in der Leiste, der andere allein
+# im Editor. Solange eine Zelle bearbeitet wird, gehoert opt+return dem Text
+# der Zelle und schreibt dort einen Zeilenumbruch
+# (`crates/krk-ui/src/kommandos/zellentaste.rs`).
+#
+# Der Block steht hinter "verbindung_herstellen", weil das Menue eine geteilte
+# Kombination allein beim frueheren Eintrag zeigt: das Kuerzel bleibt, wo es
+# vor diesem Befehl stand.
 
 [[funktion]]
 id = "fokus_leiste"

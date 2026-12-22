@@ -456,6 +456,11 @@ const fn bereich_des_kommandos(kommando: Kommando) -> Funktionsbereich {
         | Kommando::LesezeichenHoch
         | Kommando::LesezeichenRunter
         | Kommando::VerbindungHerstellen
+        // Der Befehl wirkt in der Tabelle von `secrets.txt` und steht trotzdem
+        // hier: wer verbinden will, findet beide Wege beieinander. Daran haengt
+        // auch das Kuerzel: das Menue zeigt eine geteilte Kombination allein
+        // beim frueheren Eintrag, und das bleibt „Verbindung herstellen“.
+        | Kommando::VerbindungAusEintrag
         | Kommando::FokusLeiste
         | Kommando::FokusDateifenster
         | Kommando::LeisteUmschalten => Funktionsbereich::LeisteUndFokus,

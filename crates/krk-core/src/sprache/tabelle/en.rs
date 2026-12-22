@@ -19,6 +19,7 @@ pub(in super::super) const fn text(schluessel: Text) -> &'static str {
         Text::WirkungsbereichEintragsdatei => "entry files in the Editor",
         Text::WirkungsbereichAufgaben => "tasks in the Editor",
         Text::WirkungsbereichGeheimnisse => "secrets in the Editor",
+        Text::WirkungsbereichGeheimnistabelle => "secrets table in the Editor",
         Text::WirkungsbereichQuicknote => "Quicknote in the Editor",
         Text::WirkungsbereichNotiztext => "Quicknote and minutes in the Editor",
         Text::WirkungsbereichTabbereich => "file pane and Preview",
@@ -1276,6 +1277,18 @@ pub(in super::super) const fn text(schluessel: Text) -> &'static str {
             "Connections are created only from the secrets.txt in the notes folder; the file in the editor is in another folder."
         }
         Text::VerbindungsmarkeAngelegt => "Bookmark “{name}” created among the connections.",
+        Text::VerbindungAusEintragKeineAuswahl => {
+            "No entry is selected in the table; KRK connects to the selected one."
+        }
+        Text::VerbindungAusEintragNameLeer => {
+            "The selected entry has no name; to connect, KRK finds it by name alone."
+        }
+        Text::VerbindungAusEintragOhneProtokoll => {
+            "“{name}” names no protocol; without one KRK does not connect."
+        }
+        Text::VerbindungAusEintragProtokollUnbekannt => {
+            "“{name}” names the protocol “{protokoll}”, which KRK does not know. Known protocols: {bekannte}."
+        }
         Text::VerbindenNameVergeben => "secrets.txt already has an entry “{name}”.",
         Text::VerbindenNichtEingetragen => "Could not add “{name}” to secrets.txt: {grund}",
         Text::VerbindenFrage => "New Connection",
@@ -1471,6 +1484,7 @@ pub(in super::super) const fn kommandoname(schluessel: Kommando) -> &'static str
         Kommando::LesezeichenHoch => "Move Bookmark Up",
         Kommando::LesezeichenRunter => "Move Bookmark Down",
         Kommando::VerbindungHerstellen => "Establish Connection",
+        Kommando::VerbindungAusEintrag => "Establish Connection from secrets.txt",
         Kommando::FokusLeiste => "Focus Bookmarks and Volumes Bar",
         Kommando::FokusDateifenster => "Focus Back to File Pane",
         Kommando::FokusVorschau => "Focus Preview",

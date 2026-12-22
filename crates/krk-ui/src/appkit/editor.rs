@@ -563,7 +563,9 @@ use objc2::rc::autoreleasepool;
 #[cfg(test)]
 use objc2_foundation::{NSDate, NSDefaultRunLoopMode};
 
-use krk_core::heimordner::eintraege::geheimnisse::{self, Geheimnisentwurf};
+use krk_core::heimordner::eintraege::geheimnisse::{
+    self, Geheimnisentwurf, Markenhindernis, Namenszweck,
+};
 use krk_core::heimordner::eintraege::{
     self, Aufgaben, Block, Neustand, Notizen, Richtung, aufgaben,
 };
@@ -5267,6 +5269,12 @@ impl Editorbereich {
     /// anlegt, oder der Satz, warum keines entsteht; `None`, wenn der Editor
     /// nicht die Tabelle von `secrets.txt` zeigt (261017).
     ///
+    /// **Mit [`Namenszweck::Verbinden`] fragt `opt+return` dasselbe**, um die
+    /// Verbindung ohne Lesezeichen herzustellen. Die Fragen und ihre
+    /// Reihenfolge sind dieselben, denn auch dieser Weg liest `secrets.txt`
+    /// von der Platte und findet den Eintrag allein ueber den Namen; `zweck`
+    /// waehlt allein den Wortlaut des Grundes.
+    ///
     /// **Nur die Tabelle**: in der Rohansicht derselben Datei ist die Form
     /// [`Editorform::Text`], und dort bleibt es bei der Sperre
     /// [`Self::textmarke_verweigert`]; in der Quicknote ebenso. **Nur die
@@ -5285,8 +5293,8 @@ impl Editorbereich {
     /// ([`Eintragsansicht::gewaehlte_stelle`]), und die Regel ueber den
     /// Eintrag selbst im Kern
     /// ([`geheimnisse::verbindungsname`]), die allein den Namen herausgibt.
-    #[must_use = "ein Err traegt den Grund, aus dem kein Lesezeichen entsteht"]
-    pub fn verbindungsname(&self) -> Option<Result<String, String>> {
+    #[must_use = "ein Err traegt den Grund, aus dem kein Name herauskommt"]
+    pub fn verbindungsname(&self, zweck: Namenszweck) -> Option<Result<String, String>> {
         if self.form() != Editorform::Geheimnisse {
             return None;
         }
@@ -5300,21 +5308,27 @@ impl Editorbereich {
         // dieser Datei vor einem Ruf in AppKit.
         let gesperrt = self.ivars().modell.borrow().schreibgang_gesperrt();
         if let Some(sperre) = gesperrt {
-            let grund = match sperre {
-                Schreibgangsperre::Ungesichert | Schreibgangsperre::OhneKopf => {
-                    Text::VerbindungsmarkeErstSichern
+            let grund = match (zweck, sperre) {
+                (
+                    Namenszweck::Lesezeichen,
+                    Schreibgangsperre::Ungesichert | Schreibgangsperre::OhneKopf,
+                ) => text(Text::VerbindungsmarkeErstSichern),
+                (Namenszweck::Lesezeichen, Schreibgangsperre::Laedt) => {
+                    text(Text::VerbindungsmarkeEditorLaedt)
                 }
-                Schreibgangsperre::Laedt => Text::VerbindungsmarkeEditorLaedt,
+                // Die Saetze von „Verbinden…“ enden auf „dann verbinden“ und
+                // passen hier Wort fuer Wort.
+                (Namenszweck::Verbinden, sperre) => sperre.meldung(),
             };
-            return Some(Err(text(grund).to_owned()));
+            return Some(Err(grund.to_owned()));
         }
         let Some(stelle) = self.ivars().eintraege.gewaehlte_stelle() else {
-            return Some(Err(text(Text::VerbindungsmarkeKeineAuswahl).to_owned()));
+            return Some(Err(Markenhindernis::KeinEintrag.meldung(zweck)));
         };
         let modell = self.ivars().modell.borrow();
         Some(
             geheimnisse::verbindungsname(modell.stand(), stelle)
-                .map_err(|hindernis| hindernis.meldung()),
+                .map_err(|hindernis| hindernis.meldung(zweck)),
         )
     }
 

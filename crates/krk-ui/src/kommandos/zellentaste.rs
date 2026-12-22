@@ -117,7 +117,7 @@ pub fn gehoert_der_zelle(zelle_laeuft: bool, traegt_befehlstaste: bool, seite: S
 
 #[cfg(test)]
 mod tests {
-    use krk_core::tasten::{Belegung, Kommando, ModMaske};
+    use krk_core::tasten::{Belegung, Kombination, Kommando, ModMaske};
 
     use crate::quellbaum::{aufrufstellen, quelldateien};
 
@@ -208,17 +208,36 @@ mod tests {
         ));
     }
 
-    /// Welche ausgelieferten Kombinationen die Regel ueberhaupt treffen kann:
-    /// die ohne `cmd` an einem Befehl der Editorseite. Ab Werk sind es zwei,
-    /// und eine weitere soll hier auffallen, damit ihr Verhalten in der
-    /// laufenden Zelle bewusst mitentschieden wird.
+    /// `opt+return` in einer laufenden Zelle der Geheimnistabelle bleibt ein
+    /// Zeilenumbruch und verbindet nicht; ohne laufende Zelle gehoert die
+    /// Taste dem Befehl.
     ///
-    /// **Nur das nackte `delete` begegnet einer laufenden Zelle.**
+    /// **Was sie nicht sieht:** ob der Feldeditor den durchgereichten Anschlag
+    /// wirklich als Umbruch schreibt und das Hauptmenue ihn unterwegs nicht
+    /// abfaengt; das zeigt allein das laufende Buendel.
+    #[test]
+    fn opt_return_bleibt_in_der_laufenden_zelle_ein_zeilenumbruch() {
+        let opt_return = Kombination::lesen("opt+return").expect("eine Kombination");
+        let befehlstaste = opt_return.maske().enthaelt(ModMaske::BEFEHL);
+        let seite = Kommando::VerbindungAusEintrag.wirkungsbereich().seite();
+        assert!(gehoert_der_zelle(true, befehlstaste, seite));
+        assert!(!gehoert_der_zelle(false, befehlstaste, seite));
+    }
+
+    /// Welche ausgelieferten Kombinationen die Regel ueberhaupt treffen kann:
+    /// die ohne `cmd` an einem Befehl der Editorseite. Die Liste steht
+    /// ausgeschrieben, und eine weitere soll hier auffallen, damit ihr
+    /// Verhalten in der laufenden Zelle bewusst mitentschieden wird.
+    ///
+    /// **Das nackte `delete` und `opt+return` begegnen einer laufenden
+    /// Zelle**, und beide gehoeren dort ihrem Text: `delete` nimmt ein Zeichen
+    /// zurueck, `opt+return` schreibt einen Zeilenumbruch, statt mit dem
+    /// Eintrag zu verbinden.
     /// `shift+f10` kopiert die Quicknote und ist allein in ihrer Form
     /// zulaessig; solange sie offen ist, ist die Tabelle ausgeblendet, und
     /// keine Zelle laeuft. Die Regel sieht den Anschlag deshalb nie.
     #[test]
-    fn ab_werk_trifft_die_regel_zwei_kombinationen_und_eine_begegnet_der_zelle() {
+    fn ab_werk_trifft_die_regel_genau_diese_kombinationen() {
         let belegung = Belegung::auslieferung();
         let mut getroffen: Vec<(String, String)> = Vec::new();
         for funktion in belegung.funktionen() {
@@ -235,6 +254,7 @@ mod tests {
         assert_eq!(
             getroffen,
             [
+                ("verbindung_aus_eintrag".to_owned(), "opt+return".to_owned()),
                 ("quicknote_kopieren".to_owned(), "shift+f10".to_owned()),
                 ("eintrag_loeschen".to_owned(), "delete".to_owned())
             ]

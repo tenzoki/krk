@@ -837,7 +837,9 @@ wirken können. Das trifft auf zwei Fälle zu:
   bearbeiten“ im Dateifenster und auf „Editor schließen“ im Editor. Welche der
   beiden ein Anschlag auslöst, entscheidet der Ort des Fokus. Ebenso liegt
   `delete` auf „In den Papierkorb räumen“ im Dateifenster und auf „Eintrag
-  löschen“ in den Eintragstabellen des Editors.
+  löschen“ in den Eintragstabellen des Editors, und `opt+return` auf
+  „Verbindung herstellen“ in der Leiste und auf „Verbindung aus secrets.txt
+  herstellen“ in der Tabelle der `secrets.txt`.
 - Beide bekommen ihn über KRK, und die eine wirkt nur in einem Teil der Lagen,
   in denen die andere wirkt. Dann geht die engere vor. So liegt `cmd+n` auf
   „Eintrag hinzufügen“, solange der Fokus im Editor vor einer der
@@ -2556,7 +2558,9 @@ ohne Kästchen: Doppelklick öffnet eine Zelle, `cmd+return` öffnet den Namen d
 gewählten Eintrags, `cmd+n` und `shift+cmd+return` legen einen leeren Eintrag
 ans Ende, `opt+cmd+up` und `opt+cmd+down` verschieben, `delete` und
 `shift+cmd+delete` löschen den ganzen Eintrag ohne Rückfrage, `cmd+z` nimmt jede
-Handlung zurück, und erst `cmd+s` schreibt. „Aufgabe abhaken oder öffnen“ ist
+Handlung zurück, und erst `cmd+s` schreibt. `opt+return` verbindet mit dem
+gewählten Eintrag, wenn die Datei die des Notizordners ist (unter
+„Verbindungen“, „Eine Verbindung herstellen“). „Aufgabe abhaken oder öffnen“ ist
 hier ausgegraut, ebenso Suchen, Ersetzen und der Zeilensprung. Eine Zeile ist so
 hoch wie ihr Text und wächst beim Tippen mit.
 
@@ -2865,10 +2869,12 @@ Wie die Datei aufgebaut ist und wie man sie ohne KRK entschlüsselt, steht in
 
 ### Verbindungen
 
-**Eine Verbindung ist ein Eintrag in `secrets.txt` und ein Lesezeichen in der
-Leiste, das ihn beim Namen nennt.** Gemeint ist immer die `secrets.txt` im
+**Eine Verbindung ist ein Eintrag in `secrets.txt`; ein Lesezeichen in der
+Leiste, das ihn beim Namen nennt, ist der kurze Weg dorthin, aber nicht
+nötig.** Gemeint ist immer die `secrets.txt` im
 Notizordner; aus einer in einem anderen Ordner entsteht keine Verbindung. Ein
-Klick auf das Lesezeichen liest den
+Klick auf das Lesezeichen oder `opt+return` am gewählten Eintrag der Tabelle
+liest den
 Eintrag und stellt die Verbindung her, etwa zu einer Freigabe auf einem
 Netzlaufwerk oder, über `sftp`, zu einem Ordner auf einem Server, der dann im
 Dateifenster steht wie ein lokaler.
@@ -2957,6 +2963,28 @@ Fokus in der Leiste. **Die Pfeiltasten wählen nur**: eine Auswahl, die mit
 `up` und `down` über eine Verbindung läuft, stellt keine her. Ordner und
 Textmarken öffnen dagegen weiter schon bei der Auswahl.
 
+**Ein Eintrag ohne Lesezeichen verbindet mit `opt+return` in der Tabelle von
+`secrets.txt`.** Man öffnet die `secrets.txt` des Notizordners im Editor in der
+Formatansicht, wählt die Zeile des Eintrags und drückt `opt+return`; im
+Hauptmenü heißt der Befehl **„Verbindung aus secrets.txt herstellen“** und steht
+unmittelbar unter „Verbindung herstellen“. Ein Lesezeichen entsteht dabei
+nicht. Ab dem Tastendruck geschieht dasselbe wie nach einem Klick in der
+Leiste. **Solange eine Zelle offen ist, schreibt `opt+return` dort weiter einen
+Zeilenumbruch** und verbindet nicht; erst die Zelle übernehmen, sichern, dann
+verbinden. Zeigt der Editor etwas anderes, auch `secrets.txt` in der
+Rohansicht, ist der Befehl ausgegraut. KRK verbindet nicht, und die Statuszeile
+nennt den Grund, in diesen Lagen:
+
+| Lage | Was zu tun ist |
+|---|---|
+| Die offene `secrets.txt` liegt nicht im Notizordner | Verbindungen entstehen allein aus der im Notizordner. |
+| Keine Zeile gewählt | Den Eintrag wählen. |
+| `secrets.txt` hat im Editor ungesicherte Änderungen oder ist noch nie gesichert | Erst sichern: gelesen wird der Stand auf der Platte. |
+| `secrets.txt` wird im Editor gerade geöffnet | Warten, bis sie offen ist. |
+| Der Eintrag hat keinen Namen | Einen vergeben; KRK findet ihn allein über den Namen. |
+| Der Eintrag nennt kein Protokoll oder eines, das KRK nicht kennt | Eines aus der Tabelle unten eintragen. |
+| Mehrere Einträge tragen denselben Namen | Erst einen umbenennen. |
+
 KRK liest `secrets.txt` dafür mit dem gemerkten Schlüssel oder fragt nach der
 PIN, sucht den Eintrag mit dem Namen der Verbindung und verbindet je nach
 Protokoll auf einem von drei Wegen. Gelesen wird der gesicherte Stand auf der
@@ -3001,10 +3029,14 @@ Ein zweiter Klick, während eine Verbindung noch hergestellt wird, meldet das
 und startet keine zweite. Das Einhängen läuft im Hintergrund; KRK bleibt dabei
 bedienbar, abbrechen lässt es sich aber nicht.
 
-**Mit einer eigenen `keymap.toml` trägt „Verbindung herstellen“ keine Taste.**
-Der Klick wirkt trotzdem. `opt+return` weist man einzeln zu: **F1**, den Befehl
+**Mit einer eigenen `keymap.toml` tragen „Verbindung herstellen“ und
+„Verbindung aus secrets.txt herstellen“ keine Taste, solange sie nicht darin
+stehen.** Der Klick und die Einträge im Hauptmenü wirken trotzdem. `opt+return`
+weist man jedem der beiden einzeln zu: **F1**, den Befehl
 in der Gruppe „Leiste“ wählen, `cmd+t`, `opt+return` drücken,
-„Fertig“.
+„Fertig“. Beide behalten die Taste, denn der eine wirkt allein in der Leiste
+und der andere allein im Editor. **Nicht `cmd+r`**: es brächte die Tasten zwar
+mit, setzt aber die ganze eigene Belegung zurück.
 
 #### Ordner auf einem Server
 

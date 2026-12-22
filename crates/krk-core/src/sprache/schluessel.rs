@@ -41,6 +41,8 @@ pub enum Text {
     WirkungsbereichAufgaben,
     /// `Wirkungsbereich::Geheimnisse`.
     WirkungsbereichGeheimnisse,
+    /// `Wirkungsbereich::Geheimnistabelle`.
+    WirkungsbereichGeheimnistabelle,
     /// `Wirkungsbereich::Quicknote`.
     WirkungsbereichQuicknote,
     /// `Wirkungsbereich::Notiztext`.
@@ -1991,6 +1993,15 @@ pub enum Text {
     /// `cmd+d` hat das Lesezeichen der Gruppe „Verbindungen“ angelegt;
     /// `{name}`.
     VerbindungsmarkeAngelegt,
+    /// „Verbindung aus secrets.txt herstellen“ ohne gewaehlten Eintrag.
+    VerbindungAusEintragKeineAuswahl,
+    /// Derselbe Befehl an einem Eintrag ohne Namen.
+    VerbindungAusEintragNameLeer,
+    /// Derselbe Befehl an einem Eintrag ohne Protokoll; `{name}`.
+    VerbindungAusEintragOhneProtokoll,
+    /// Derselbe Befehl an einem Eintrag mit unbekanntem Protokoll; `{name}`,
+    /// `{protokoll}`, `{bekannte}`.
+    VerbindungAusEintragProtokollUnbekannt,
     /// Der Grund im Blatt „Verbinden“, wenn der Name in `secrets.txt` schon steht; `{name}`.
     VerbindenNameVergeben,
     /// Der Schreibgang nach `secrets.txt` ist gescheitert; `{name}`, `{grund}`.
@@ -2020,7 +2031,7 @@ pub enum Text {
 
 impl Text {
     /// Alle Schluessel, in der Reihenfolge der Aufzaehlung.
-    pub const ALLE: [Text; 817] = [
+    pub const ALLE: [Text; 822] = [
         Text::WirkungsbereichDateifenster,
         Text::WirkungsbereichLeiste,
         Text::WirkungsbereichDateibereiche,
@@ -2030,6 +2041,7 @@ impl Text {
         Text::WirkungsbereichEintragsdatei,
         Text::WirkungsbereichAufgaben,
         Text::WirkungsbereichGeheimnisse,
+        Text::WirkungsbereichGeheimnistabelle,
         Text::WirkungsbereichQuicknote,
         Text::WirkungsbereichNotiztext,
         Text::WirkungsbereichTabbereich,
@@ -2826,6 +2838,10 @@ impl Text {
         Text::VerbindungsmarkeEditorLaedt,
         Text::VerbindungsmarkeNurNotizordner,
         Text::VerbindungsmarkeAngelegt,
+        Text::VerbindungAusEintragKeineAuswahl,
+        Text::VerbindungAusEintragNameLeer,
+        Text::VerbindungAusEintragOhneProtokoll,
+        Text::VerbindungAusEintragProtokollUnbekannt,
         Text::VerbindenNameVergeben,
         Text::VerbindenNichtEingetragen,
         Text::VerbindenFrage,

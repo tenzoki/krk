@@ -21,6 +21,7 @@ pub(in super::super) const fn text(schluessel: Text) -> &'static str {
         Text::WirkungsbereichEintragsdatei => "fichiers d’entrées dans l’Éditeur",
         Text::WirkungsbereichAufgaben => "tâches dans l’Éditeur",
         Text::WirkungsbereichGeheimnisse => "secrets dans l’Éditeur",
+        Text::WirkungsbereichGeheimnistabelle => "tableau des secrets dans l’Éditeur",
         Text::WirkungsbereichQuicknote => "Quicknote dans l’Éditeur",
         Text::WirkungsbereichNotiztext => "Quicknote et comptes rendus dans l’Éditeur",
         Text::WirkungsbereichTabbereich => "volet de fichiers et Aperçu",
@@ -1445,6 +1446,18 @@ pub(in super::super) const fn text(schluessel: Text) -> &'static str {
             "Les connexions se créent uniquement à partir du secrets.txt du dossier de notes\u{202f}; le fichier ouvert dans l’éditeur se trouve dans un autre dossier."
         }
         Text::VerbindungsmarkeAngelegt => "Signet «\u{a0}{name}\u{a0}» créé parmi les connexions.",
+        Text::VerbindungAusEintragKeineAuswahl => {
+            "Aucune entrée n’est sélectionnée dans le tableau\u{202f}; KRK se connecte à l’entrée sélectionnée."
+        }
+        Text::VerbindungAusEintragNameLeer => {
+            "L’entrée sélectionnée n’a pas de nom\u{202f}; pour se connecter, KRK ne la retrouve que par son nom."
+        }
+        Text::VerbindungAusEintragOhneProtokoll => {
+            "«\u{a0}{name}\u{a0}» n’indique aucun protocole\u{202f}; sans protocole, KRK ne se connecte pas."
+        }
+        Text::VerbindungAusEintragProtokollUnbekannt => {
+            "«\u{a0}{name}\u{a0}» indique le protocole «\u{a0}{protokoll}\u{a0}», que KRK ne connaît pas. Protocoles connus\u{a0}: {bekannte}."
+        }
         Text::VerbindenNameVergeben => "secrets.txt contient déjà une entrée «\u{a0}{name}\u{a0}».",
         Text::VerbindenNichtEingetragen => {
             "Impossible d’inscrire «\u{a0}{name}\u{a0}» dans secrets.txt\u{a0}: {grund}"
@@ -1649,6 +1662,7 @@ pub(in super::super) const fn kommandoname(schluessel: Kommando) -> &'static str
         Kommando::LesezeichenHoch => "Déplacer le signet vers le haut",
         Kommando::LesezeichenRunter => "Déplacer le signet vers le bas",
         Kommando::VerbindungHerstellen => "Établir la connexion",
+        Kommando::VerbindungAusEintrag => "Établir la connexion depuis secrets.txt",
         Kommando::FokusLeiste => "Focus sur la barre des signets et des volumes",
         Kommando::FokusDateifenster => "Focus de retour sur le volet de fichiers",
         Kommando::FokusVorschau => "Focus sur l’Aperçu",

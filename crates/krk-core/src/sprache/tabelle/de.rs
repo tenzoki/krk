@@ -21,6 +21,7 @@ pub(in super::super) const fn text(schluessel: Text) -> &'static str {
         Text::WirkungsbereichEintragsdatei => "Eintragsdateien im Editor",
         Text::WirkungsbereichAufgaben => "Aufgaben im Editor",
         Text::WirkungsbereichGeheimnisse => "Geheimnisse im Editor",
+        Text::WirkungsbereichGeheimnistabelle => "Tabelle der Geheimnisse im Editor",
         Text::WirkungsbereichQuicknote => "Quicknote im Editor",
         Text::WirkungsbereichNotiztext => "Quicknote und Protokolle im Editor",
         Text::WirkungsbereichTabbereich => "Dateifenster und Vorschau",
@@ -1342,6 +1343,18 @@ pub(in super::super) const fn text(schluessel: Text) -> &'static str {
             "Verbindungen entstehen allein aus der secrets.txt im Notizordner; die Datei im Editor liegt in einem anderen Ordner."
         }
         Text::VerbindungsmarkeAngelegt => "Lesezeichen „{name}“ unter den Verbindungen angelegt.",
+        Text::VerbindungAusEintragKeineAuswahl => {
+            "In der Tabelle ist kein Eintrag gewählt; verbunden wird der gewählte."
+        }
+        Text::VerbindungAusEintragNameLeer => {
+            "Der gewählte Eintrag hat keinen Namen; KRK findet ihn zum Verbinden allein über den Namen."
+        }
+        Text::VerbindungAusEintragOhneProtokoll => {
+            "„{name}“ nennt kein Protokoll; ohne eines verbindet KRK nicht."
+        }
+        Text::VerbindungAusEintragProtokollUnbekannt => {
+            "„{name}“ nennt das Protokoll „{protokoll}“, das KRK nicht kennt. Bekannt sind: {bekannte}."
+        }
         Text::VerbindenNameVergeben => "In secrets.txt steht schon ein Eintrag „{name}“.",
         Text::VerbindenNichtEingetragen => {
             "„{name}“ ließ sich nicht in secrets.txt eintragen: {grund}"
@@ -1551,6 +1564,7 @@ pub(in super::super) const fn kommandoname(schluessel: Kommando) -> &'static str
         Kommando::LesezeichenHoch => "Lesezeichen nach oben verschieben",
         Kommando::LesezeichenRunter => "Lesezeichen nach unten verschieben",
         Kommando::VerbindungHerstellen => "Verbindung herstellen",
+        Kommando::VerbindungAusEintrag => "Verbindung aus secrets.txt herstellen",
         Kommando::FokusLeiste => "Fokus in die Lesezeichen- und Geräteleiste",
         Kommando::FokusDateifenster => "Fokus zurück in das Dateifenster",
         Kommando::FokusVorschau => "Fokus in das Vorschaufenster",

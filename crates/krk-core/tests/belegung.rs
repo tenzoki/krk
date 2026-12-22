@@ -2632,7 +2632,8 @@ fn jedes_kommando_traegt_genau_einen_wirkungsbereich() {
         // `Quicknote` mit der
         // Quicknote auf F10, `Notiztext` mit den Protokollknoepfen,
         // `Bildfolge` mit den drei Befehlen der Bildfolge,
-        // `Trenntext` und `Csv` mit den Befehlen der Tabelle einer CSV.
+        // `Trenntext` und `Csv` mit den Befehlen der Tabelle einer CSV,
+        // `Geheimnistabelle` mit dem Verbinden aus der Tabelle.
         let bereich = kommando.wirkungsbereich();
         assert!(
             matches!(
@@ -2646,6 +2647,7 @@ fn jedes_kommando_traegt_genau_einen_wirkungsbereich() {
                     | Wirkungsbereich::Eintragsdatei
                     | Wirkungsbereich::Aufgaben
                     | Wirkungsbereich::Geheimnisse
+                    | Wirkungsbereich::Geheimnistabelle
                     | Wirkungsbereich::Quicknote
                     | Wirkungsbereich::Notiztext
                     | Wirkungsbereich::Tabbereich
@@ -3074,7 +3076,7 @@ fn pin_aendern_traegt_den_bereich_der_geheimnisse() {
 /// [`varianten_der_aufzaehlung`] aus dem Quelltext der Aufzaehlung; ein Wert
 /// ohne Zeile in diesem Feld wird dort rot, statt still ungeprueft zu bleiben
 /// (`shared/issues/260826-1302_*_ein-achter-wirkungsbereich-uebersetzt-ohne-eintrag-im-beschriftungsfeld-der-doc-kommentar-sagt-das-gegenteil.md`).
-const BESCHRIFTUNGEN: [(Wirkungsbereich, &str); 18] = [
+const BESCHRIFTUNGEN: [(Wirkungsbereich, &str); 19] = [
     (Wirkungsbereich::Dateifenster, "Dateifenster"),
     (Wirkungsbereich::Leiste, "Lesezeichen- und Geräteleiste"),
     (
@@ -3107,6 +3109,10 @@ const BESCHRIFTUNGEN: [(Wirkungsbereich, &str); 18] = [
     (
         Wirkungsbereich::Notiztext,
         "Quicknote und Protokolle im Editor",
+    ),
+    (
+        Wirkungsbereich::Geheimnistabelle,
+        "Tabelle der Geheimnisse im Editor",
     ),
 ];
 
@@ -3141,6 +3147,7 @@ fn stelle_im_feld(bereich: Wirkungsbereich) -> usize {
         Wirkungsbereich::Trenntext => 15,
         Wirkungsbereich::Csv => 16,
         Wirkungsbereich::Notiztext => 17,
+        Wirkungsbereich::Geheimnistabelle => 18,
     }
 }
 
@@ -3577,6 +3584,31 @@ fn die_auslieferung_teilt_opt_cmd_e_zwischen_terminal_und_editor() {
             Nachschlag::Unbelegt
         ),
         "opt+shift+cmd+e ist belegt"
+    );
+}
+
+/// `opt+return` teilen „Verbindung herstellen“ in der Leiste und „Verbindung
+/// aus secrets.txt herstellen“ in der Tabelle der Geheimnisse, als Ausschluss
+/// in der Reihenfolge der Datei. An der Reihenfolge haengt, welcher der zwei
+/// im Menue das Kuerzel zeigt.
+#[test]
+fn die_auslieferung_teilt_opt_return_zwischen_leiste_und_geheimnistabelle() {
+    let belegung = Belegung::auslieferung();
+    assert!(belegung.konflikte().is_empty());
+    let Nachschlag::Geteilt(erste, zweite) = belegung.nachschlag(kombi("opt+return").tastendruck())
+    else {
+        panic!("opt+return ergibt keinen geteilten Nachschlag");
+    };
+    assert_eq!(erste.kennung(), "verbindung_herstellen");
+    assert_eq!(zweite.kennung(), "verbindung_aus_eintrag");
+    assert_eq!(
+        Kommando::VerbindungAusEintrag.wirkungsbereich(),
+        Wirkungsbereich::Geheimnistabelle
+    );
+    assert!(
+        Kommando::VerbindungHerstellen
+            .wirkungsbereich()
+            .schliesst_aus(Wirkungsbereich::Geheimnistabelle)
     );
 }
 

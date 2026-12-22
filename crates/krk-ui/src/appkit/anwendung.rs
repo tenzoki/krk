@@ -286,7 +286,7 @@ use krk_core::ablage::{
 };
 use krk_core::fern::Zugangsregister;
 use krk_core::fern::rechnerschluessel::Gescannt;
-use krk_core::heimordner::eintraege::geheimnisse::Suchfehler;
+use krk_core::heimordner::eintraege::geheimnisse::{Namenszweck, Suchfehler};
 use krk_core::heimordner::gemeinsam::Pruefstueck;
 use krk_core::heimordner::ort::{self, Notizort, Ortsfehler};
 use krk_core::heimordner::schluesselmerker::Schluesselmerker;
@@ -3922,7 +3922,7 @@ impl Anwendungsdelegierter {
     fn anlegeziel(&self, seite: Fensterseite) -> Option<Anlegeweg> {
         if self.fokus() == Fokus::Editor {
             let editor = self.ivars().editor.get()?;
-            match editor.verbindungsname() {
+            match editor.verbindungsname(Namenszweck::Lesezeichen) {
                 Some(Ok(name)) => return Some(Anlegeweg::Verbindung(name)),
                 Some(Err(grund)) => {
                     self.antwort_zeigen(seite, &grund);
@@ -5878,6 +5878,9 @@ impl Anwendungsdelegierter {
             // der Befehl durch den Auffangzweig unten und taete nichts
             // (Schritt 8 des Plans der sechs Felder).
             Kommando::VerbindungHerstellen => self.gewaehlte_verbindung_herstellen(),
+            // Derselbe Zuschnitt, mit dem Namen aus der Tabelle von
+            // `secrets.txt` statt aus der Leiste.
+            Kommando::VerbindungAusEintrag => self.verbindung_aus_eintrag_herstellen(),
             Kommando::FokusLeiste => self.fokus_holen(Fokus::Leiste),
             Kommando::FokusDateifenster => self.fokus_holen(Fokus::Dateifenster),
             // Wie `VorschauUmschalten` daneben: der Fokusbefehl holt seinen
@@ -11298,8 +11301,37 @@ impl Anwendungsdelegierter {
         true
     }
 
+    /// „Verbindung aus secrets.txt herstellen“: der in der Tabelle von
+    /// `secrets.txt` gewaehlte Eintrag, ohne dass ein Lesezeichen entsteht.
+    ///
+    /// **Aus dem Editor kommt allein der Name**
+    /// ([`Editorbereich::verbindungsname`], dieselbe Frage wie `cmd+d`); alles
+    /// Weitere liest [`Self::verbindung_herstellen`] wie nach einem Klick in
+    /// der Leiste aus der gesicherten Datei. Ein Grund, aus dem nichts
+    /// verbunden wird, steht in der Statuszeile des aktiven Dateifensters.
+    ///
+    /// `false` allein, wenn der Editor die Tabelle nicht zeigt; das weist der
+    /// Wirkungsbereich vorher ab.
+    fn verbindung_aus_eintrag_herstellen(&self) -> bool {
+        let antwort = self
+            .ivars()
+            .editor
+            .get()
+            .and_then(|editor| editor.verbindungsname(Namenszweck::Verbinden));
+        match antwort {
+            Some(Ok(name)) => self.verbindung_herstellen(name, None),
+            Some(Err(grund)) => {
+                let aktiv = self.ivars().modell.borrow().aktiv();
+                self.antwort_zeigen(aktiv, &grund);
+            }
+            None => return false,
+        }
+        true
+    }
+
     /// Stellt die Verbindung `name` aus `secrets.txt` her: der Klick auf ihre
-    /// Zeile und der Befehl „Verbindung herstellen“ (Entscheidungen 12 und 14).
+    /// Zeile, der Befehl „Verbindung herstellen“ (Entscheidungen 12 und 14) und
+    /// [`Self::verbindung_aus_eintrag_herstellen`].
     ///
     /// **Auf dem Hauptfaden steht hier ein einziger Systemaufruf**, der
     /// `stat(2)` aus [`tresorweg::groesse`]: fehlt `secrets.txt` oder ist sie
@@ -16032,7 +16064,7 @@ mod zweigproben {
     ///
     /// `NeuerungenZeigen` ist der erste, und bis zur krkhome-Arbeit hielt ihn
     /// eine eigene Probe im Pruefmodul der Neuerungen.
-    const BEFEHLE: [&str; 26] = [
+    const BEFEHLE: [&str; 27] = [
         "NeuerungenZeigen",
         "Notizordner",
         "ProtokollAnlegen",
@@ -16059,6 +16091,7 @@ mod zweigproben {
         "BildZurueck",
         "ZumBild",
         "VerbindungHerstellen",
+        "VerbindungAusEintrag",
     ];
 
     #[test]
@@ -19380,8 +19413,9 @@ mod kontextproben {
     /// Die zwei Verbindungswege reissen nirgends ab (261016, Schritte 6 bis 8
     /// des Plans der sechs Felder).
     ///
-    /// **Klick und Befehl**: der Befehl fragt die gewaehlte Verbindung, der
-    /// Klick kommt ueber die Senke der Leiste, beide gehen durch
+    /// **Klick und Befehle**: der Befehl der Leiste fragt die gewaehlte
+    /// Verbindung, der des Editors den Namen des gewaehlten Eintrags, der
+    /// Klick kommt ueber die Senke der Leiste, alle gehen durch
     /// `verbindung_herstellen` in den Faden und kommen in
     /// `verbindung_einziehen` an. **„Verbinden…“**: Blatt, Schluessel,
     /// Schreibgang, Ausgang, Lesezeichen mit `Ziel::Verbindung`. Und eine
@@ -19393,12 +19427,23 @@ mod kontextproben {
     #[test]
     fn der_verbindungsweg_reisst_nirgends_ab() {
         let datei = diese_datei();
-        let glieder: [(&str, &[&str]); 15] = [
+        let glieder: [(&str, &[&str]); 16] = [
             (
                 "gewaehlte_verbindung_herstellen",
                 &[
                     concat!(".gewaehlte_", "verbindung()"),
                     concat!("self.verbindung_", "herstellen(name, None)"),
+                ],
+            ),
+            (
+                "verbindung_aus_eintrag_herstellen",
+                &[
+                    concat!(".verbindungs", "name(Namenszweck::Verbinden)"),
+                    concat!(
+                        "Some(Ok(name)) => self.verbindung_",
+                        "herstellen(name, None)"
+                    ),
+                    concat!("self.antwort_", "zeigen(aktiv, &grund)"),
                 ],
             ),
             (
@@ -19641,6 +19686,7 @@ mod kontextproben {
         };
         let ruempfe = [
             "gewaehlte_verbindung_herstellen",
+            "verbindung_aus_eintrag_herstellen",
             "verbindung_herstellen",
             "verbindung_starten",
             "verbindung_einziehen",
@@ -19906,7 +19952,10 @@ mod kontextproben {
         let datei = diese_datei();
         let ziel = rumpf(&datei, "anlegeziel");
         let frage = ziel
-            .find(concat!("editor.verbindungs", "name()"))
+            .find(concat!(
+                "editor.verbindungs",
+                "name(Namenszweck::Lesezeichen)"
+            ))
             .expect("anlegeziel fragt verbindungsname nicht");
         let sperre = ziel
             .find(concat!("editor.textmarke_", "verweigert()"))
@@ -19947,6 +19996,37 @@ mod kontextproben {
         assert!(!aus_dem_editor.contains(concat!(".lesezeichen_", "aendern(")));
         assert!(!aus_dem_editor.contains(concat!("Aenderung::", "Anlegen")));
         verbindungsmarke_anlegen_nimmt_allein_den_namen(&datei);
+    }
+
+    /// `opt+return` in der Tabelle von `secrets.txt` verbindet allein mit dem
+    /// Namen und legt kein Lesezeichen an.
+    ///
+    /// Der Rumpf nennt weder einen Weg nach `bookmarks.toml` noch ein anderes
+    /// Feld des Eintrags. **Was sie nicht sieht:** eine Wirkung in einer tiefer
+    /// gerufenen Funktion; `verbindung_herstellen` ist derselbe Weg wie nach
+    /// einem Klick, und dass `verbindungsname` allein den Namen herausgibt,
+    /// haelt `verbindungsname_liefert_allein_den_namen_oder_ein_hindernis` im
+    /// Kern.
+    #[test]
+    fn opt_return_in_den_geheimnissen_verbindet_ohne_lesezeichen() {
+        let rumpf = rumpf(&diese_datei(), "verbindung_aus_eintrag_herstellen");
+        for nadel in [
+            concat!("verbindungs", "marke"),
+            concat!("lese", "zeichen"),
+            concat!("Anlege", "weg"),
+            "protokoll",
+            "adresse",
+            "konto",
+            "passwort",
+            "notizen",
+            "geheimnis(",
+            ".stand(",
+        ] {
+            assert!(
+                !rumpf.contains(nadel),
+                "der Weg aus der Tabelle enthaelt {nadel}"
+            );
+        }
     }
 
     /// Die zwei Arten von Klick erreichen ihre zwei Zweige (260918).
