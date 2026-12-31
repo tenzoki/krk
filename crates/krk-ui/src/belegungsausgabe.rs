@@ -717,7 +717,7 @@ mod tests {
     /// `261111-0809-spec-menue-navigation-und-notizordner-mit-minutes.md`).
     ///
     /// Die Erwartung kommt wie beim Abschnitt „Home" aus [`nach_bereichen`];
-    /// welche zwoelf es sind, haelt
+    /// welche es sind, haelt
     /// `der_bereich_navigation_fuehrt_genau_diese_befehle_in_dieser_folge` im
     /// Belegungsmodell.
     #[test]
@@ -749,7 +749,7 @@ mod tests {
             .filter(|funktion| !funktion.tasten().is_empty())
             .map(Funktion::name)
             .collect();
-        assert_eq!(erwartet.len(), 12, "ab Werk sind nicht alle zwoelf belegt");
+        assert_eq!(erwartet.len(), 14, "ab Werk sind nicht alle belegt");
 
         let kopf = format!("## {}", Funktionsbereich::Navigation.name());
         let abschnitt = text

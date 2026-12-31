@@ -1511,6 +1511,8 @@ pub(in super::super) const fn kommandoname(schluessel: Kommando) -> &'static str
         Kommando::Listenende => "An das Ende der Liste",
         Kommando::Oeffnen => "In den ausgewählten Ordner einsteigen",
         Kommando::OrdnerAufwaerts => "In den übergeordneten Ordner",
+        Kommando::OrtZurueck => "Zum vorigen Ort des Tabs",
+        Kommando::OrtVor => "Zum nächsten Ort des Tabs",
         Kommando::OrdnerDerDatei => "Ordner der angezeigten Datei zeigen",
         Kommando::OrdnerAngleichen => "Anderes Dateifenster auf diesen Ordner stellen",
         Kommando::Pfadeingabe => "Pfad eingeben und dorthin springen",

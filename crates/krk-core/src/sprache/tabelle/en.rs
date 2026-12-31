@@ -1431,6 +1431,8 @@ pub(in super::super) const fn kommandoname(schluessel: Kommando) -> &'static str
         Kommando::Listenende => "Go to End of List",
         Kommando::Oeffnen => "Enter Selected Folder",
         Kommando::OrdnerAufwaerts => "Go to Parent Folder",
+        Kommando::OrtZurueck => "Go Back in Tab",
+        Kommando::OrtVor => "Go Forward in Tab",
         Kommando::OrdnerDerDatei => "Show Folder of Displayed File",
         Kommando::OrdnerAngleichen => "Set Other File Pane to This Folder",
         Kommando::Pfadeingabe => "Enter Path and Go There",

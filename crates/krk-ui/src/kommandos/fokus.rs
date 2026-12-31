@@ -929,6 +929,8 @@ mod tests {
             // Die Ordnernavigation aus C2.
             Kommando::Oeffnen,
             Kommando::OrdnerAufwaerts,
+            Kommando::OrtZurueck,
+            Kommando::OrtVor,
             Kommando::Pfadeingabe,
             Kommando::SeiteHoch,
             Kommando::SeiteRunter,

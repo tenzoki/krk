@@ -12,8 +12,8 @@
 //!    Fernzugang::startordner(startpfad)   ──> REALPATH, STAT
 //! ```
 //!
-//! **Ein Zugang lebt, solange jemand ein `Arc` auf ihn haelt**: ein Tab, ein
-//! Lesevorgang, ein Vorgang. Das Register haelt allein ein `Weak` und haelt ihn
+//! **Ein Zugang lebt, solange jemand ein `Arc` auf ihn haelt**: ein Tab, der
+//! Verlauf eines Tabs, ein Lesevorgang, ein Vorgang. Das Register haelt allein ein `Weak` und haelt ihn
 //! damit nicht am Leben. Faellt der letzte `Arc`, faellt das Gespraech, und mit
 //! ihm die Standardeingabe von `ssh`; `ssh` endet darauf, und der
 //! Gespraechsfaden erntet den Prozess. **Das Fallenlassen wartet auf nichts**

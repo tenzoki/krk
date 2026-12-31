@@ -39,7 +39,7 @@
 #
 # Eine Funktion traegt genau einen Eintrag, auch wenn sie mehrere
 # Kombinationen hat. Das ist die Ein-Zeilen-Regel der Belegungsansicht aus C3.
-# Ausgeliefert sind 120 Funktionen mit zusammen 119 Kombinationen.
+# Ausgeliefert sind 122 Funktionen mit zusammen 121 Kombinationen.
 #
 # Die Reihenfolge der Bloecke ist nicht gleichgueltig. `belegungsmodell::
 # nach_bereichen` gibt die Funktionen einer Gruppe in der Reihenfolge zurueck,
@@ -50,7 +50,7 @@
 # (`der_bereich_home_fuehrt_genau_diese_befehle_in_dieser_folge`) und seit dem
 # 261111 "Navigation"
 # (`der_bereich_navigation_fuehrt_genau_diese_befehle_in_dieser_folge`), dessen
-# zwoelf Befehle im Block "C2: Navigation in der Liste" und, als letzter,
+# vierzehn Befehle im Block "C2: Navigation in der Liste" und, als letzter,
 # "zwischenablage_springen" im Block C10 stehen; zwischen beiden steht kein
 # Befehl dieses Menues, also ist kein Block gewandert. Fuer die uebrigen Menues
 # haelt keine Probe die Folge. Welche Gruppe eine Funktion bekommt, kommt
@@ -285,6 +285,19 @@ tasten = ["left", "cmd+up"]
 # und einer Zusatztaste davor; die Zusatztaste faellt ersatzlos weg. cmd+up legt
 # der Finder auf denselben Aufstieg, und der Nutzer hat es am 260804
 # ausdruecklich als Finder-Gewohnheit gewollt; es bleibt deshalb stehen.
+
+[[funktion]]
+id = "ort_zurueck"
+tasten = ["cmd+left"]
+# Der Verlauf des Tabs, wie in einem Browser; seit dem 261231. cmd+left und
+# cmd+right waren seit dem 260805 frei. In Textfeldern und im Editor wirken die
+# zwei Befehle nicht, und die Tasten bewegen dort die Schreibmarke an Anfang und
+# Ende der Zeile. Damit sie dort ankommen, zeigt der Menueeintrag sein Kuerzel
+# nicht (`menuemodell::gehoert_der_schreibmarke`).
+
+[[funktion]]
+id = "ort_vor"
+tasten = ["cmd+right"]
 
 [[funktion]]
 id = "ordner_der_datei"

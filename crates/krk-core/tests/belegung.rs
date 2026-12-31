@@ -4091,3 +4091,25 @@ fn die_neuen_kombinationen_tragen_ab_werk_keinen_konflikt() {
         belegung.konflikte()
     );
 }
+
+/// `cmd+left` und `cmd+right` gehen im Verlauf des Tabs, jede allein, und
+/// allein mit dem Fokus im Dateifenster: in jedem Textfeld bleiben sie die
+/// Bewegung der Schreibmarke.
+#[test]
+fn cmd_links_und_cmd_rechts_gehen_im_verlauf_des_tabs() {
+    let belegung = Belegung::auslieferung();
+    for (taste, kommando) in [
+        ("cmd+left", Kommando::OrtZurueck),
+        ("cmd+right", Kommando::OrtVor),
+    ] {
+        assert!(matches!(
+            belegung.nachschlag(kombi(taste).tastendruck()),
+            Nachschlag::Funktion(funktion) if funktion.kommando() == Some(kommando)
+        ));
+        assert_eq!(kommando.wirkungsbereich(), Wirkungsbereich::Dateifenster);
+        assert_eq!(
+            kommando.ortsbedarf(),
+            Kommando::OrdnerAufwaerts.ortsbedarf()
+        );
+    }
+}

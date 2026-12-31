@@ -62,6 +62,14 @@
 //! bekommt keinen Durchlauf und keinen Gitlauf, und die Sitzung schreibt seinen
 //! Rueckkehrordner. Wer an der Wurzel des Archivs aufsteigt, kommt in den
 //! Rueckkehrordner und waehlt dort die Archivdatei.
+//!
+//! # Jeder Tab fuehrt einen Verlauf seiner Orte
+//!
+//! [`Verlauf`] traegt die Orte, die der Tab vorher zeigte, und die, von denen
+//! er zurueckgegangen ist. Eingetragen wird an einer Stelle,
+//! [`Tabliste::ort_setzen_an`], also auf jedem Weg, der den Ort eines Tabs
+//! wechselt; [`Tabliste::zurueck`] und [`Tabliste::vor`] gehen darin. Ein neuer
+//! Tab beginnt leer, und die Sitzung schreibt den Verlauf nicht.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -197,6 +205,67 @@ impl Tabort {
 struct Rueckfall {
     ort: FernerOrt,
     name: String,
+    /// Der Verlauf vor dem Betreten: ein Versuch, der zurueckfaellt, hinterlaesst
+    /// darin keine Spur und nimmt den Weg nach vorn nicht weg.
+    verlauf: Verlauf,
+}
+
+/// Wie viele Orte ein Tab je Richtung hoechstens behaelt; der aelteste faellt.
+///
+/// Die Grenze haelt den Speicher eines Tabs beschraenkt, der lange offen
+/// steht, vor allem wegen der Archive (siehe [`Verlauf`]).
+const HOECHSTENS_VERLAUF: usize = 100;
+
+/// Ein Ort im [`Verlauf`] und der Name, auf dem die Auswahl beim Verlassen
+/// stand; die Rueckkehr waehlt ihn wieder.
+#[derive(Debug, Clone)]
+struct Verlaufsort {
+    ort: Tabort,
+    auswahl: Option<String>,
+}
+
+/// Die Orte, zwischen denen „Zum vorigen Ort des Tabs" und „Zum naechsten Ort
+/// des Tabs" gehen. Der juengste steht in beiden Listen hinten.
+///
+/// **Ein Eintrag haelt den Zugang seines Orts am Leben**: bei einem Ordner auf
+/// einem Server das Gespraech und damit `ssh`, bei einem Archiv dessen
+/// Inhaltsverzeichnis. Schwach gemerkt liefe der Rueckweg auf den Server ins
+/// Leere, sobald kein Tab ihn mehr zeigt, denn neu verbunden wird nie still.
+/// Beides faellt mit dem Tab oder mit dem Eintrag.
+#[derive(Debug, Clone, Default)]
+struct Verlauf {
+    zurueck: Vec<Verlaufsort>,
+    vor: Vec<Verlaufsort>,
+}
+
+impl Verlauf {
+    /// Legt `ort` hinten an eine der zwei Listen und haelt die Grenze.
+    fn anhaengen(liste: &mut Vec<Verlaufsort>, ort: Verlaufsort) {
+        if liste.len() >= HOECHSTENS_VERLAUF {
+            liste.remove(0);
+        }
+        liste.push(ort);
+    }
+
+    /// Nimmt am juengsten Ende beider Listen weg, was `ort` selbst ist: dorthin
+    /// zu gehen waere ein Schritt ohne sichtbare Wirkung.
+    fn ohne_schritt_auf(&mut self, ort: &Tabort) {
+        for liste in [&mut self.zurueck, &mut self.vor] {
+            while liste
+                .last()
+                .is_some_and(|letzter| letzter.ort.gleicher_ort(ort))
+            {
+                liste.pop();
+            }
+        }
+    }
+}
+
+/// In welche Richtung [`Tabliste::im_verlauf_gehen`] geht.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Verlaufsrichtung {
+    Zurueck,
+    Vor,
 }
 
 /// Der Ort, auf den ein Archivtab ausweicht, weil sein eigener weggefallen
@@ -247,6 +316,8 @@ pub struct Tabinhalt {
     /// Welcher Tab auf welchem Ort das ist; siehe [`Tabstand`].
     stand: Tabstand,
     ort: Tabort,
+    /// Woher der Tab kam und wohin er wieder vorgehen kann.
+    verlauf: Verlauf,
     modell: Ordnermodell,
     lesevorgang: Option<Lesevorgang>,
     /// Der Durchlauf ueber die Unterbaeume, falls einer laeuft.
@@ -387,6 +458,7 @@ impl Tabinhalt {
         Self {
             stand: Tabstand(NAECHSTER_TABSTAND.fetch_add(1, Ordering::Relaxed)),
             ort: Tabort::Lokal(zustand.ordner.clone()),
+            verlauf: Verlauf::default(),
             modell,
             lesevorgang: None,
             durchlauf: None,
@@ -738,6 +810,14 @@ impl Tabinhalt {
             .eintraege()
             .get(index as usize)
             .map(|eintrag| eintrag.name.clone())
+    }
+
+    /// Der angezeigte Ort samt Auswahl, wie der [`Verlauf`] ihn merkt.
+    fn verlaufsort(&self) -> Verlaufsort {
+        Verlaufsort {
+            ort: self.ort.clone(),
+            auswahl: self.auswahlname(),
+        }
     }
 
     /// Setzt die Auswahl auf den Eintrag mit dem gemerkten Namen.
@@ -1098,7 +1178,12 @@ impl Tabliste {
         let verstecke = self.tabs[stelle].modell.verstecke_ausgeblendet();
         let mut zustand = Tabzustand::auf(ordner);
         zustand.verstecke_ausgeblendet = verstecke;
+        // Der Verlauf bleibt, der verlassene Ort kommt nicht hinein: den Weg
+        // geht der Auswurf, und der Datentraeger ist fort.
+        let mut verlauf = std::mem::take(&mut self.tabs[stelle].verlauf);
         self.tabs[stelle] = Tabinhalt::aus_zustand(&zustand);
+        verlauf.ohne_schritt_auf(&self.tabs[stelle].ort);
+        self.tabs[stelle].verlauf = verlauf;
     }
 
     /// Was die Lesereihenfolge von diesem Dateifenster wissen muss.
@@ -1357,8 +1442,13 @@ impl Tabliste {
         let Some(name) = verknuepfung.pfad.name().map(str::to_owned) else {
             return;
         };
+        let verlauf = self.tabs[self.aktiv].verlauf.clone();
         self.fern_setzen(verknuepfung, None);
-        self.tabs[self.aktiv].rueckfall = Some(Rueckfall { ort: vorher, name });
+        self.tabs[self.aktiv].rueckfall = Some(Rueckfall {
+            ort: vorher,
+            name,
+            verlauf,
+        });
     }
 
     /// Liest jeden Tab neu, der einen Ort auf dem Server dieses Zugangs zeigt,
@@ -1369,10 +1459,20 @@ impl Tabliste {
     /// `Fernfehler::Getrennt`. Auswahl und Bildlauf werden vorgemerkt wie in
     /// [`Tabliste::heimordner_gewechselt`]. Verglichen wird die Serverkennung,
     /// ohne Systemaufruf. Die Antwort sagt, ob der sichtbare Tab darunter war.
+    /// **Auch die Orte in jedem Verlauf bekommen den Zugang**, sonst fuehrte
+    /// der Weg zurueck auf das getrennte Gespraech.
     #[must_use = "die Antwort sagt, ob die Ansicht des sichtbaren Tabs nachzuziehen ist"]
     pub fn fern_neu_lesen(&mut self, zugang: &Arc<Fernzugang>) -> bool {
         let mut sichtbarer = false;
         for stelle in 0..self.tabs.len() {
+            let Verlauf { zurueck, vor } = &mut self.tabs[stelle].verlauf;
+            for eintrag in zurueck.iter_mut().chain(vor) {
+                if let Tabort::Fern { ort, .. } = &mut eintrag.ort
+                    && ort.kennung() == zugang.kennung()
+                {
+                    ort.zugang = Arc::clone(zugang);
+                }
+            }
             let Tabort::Fern { ort, .. } = &mut self.tabs[stelle].ort else {
                 continue;
             };
@@ -1390,6 +1490,47 @@ impl Tabliste {
         sichtbarer
     }
 
+    /// Stellt den sichtbaren Tab auf den Ort zurueck, den er vorher zeigte, und
+    /// waehlt den Eintrag, der dort gewaehlt war; `false` am Anfang des
+    /// Verlaufs, und dann aendert sich nichts.
+    ///
+    /// Gelesen wird wie bei jedem Ordnerwechsel. Gibt es den Ort nicht mehr,
+    /// meldet das der Lesevorgang.
+    #[must_use = "die Antwort sagt, ob ein Lesevorgang begonnen hat; nur dann ist die Ansicht nachzuziehen"]
+    pub fn zurueck(&mut self) -> bool {
+        self.im_verlauf_gehen(Verlaufsrichtung::Zurueck)
+    }
+
+    /// Das Gegenstueck zu [`Tabliste::zurueck`]: wieder auf den Ort, von dem
+    /// der Tab zurueckgegangen ist.
+    #[must_use = "die Antwort sagt, ob ein Lesevorgang begonnen hat; nur dann ist die Ansicht nachzuziehen"]
+    pub fn vor(&mut self) -> bool {
+        self.im_verlauf_gehen(Verlaufsrichtung::Vor)
+    }
+
+    /// Der Rumpf von [`Tabliste::zurueck`] und [`Tabliste::vor`]: der Ort, den
+    /// der Tab verlaesst, kommt an die andere Liste.
+    fn im_verlauf_gehen(&mut self, richtung: Verlaufsrichtung) -> bool {
+        let stelle = self.aktiv;
+        let hier = self.tabs[stelle].verlaufsort();
+        let mut verlauf = self.tabs[stelle].verlauf.clone();
+        let (quelle, gegenseite) = match richtung {
+            Verlaufsrichtung::Zurueck => (&mut verlauf.zurueck, &mut verlauf.vor),
+            Verlaufsrichtung::Vor => (&mut verlauf.vor, &mut verlauf.zurueck),
+        };
+        let Some(ziel) = quelle.pop() else {
+            return false;
+        };
+        Verlauf::anhaengen(gegenseite, hier);
+        self.ort_tauschen(
+            stelle,
+            ziel.ort,
+            ziel.auswahl.map(Vormerkung::still),
+            verlauf,
+        );
+        true
+    }
+
     /// Der Rumpf von [`Tabliste::ordner_setzen`] und [`Tabliste::fern_setzen`]
     /// fuer einen genannten Tab; der Doc-Kommentar von `ordner_setzen` sagt,
     /// was hinuebergeht.
@@ -1401,7 +1542,30 @@ impl Tabliste {
     /// betritt (Nutzerentscheid vom 261119); `cmd+2` bis `cmd+4` und `cmd+r`
     /// gelten damit nur, solange der Tab in seinem Ordner bleibt. Bis dahin
     /// ging die Sortierung bei jedem Ordnerwechsel mit.
+    ///
+    /// **Der verlassene Ort kommt in den Verlauf**, und der Weg nach vorn
+    /// faellt, wie in einem Browser; derselbe Ort noch einmal laesst den
+    /// Verlauf, wie er ist.
     fn ort_setzen_an(&mut self, stelle: usize, ort: Tabort, auswahl: Option<Vormerkung>) {
+        let hier = self.tabs[stelle].verlaufsort();
+        let mut verlauf = std::mem::take(&mut self.tabs[stelle].verlauf);
+        if !hier.ort.gleicher_ort(&ort) {
+            Verlauf::anhaengen(&mut verlauf.zurueck, hier);
+            verlauf.vor.clear();
+        }
+        self.ort_tauschen(stelle, ort, auswahl, verlauf);
+    }
+
+    /// Setzt einen Tab auf `ort` und gibt ihm `verlauf`, ohne selbst etwas
+    /// darin einzutragen; was sonst hinuebergeht, sagt
+    /// [`Tabliste::ort_setzen_an`].
+    fn ort_tauschen(
+        &mut self,
+        stelle: usize,
+        ort: Tabort,
+        auswahl: Option<Vormerkung>,
+        verlauf: Verlauf,
+    ) {
         let derselbe = self.tabs[stelle].ort.gleicher_ort(&ort);
         let sortierung = self.tabs[stelle].modell.sortierung();
         let verstecke = self.tabs[stelle].modell.verstecke_ausgeblendet();
@@ -1427,6 +1591,7 @@ impl Tabliste {
             Tabort::Fern { ort, .. } => Tabinhalt::fern_aus_zustand(&zustand, ort),
             Tabort::Archiv { ort, .. } => Tabinhalt::archiv_aus_zustand(&zustand, ort),
         };
+        self.tabs[stelle].verlauf = verlauf;
         self.tabs[stelle].wunsch_melden = melden;
         let modell = &mut self.tabs[stelle].modell;
         // Unbedingt gesetzt und nicht nur, wenn sich etwas aendert: das frische
@@ -1997,7 +2162,10 @@ impl Tabliste {
             if let Some(ausweichen) = self.tabs[stelle].ausweichen_faellig.take() {
                 // Die Meldung nach dem Lesebeginn, weil `lesen_starten` die
                 // Meldung des Tabs raeumt; so auch der Rueckfall.
-                self.ort_setzen_an(stelle, ausweichen.ort, None);
+                // Der weggefallene Ort kommt nicht in den Verlauf.
+                let mut verlauf = std::mem::take(&mut self.tabs[stelle].verlauf);
+                verlauf.ohne_schritt_auf(&ausweichen.ort);
+                self.ort_tauschen(stelle, ausweichen.ort, None, verlauf);
                 self.tabs[stelle].meldung = Some(ausweichen.meldung);
                 veraendert.ort_neu = true;
                 veraendert.meldung_neu = true;
@@ -2099,13 +2267,14 @@ impl Tabliste {
     /// raeumt.
     fn rueckfall_einloesen(&mut self, stelle: usize, rueckfall: Rueckfall) {
         let rueckkehr = self.tabs[stelle].ort.sitzungsordner().to_path_buf();
-        self.ort_setzen_an(
+        self.ort_tauschen(
             stelle,
             Tabort::Fern {
                 ort: rueckfall.ort,
                 rueckkehr,
             },
             Some(Vormerkung::still(rueckfall.name)),
+            rueckfall.verlauf,
         );
         self.tabs[stelle].meldung = Some(text(Text::AmFernenOrtNichtVerfuegbar).to_owned());
     }
@@ -5175,5 +5344,173 @@ mod tests {
         );
         let meldung = liste.aktiver().meldung().expect("eine Meldung").to_owned();
         assert!(meldung.contains("paket.zip"), "{meldung}");
+    }
+
+    // ------------------------------------------------------------------
+    // Der Verlauf eines Tabs
+    // ------------------------------------------------------------------
+
+    /// Zurueck geht Ort fuer Ort und waehlt den Eintrag, der beim Verlassen
+    /// gewaehlt war, vor geht denselben Weg wieder hin; an beiden Enden
+    /// geschieht nichts.
+    #[test]
+    fn der_verlauf_geht_zurueck_und_vor_und_waehlt_den_verlassenen_eintrag() {
+        let ordner = Pruefordner::neu("tab-verlauf");
+        let a = ordner.ordner("a");
+        let b = ordner.ordner("a/b");
+        let c = ordner.ordner("a/b/c");
+        let waehlen = |liste: &mut Tabliste, name: &str| {
+            let modell = liste.aktiver_mut().modell_mut();
+            let index = modell.index_von_namen(name);
+            assert!(index.is_some(), "{name} steht nicht im Ordner");
+            modell.auswahl_setzen(index);
+        };
+        let mut liste = liste_auf(&a);
+        assert!(
+            !liste.zurueck() && !liste.vor(),
+            "ein neuer Verlauf ist leer"
+        );
+        assert!(!liste.aktiver().liest());
+
+        waehlen(&mut liste, "b");
+        liste.ordner_setzen(&b, None);
+        fertig_lesen(&mut liste);
+        waehlen(&mut liste, "c");
+        liste.ordner_setzen(&c, None);
+        fertig_lesen(&mut liste);
+
+        for (ort, auswahl) in [(&b, "c"), (&a, "b")] {
+            assert!(liste.zurueck());
+            fertig_lesen(&mut liste);
+            assert_eq!(liste.aktiver().lokaler_ordner(), Some(ort.as_path()));
+            assert_eq!(liste.aktiver().auswahlname().as_deref(), Some(auswahl));
+        }
+        assert!(!liste.zurueck(), "davor war nichts");
+        for ort in [&b, &c] {
+            assert!(liste.vor());
+            fertig_lesen(&mut liste);
+            assert_eq!(liste.aktiver().lokaler_ordner(), Some(ort.as_path()));
+        }
+        assert!(!liste.vor(), "danach kommt nichts");
+    }
+
+    /// Ein neuer Weg nach einem Schritt zurueck nimmt den Weg nach vorn weg;
+    /// derselbe Ordner noch einmal und eine Auffrischung tun das nicht.
+    #[test]
+    fn ein_neuer_weg_nimmt_den_weg_nach_vorn_weg_und_derselbe_ordner_nicht() {
+        let ordner = Pruefordner::neu("tab-verlauf-neu");
+        let [a, b, c] = ["a", "b", "c"].map(|name| ordner.ordner(name));
+        let mut liste = liste_auf(&a);
+        liste.ordner_setzen(&b, None);
+        assert!(liste.zurueck());
+        liste.ordner_setzen(&a, None);
+        liste.aktiven_neu_lesen();
+        assert_eq!(liste.aktiver().verlauf.vor.len(), 1);
+        assert!(liste.aktiver().verlauf.zurueck.is_empty());
+
+        liste.ordner_setzen(&c, None);
+        assert!(!liste.vor());
+        assert!(liste.zurueck());
+        assert_eq!(liste.aktiver().lokaler_ordner(), Some(a.as_path()));
+    }
+
+    /// Der Verlauf gehoert dem Tab: ein neuer Tab beginnt leer, und der
+    /// verlassene behaelt seinen.
+    #[test]
+    fn jeder_tab_hat_seinen_eigenen_verlauf() {
+        let ordner = Pruefordner::neu("tab-verlauf-je-tab");
+        let [a, b] = ["a", "b"].map(|name| ordner.ordner(name));
+        let mut liste = liste_auf(&a);
+        liste.ordner_setzen(&b, None);
+        liste.aktiven_verdoppeln();
+        assert!(!liste.zurueck(), "der neue Tab war noch nirgends");
+        let _ = liste.waehlen(0);
+        assert!(liste.zurueck());
+        assert_eq!(liste.aktiver().lokaler_ordner(), Some(a.as_path()));
+    }
+
+    /// Der Verlauf waechst nicht ueber seine Grenze, und es faellt der
+    /// aelteste Ort.
+    #[test]
+    fn der_verlauf_behaelt_die_juengsten_orte() {
+        let ort = |nummer: usize| Verlaufsort {
+            ort: Tabort::Lokal(PathBuf::from(format!("/{nummer}"))),
+            auswahl: None,
+        };
+        let mut liste = Vec::new();
+        for nummer in 0..=HOECHSTENS_VERLAUF {
+            Verlauf::anhaengen(&mut liste, ort(nummer));
+        }
+        assert_eq!(liste.len(), HOECHSTENS_VERLAUF);
+        assert!(liste[0].ort.gleicher_ort(&ort(1).ort));
+    }
+
+    /// Zurueck fuehrt auch auf den Server, nach einem Wiederaufbau mit dem
+    /// Zugang, der jetzt gilt, und mit dem Rueckkehrordner von vorher.
+    #[test]
+    fn der_verlauf_fuehrt_auf_den_server_zurueck_mit_dem_geltenden_zugang() {
+        let ordner = Pruefordner::neu("tab-verlauf-fern");
+        let [daheim, dort] = ["daheim", "dort"].map(|name| ordner.ordner(name));
+        let mut liste = liste_auf(&daheim);
+        liste.fern_setzen(ferner_ort_auf(&dort), None);
+        fertig_lesen(&mut liste);
+        liste.ordner_setzen(&daheim, None);
+        fertig_lesen(&mut liste);
+
+        let neuer = crate::fernprobe::zugang("Server.Test", None);
+        assert!(!liste.fern_neu_lesen(&neuer));
+        assert!(liste.zurueck());
+        let Tabort::Fern { ort, rueckkehr } = liste.aktiver().tabort() else {
+            panic!("der Weg zurueck fuehrt nicht auf den Server");
+        };
+        assert!(Arc::ptr_eq(&ort.zugang, &neuer));
+        assert_eq!(*rueckkehr, daheim);
+    }
+
+    /// Eine ferne Verknuepfung, die zurueckfaellt, hinterlaesst keine Spur:
+    /// der Weg nach vorn steht noch, und zurueck fuehrt nicht auf sie.
+    #[test]
+    fn ein_rueckfall_laesst_den_verlauf_wie_vorher() {
+        let ordner = Pruefordner::neu("tab-verlauf-rueckfall");
+        let [daheim, dort] = ["daheim", "dort"].map(|name| ordner.ordner(name));
+        std::fs::write(dort.join("ziel.txt"), b"x").expect("Datei");
+        std::os::unix::fs::symlink("ziel.txt", dort.join("auf-datei")).expect("Verknuepfung");
+        let mut liste = liste_auf(&daheim);
+        let ort = ferner_ort_auf(&dort);
+        liste.fern_setzen(ort.clone(), None);
+        fertig_lesen(&mut liste);
+        liste.ordner_setzen(&daheim, None);
+        assert!(liste.zurueck());
+        fertig_lesen(&mut liste);
+
+        liste.fern_verknuepfung_betreten(FernerOrt {
+            zugang: Arc::clone(&ort.zugang),
+            pfad: ort.pfad.verbinden("auf-datei").expect("ein Name"),
+        });
+        fertig_lesen(&mut liste);
+        assert_eq!(liste.aktiver().ort(), Ort::Fern(ort));
+        assert_eq!(liste.aktiver().verlauf.zurueck.len(), 1);
+        assert_eq!(liste.aktiver().verlauf.vor.len(), 1);
+    }
+
+    /// Weicht ein Archivtab aus, steht der weggefallene Ort nicht im Verlauf,
+    /// und zurueck ist kein Schritt auf denselben Ort.
+    #[test]
+    fn ein_ausweichen_traegt_den_weggefallenen_ort_nicht_ein() {
+        let ordner = Pruefordner::neu("tab-verlauf-ausweichen");
+        ordner.ordner("inhalt");
+        let datei = ordner.zip_packen("paket.zip", "inhalt");
+        let vorher = ordner.ordner("vorher");
+        let mut liste = liste_auf(&vorher);
+        liste.ordner_setzen(ordner.pfad(), None);
+        let zugang = crate::archivregister::zugang(&datei, krk_core::archiv::Archivformat::Zip);
+        liste.archiv_setzen(Archivort::wurzel(zugang), ordner.pfad().to_path_buf(), None);
+        fertig_lesen(&mut liste);
+        std::fs::remove_file(&datei).expect("Archiv fort");
+        liste.aktiven_neu_lesen();
+        fertig_lesen(&mut liste);
+        assert_eq!(liste.aktiver().lokaler_ordner(), Some(ordner.pfad()));
+        assert!(liste.zurueck());
+        assert_eq!(liste.aktiver().lokaler_ordner(), Some(vorher.as_path()));
     }
 }

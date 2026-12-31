@@ -2449,6 +2449,8 @@ impl DateifensterQuelle {
             Kommando::Listenende => self.auswahl_bewegen(Bewegung::Ende),
             Kommando::Oeffnen => self.auswahl_oeffnen(),
             Kommando::OrdnerAufwaerts => self.ordner_aufwaerts(),
+            Kommando::OrtZurueck => self.im_verlauf_gehen(Tabliste::zurueck),
+            Kommando::OrtVor => self.im_verlauf_gehen(Tabliste::vor),
             Kommando::Pfadeingabe => self.pfadeingabe_zeigen(),
             Kommando::ZwischenablageSpringen => self.zwischenablage_springen(),
             Kommando::MarkierungUmschalten => self.markieren_und_weiter(),
@@ -3682,6 +3684,22 @@ impl DateifensterQuelle {
             }
         }
         Einstieg::Eingestiegen
+    }
+
+    /// Geht im Verlauf des sichtbaren Tabs einen Ort weiter, mit
+    /// [`Tabliste::zurueck`] oder [`Tabliste::vor`]; am Ende des Verlaufs
+    /// geschieht nichts, und auch eine stehende Meldung bleibt.
+    ///
+    /// Die Ansicht zieht nach wie in [`Self::ordner_lesen`]. Der Schritt steht
+    /// in einer eigenen Bindung, damit die Tabliste danach nicht geliehen ist.
+    fn im_verlauf_gehen(&self, schritt: fn(&mut Tabliste) -> bool) {
+        let gegangen = schritt(&mut self.ivars().tabs.borrow_mut());
+        if !gegangen {
+            return;
+        }
+        self.fenstermeldung_loeschen();
+        self.nach_lesebeginn();
+        self.ordnerwechsel_melden();
     }
 
     /// Steigt in den uebergeordneten Ordner auf (C2).
@@ -7058,6 +7076,7 @@ mod tests {
     /// Bau von `libtest` toter Code und macht `make lint` rot.
     pub(crate) const HAUPTFADENPROBEN: &[Probe] = &[
         hauptfadenprobe!(der_aufstieg_haelt_die_tabliste_nicht_geliehen),
+        hauptfadenprobe!(der_verlauf_wechselt_den_ort_des_dateifensters),
         hauptfadenprobe!(aufwaerts_an_der_wurzel_des_archivs_waehlt_die_archivdatei),
         hauptfadenprobe!(
             ein_archiv_im_archiv_und_ein_archiv_am_fernen_ort_melden_statt_einzusteigen
@@ -7853,6 +7872,27 @@ mod tests {
             ort.pfad.als_text(),
             ordner.pfad().to_str().expect("der Probenpfad ist UTF-8"),
         );
+    }
+
+    /// `cmd+left` und `cmd+right` gehen im Verlauf des Tabs, an der gebauten
+    /// Datenquelle und ohne die Tabliste geliehen zu halten; am Ende des
+    /// Verlaufs bleibt der Ort.
+    fn der_verlauf_wechselt_den_ort_des_dateifensters(mtm: MainThreadMarker) {
+        let ordner = crate::pruefordner::Pruefordner::neu("verlauf");
+        let unten = ordner.ordner("unten");
+        let quelle = gelesene_quelle(mtm, &unten);
+        let ort = || quelle.ivars().tabs.borrow().aktiver().tabort().clone();
+        assert!(quelle.kommando_ausfuehren(Kommando::OrdnerAufwaerts));
+        let oben = Tabort::Lokal(ordner.pfad().to_path_buf());
+        assert_eq!(ort(), oben);
+        for _ in 0..2 {
+            assert!(quelle.kommando_ausfuehren(Kommando::OrtZurueck));
+            assert_eq!(ort(), Tabort::Lokal(unten.clone()));
+        }
+        for _ in 0..2 {
+            assert!(quelle.kommando_ausfuehren(Kommando::OrtVor));
+            assert_eq!(ort(), oben);
+        }
     }
 
     // ------------------------------------------------------------------

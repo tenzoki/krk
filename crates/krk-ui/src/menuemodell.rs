@@ -88,6 +88,9 @@
 //! Kuerzel, der in der Leiste frueher steht; die Rechnung steht an
 //! [`fruehere_behalten_das_kuerzel`].
 //!
+//! **Ein Befehl auf `cmd+left` oder `cmd+right` zeigt kein Kuerzel**, auch wenn
+//! ihn niemand teilt; der Grund steht an [`gehoert_der_schreibmarke`].
+//!
 //! # Was diese Runde am sichtbaren Menue aendert, ohne es zu wollen
 //!
 //! Die Reihenfolge innerhalb eines Obermenues kommt jetzt aus der
@@ -104,7 +107,7 @@
 use core::ffi::CStr;
 
 use krk_core::sprache::{Text, text};
-use krk_core::tasten::{Belegung, Funktion, Kombination, Kommando};
+use krk_core::tasten::{Belegung, Funktion, Kombination, Kommando, ModMaske};
 
 use crate::belegungsmodell::{self, Funktionsbereich};
 
@@ -351,7 +354,9 @@ fn eintrag<'a>(funktion: &'a Funktion, zugestellt: &[Kombination]) -> Eintrag<'a
     // (`issues/260813-0540_*_der-kuerzelfilter-des-menuemodells-greift-nur-am-kommandozweig.md`).
     // Der Textbefehlszweig unten behaelt die ungefilterte Kombination, denn er
     // **ist** der Zusteller.
-    let eigenes = kombination.filter(|k| !zugestellt.contains(k));
+    let eigenes = kombination
+        .filter(|k| !zugestellt.contains(k))
+        .filter(|k| !gehoert_der_schreibmarke(*k));
     match funktion.kommando() {
         Some(kommando) => Eintrag::Befehl {
             beschriftung,
@@ -431,6 +436,25 @@ fn zugestellte_kuerzel(belegung: &Belegung) -> Vec<Kombination> {
         .filter(|funktion| zusteller(funktion.kennung()).is_some())
         .filter_map(|funktion| funktion.tasten().first().copied())
         .collect()
+}
+
+/// Ob ein Textfeld diese Kombination fuer seine Schreibmarke braucht:
+/// `cmd+left` und `cmd+right`, Anfang und Ende der Zeile.
+///
+/// Ein Befehl darauf zeigt im Menue kein Kuerzel. **Ein ausgegrauter
+/// Menueeintrag nimmt AppKit seinen Anschlag trotzdem weg**: am 261231 an einer
+/// `NSTextView` nachgestellt, blieb die Schreibmarke bei `cmd+left` stehen,
+/// solange ein ausgegrauter Eintrag das Kuerzel trug, und sprang ohne ihn an den
+/// Zeilenanfang. Gemessen ist das an einem Fenster, das nicht Schluesselfenster
+/// war, und nicht am laufenden Buendel. Ausgeloest wird der Befehl trotzdem: der
+/// Ereignisabgriff sieht den Anschlag vor dem Menue.
+///
+/// Gefragt ist die Kombination und nicht der Befehl, damit die Regel auch fuer
+/// eine eigene `keymap.toml` gilt. `cmd+up` und `cmd+down` stehen nicht darin,
+/// obwohl das Textsystem auch sie kennt: die Befehle der Bildfolge zeigen sie
+/// seit jeher.
+fn gehoert_der_schreibmarke(kombination: Kombination) -> bool {
+    kombination.maske() == ModMaske::BEFEHL && matches!(kombination.taste().name, "left" | "right")
 }
 
 /// Der AppKit-Selektor zu einer zugestellten Kennung, falls sie eine ist.
@@ -688,8 +712,8 @@ mod tests {
     }
 
     /// „Navigation" steht unmittelbar rechts neben „Dateiliste" und fuehrt
-    /// die zwoelf Befehle aus C1.4 in dessen Folge, jeden mit dem Kuerzel,
-    /// das er vor dem Umzug zeigte (C1.3, C1.4 und C1.6 des Spec
+    /// die Befehle aus C1.4 in dessen Folge, jeden mit dem Kuerzel, das er vor
+    /// dem Umzug zeigte, dazu ohne Kuerzel die zwei des Tabverlaufs (C1.3, C1.4 und C1.6 des Spec
     /// `261111-0809-spec-menue-navigation-und-notizordner-mit-minutes.md`).
     ///
     /// Dieselbe Liste wie
@@ -698,20 +722,22 @@ mod tests {
     /// einem Eintrag das Kuerzel nehmen, das die Belegung ihm gibt. Ob AppKit
     /// es am laufenden Buendel zeigt, sieht auch diese Probe nicht.
     #[test]
-    fn navigation_steht_rechts_neben_der_dateiliste_mit_zwoelf_eintraegen() {
-        const ERWARTET: [(&str, &str); 12] = [
-            ("auswahl_hoch", "up"),
-            ("auswahl_runter", "down"),
-            ("seite_hoch", "pageup"),
-            ("seite_runter", "pagedown"),
-            ("listenanfang", "home"),
-            ("listenende", "end"),
-            ("oeffnen", "right"),
-            ("ordner_aufwaerts", "left"),
-            ("ordner_der_datei", "opt+cmd+o"),
-            ("ordner_angleichen", "opt+cmd+s"),
-            ("pfadeingabe", "shift+cmd+g"),
-            ("zwischenablage_springen", "opt+cmd+g"),
+    fn navigation_steht_rechts_neben_der_dateiliste_mit_ihren_eintraegen() {
+        const ERWARTET: [(&str, Option<&str>); 14] = [
+            ("auswahl_hoch", Some("up")),
+            ("auswahl_runter", Some("down")),
+            ("seite_hoch", Some("pageup")),
+            ("seite_runter", Some("pagedown")),
+            ("listenanfang", Some("home")),
+            ("listenende", Some("end")),
+            ("oeffnen", Some("right")),
+            ("ordner_aufwaerts", Some("left")),
+            ("ort_zurueck", None),
+            ("ort_vor", None),
+            ("ordner_der_datei", Some("opt+cmd+o")),
+            ("ordner_angleichen", Some("opt+cmd+s")),
+            ("pfadeingabe", Some("shift+cmd+g")),
+            ("zwischenablage_springen", Some("opt+cmd+g")),
         ];
 
         let belegung = Belegung::auslieferung();
@@ -743,7 +769,7 @@ mod tests {
             .collect();
         let erwartet: Vec<(&str, Option<String>)> = ERWARTET
             .iter()
-            .map(|(kennung, kuerzel)| (*kennung, Some((*kuerzel).to_owned())))
+            .map(|(kennung, kuerzel)| (*kennung, kuerzel.map(str::to_owned)))
             .collect();
         assert_eq!(
             gefuehrt, erwartet,
@@ -868,14 +894,14 @@ mod tests {
                 .expect("jeder Eintrag kommt aus der Belegung")
                 .tasten();
             let erste = tasten.first().copied();
-            // Zwei Ausnahmen: ein Befehl, dessen erste Kombination schon ein
+            // Drei Ausnahmen: ein Befehl, dessen erste Kombination schon ein
             // Zusteller als Kuerzel traegt, zeigt keines, und ebenso einer,
-            // dessen erste Kombination ein frueher stehender Befehl zeigt. Die
-            // Proben daneben halten beide fest.
+            // dessen erste Kombination ein frueher stehender Befehl zeigt oder
+            // die Schreibmarke braucht. Die Proben daneben halten sie fest.
             let ist_befehl = matches!(eintrag, Eintrag::Befehl { .. });
             let abgetreten = erste.is_some_and(|erste| {
                 (zugestellte_kuerzel(&belegung).contains(&erste) && zusteller(kennung).is_none())
-                    || (ist_befehl && frueher.contains(&erste))
+                    || (ist_befehl && (frueher.contains(&erste) || gehoert_der_schreibmarke(erste)))
             });
             if ist_befehl && let Some(gezeigt) = kombination {
                 frueher.push(gezeigt);

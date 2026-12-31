@@ -851,6 +851,15 @@ pub enum Kommando {
     Oeffnen,
     /// In den uebergeordneten Ordner aufsteigen (C2).
     OrdnerAufwaerts,
+    /// Den sichtbaren Tab auf den Ort zurueckstellen, den er vorher zeigte.
+    ///
+    /// Jeder Tab fuehrt seinen eigenen Verlauf, und am Anfang des Verlaufs tut
+    /// der Befehl nichts. In einem Textfeld und im Editor wirkt er nicht;
+    /// `cmd+left` bewegt dort die Schreibmarke an den Zeilenanfang.
+    OrtZurueck,
+    /// Den sichtbaren Tab wieder auf den Ort stellen, von dem
+    /// [`Kommando::OrtZurueck`] ihn weggefuehrt hat.
+    OrtVor,
     /// Den Ordner der angezeigten Datei im aktiven Dateifenster zeigen, mit
     /// der Auswahl auf dieser Datei (C2 der Runde 6).
     ///
@@ -1507,7 +1516,7 @@ const _: () = assert!(Kommando::KENNUNGEN.len() <= u16::MAX as usize);
 impl Kommando {
     /// Die Kennung, unter der die Belegungsdatei die zugehoerige Funktion
     /// fuehrt, je Kommando.
-    pub const KENNUNGEN: [(Kommando, &'static str); 113] = [
+    pub const KENNUNGEN: [(Kommando, &'static str); 115] = [
         (Kommando::AuswahlHoch, "auswahl_hoch"),
         (Kommando::AuswahlRunter, "auswahl_runter"),
         (Kommando::SeiteHoch, "seite_hoch"),
@@ -1516,6 +1525,8 @@ impl Kommando {
         (Kommando::Listenende, "listenende"),
         (Kommando::Oeffnen, "oeffnen"),
         (Kommando::OrdnerAufwaerts, "ordner_aufwaerts"),
+        (Kommando::OrtZurueck, "ort_zurueck"),
+        (Kommando::OrtVor, "ort_vor"),
         (Kommando::OrdnerDerDatei, "ordner_der_datei"),
         (Kommando::OrdnerAngleichen, "ordner_angleichen"),
         (Kommando::Pfadeingabe, "pfadeingabe"),
@@ -2049,6 +2060,8 @@ impl Kommando {
             | Kommando::Listenende
             | Kommando::Oeffnen
             | Kommando::OrdnerAufwaerts
+            | Kommando::OrtZurueck
+            | Kommando::OrtVor
             // Das Angleichen aus C1 der Runde 13 steht **auf der anderen Seite
             // der Linie** als der Ordnersprung darueber, und das ist kein
             // Widerspruch. Der Ordnersprung traegt `Ueberall`, weil seine
@@ -2175,6 +2188,8 @@ impl Kommando {
             | Kommando::Listenende
             | Kommando::Oeffnen
             | Kommando::OrdnerAufwaerts
+            | Kommando::OrtZurueck
+            | Kommando::OrtVor
             | Kommando::OrdnerDerDatei
             | Kommando::OrdnerAngleichen
             | Kommando::Pfadeingabe

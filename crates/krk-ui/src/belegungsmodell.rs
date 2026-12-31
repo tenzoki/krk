@@ -323,7 +323,7 @@ const fn bereich_des_kommandos(kommando: Kommando) -> Funktionsbereich {
         // Ordner setzt, den eine Dateiliste zeigt, und der Sprung zum Inhalt
         // der Zwischenablage, der dieselbe Handlung ist wie die Pfadeingabe
         // mit vorausgefuelltem Wert (C1.4 des Spec vom 261111). Bis dahin
-        // standen die zwoelf unter `Dateilisting`.
+        // standen sie unter `Dateilisting`.
         Kommando::AuswahlHoch
         | Kommando::AuswahlRunter
         | Kommando::SeiteHoch
@@ -332,6 +332,9 @@ const fn bereich_des_kommandos(kommando: Kommando) -> Funktionsbereich {
         | Kommando::Listenende
         | Kommando::Oeffnen
         | Kommando::OrdnerAufwaerts
+        // Der Verlauf des Tabs setzt den Ordner wie der Aufstieg.
+        | Kommando::OrtZurueck
+        | Kommando::OrtVor
         // Der Ordnersprung aus C2 der Runde 6 steht neben dem Aufstieg und dem
         // Sprung aus der Zwischenablage: alle drei setzen den Ordner, den eine
         // Dateiliste zeigt. Dass seine Quelle aus einem anderen Bereich kommt,
@@ -1801,15 +1804,17 @@ mod tests {
         );
     }
 
-    /// Die zwoelf Befehle des Bereichs „Navigation", in der Folge aus C1.4
+    /// Die Befehle des Bereichs „Navigation", in der Folge aus C1.4
     /// des Spec `261111-0809-spec-menue-navigation-und-notizordner-mit-minutes.md`,
     /// je mit der ersten Kombination der Auslieferung, also der, die der
-    /// Menueeintrag als Kuerzel zeigt (C1.6).
+    /// Menueeintrag als Kuerzel zeigt (C1.6). Dazu gehoeren seit dem 261231
+    /// die zwei Befehle des Tabverlaufs, deren Kuerzel das Menue nicht zeigt
+    /// (`menuemodell::gehoert_der_schreibmarke`).
     ///
     /// Die Kennungen stehen ausgeschrieben und nicht aus
     /// [`bereich_des_kommandos`] abgeleitet: eine abgeleitete Liste hielte
     /// die Zuordnung gegen sich selbst.
-    const NAVIGATIONSBEFEHLE: [(&str, &str); 12] = [
+    const NAVIGATIONSBEFEHLE: [(&str, &str); 14] = [
         ("auswahl_hoch", "up"),
         ("auswahl_runter", "down"),
         ("seite_hoch", "pageup"),
@@ -1818,19 +1823,21 @@ mod tests {
         ("listenende", "end"),
         ("oeffnen", "right"),
         ("ordner_aufwaerts", "left"),
+        ("ort_zurueck", "cmd+left"),
+        ("ort_vor", "cmd+right"),
         ("ordner_der_datei", "opt+cmd+o"),
         ("ordner_angleichen", "opt+cmd+s"),
         ("pfadeingabe", "shift+cmd+g"),
         ("zwischenablage_springen", "opt+cmd+g"),
     ];
 
-    /// Die Ansicht fuehrt unter „Navigation" genau die zwoelf Befehle aus
-    /// C1.4, in dessen Folge, und jeder traegt ab Werk die Kombination, die
+    /// Die Ansicht fuehrt unter „Navigation" genau die Befehle aus
+    /// [`NAVIGATIONSBEFEHLE`], in deren Folge, und jeder traegt ab Werk die Kombination, die
     /// er vor dem Umzug trug (C1.6).
     ///
     /// **Die Folge kommt aus der Folge der Bloecke in
-    /// `resources/default-keymap.toml`** (E2 des Plans): elf der zwoelf
-    /// stehen dort hintereinander, `zwischenablage_springen` weiter unten, und
+    /// `resources/default-keymap.toml`** (E2 des Plans): alle bis auf
+    /// einen stehen dort hintereinander, `zwischenablage_springen` weiter unten, und
     /// zwischen beiden steht kein Befehl dieses Bereichs. Bis zu dieser Probe
     /// hielt nichts die Reihenfolge innerhalb eines Bereichs; wer dort einen
     /// Block verschiebt, bekommt hier die Rechnung.
@@ -1881,7 +1888,7 @@ mod tests {
     }
 
     /// Der Bereich „Dateiliste" beginnt mit den Markierungsbefehlen und
-    /// fuehrt keinen der zwoelf Befehle der Navigation mehr (C1.5).
+    /// fuehrt keinen der Befehle der Navigation mehr (C1.5).
     #[test]
     fn der_bereich_dateilisting_beginnt_mit_der_markierung_und_fuehrt_keinen_navigationsbefehl() {
         let belegung = Belegung::auslieferung();

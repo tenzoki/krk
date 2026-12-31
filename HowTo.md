@@ -255,6 +255,35 @@ Was geschieht, wenn du inzwischen etwas anderes getan hast, hängt vom Befehl ab
 
 ---
 
+## Zurück und vor im Tab
+
+**`cmd+left` stellt den Tab auf den Ort zurück, den er vorher zeigte, und
+`cmd+right` geht denselben Weg wieder vor**, wie in einem Browser. Im Menü
+„Navigation“ heißen die zwei Befehle „Zum vorigen Ort des Tabs“ und „Zum
+nächsten Ort des Tabs“.
+
+- **Jeder Tab hat seinen eigenen Verlauf.** Hinein kommt jeder Ortswechsel, gleich
+  auf welchem Weg: Hineingehen, Aufsteigen, Lesezeichen, Pfadeingabe, ein Ordner
+  auf einem Server, ein Archiv. Ausgewählt ist nach der Rückkehr der Eintrag, der
+  beim Verlassen ausgewählt war.
+- **Gehst du zurück und dann woandershin, fällt der Weg nach vorn weg.** Am Ende
+  des Verlaufs tut die Taste nichts.
+- Ein neuer Tab beginnt mit leerem Verlauf, ein Neustart ebenso. Je Richtung
+  behält ein Tab die letzten 100 Orte.
+- Gibt es einen Ordner inzwischen nicht mehr, sagt das die Statuszeile, und du
+  kannst weiter zurück- oder vorgehen.
+
+**In Textfeldern und im Editor bewegen beide Tasten wie gewohnt die Schreibmarke**
+an Anfang und Ende der Zeile; die Befehle wirken allein im Dateifenster. Damit das
+so bleibt, zeigen die zwei Menüeinträge ihr Kürzel nicht an.
+
+**Mit einer eigenen `keymap.toml` tragen die zwei Befehle keine Taste.** Weise sie
+einzeln zu: **F1**, „Zum vorigen Ort des Tabs“ wählen, **Zuweisen** (`cmd+t`),
+`cmd+left` drücken, dasselbe für „Zum nächsten Ort des Tabs“ mit `cmd+right`, und
+die Ansicht mit „Fertig“ (`cmd+return`) verlassen. Deine übrige Belegung bleibt.
+
+---
+
 ## Der Dateilistenfilter
 
 Jedes Zeichen, das im Dateifenster getippt wird und keiner Funktion gehört,
@@ -3118,7 +3147,10 @@ verbunden wird nicht.
   auf ihn. Die Pfadeingabe (`shift+cmd+g`) nimmt einen Pfad auf demselben
   Server, absolut oder mit `~/` vom Anmeldeverzeichnis aus. Zurück zu einem
   lokalen Ordner geht es über ein Lesezeichen, die Geräteleiste oder „Ordner
-  angleichen“ aus einem lokalen Fenster. **„Zur Zwischenablage springen“
+  angleichen“ aus einem lokalen Fenster, und mit `cmd+left`, wenn der Tab
+  vorher dort stand. Solange der Ordner auf dem Server im Verlauf eines Tabs
+  steht, bleibt die Verbindung offen, damit der Weg dorthin zurück ohne PIN geht;
+  sie endet mit dem Tab. **„Zur Zwischenablage springen“
   (`opt+cmd+g`) ist im Ordner auf dem Server ausgegraut**: der Pfad in der
   Zwischenablage ist ein Pfad auf dem Mac und nie einer auf dem Server, und
   KRK liest ihn dort deshalb gar nicht.

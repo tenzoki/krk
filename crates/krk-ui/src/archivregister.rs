@@ -14,7 +14,8 @@
 //! bekommen zwei Zugaenge, und das kostet allein ein zweites Lesen.
 //!
 //! **Das Register haelt die Zugaenge nicht am Leben**, es merkt sie schwach
-//! (`Weak`). Ein Zugang lebt, solange ein Tab ihn zeigt; danach faellt er samt
+//! (`Weak`). Ein Zugang lebt, solange ein Tab ihn zeigt
+//! oder in seinem Verlauf fuehrt; danach faellt er samt
 //! seinem Verzeichnis, und das naechste Betreten liest neu.
 //!
 //! # Abweichung vom Plan

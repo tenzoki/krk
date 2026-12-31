@@ -3088,6 +3088,8 @@ mod tests {
             Kommando::DateiAnlegen,
             Kommando::Oeffnen,
             Kommando::OrdnerAufwaerts,
+            Kommando::OrtZurueck,
+            Kommando::OrtVor,
             Kommando::OrdnerAngleichen,
             Kommando::Pfadeingabe,
         ] {
@@ -3280,6 +3282,8 @@ mod tests {
             Kommando::Kopieren,
             Kommando::Oeffnen,
             Kommando::OrdnerAufwaerts,
+            Kommando::OrtZurueck,
+            Kommando::OrtVor,
             Kommando::MarkierungUmschalten,
             Kommando::Pfadeingabe,
         ] {

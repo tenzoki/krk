@@ -1609,6 +1609,8 @@ pub(in super::super) const fn kommandoname(schluessel: Kommando) -> &'static str
         Kommando::Listenende => "À la fin de la liste",
         Kommando::Oeffnen => "Entrer dans le dossier sélectionné",
         Kommando::OrdnerAufwaerts => "Vers le dossier parent",
+        Kommando::OrtZurueck => "Emplacement précédent de l’onglet",
+        Kommando::OrtVor => "Emplacement suivant de l’onglet",
         Kommando::OrdnerDerDatei => "Afficher le dossier du fichier affiché",
         Kommando::OrdnerAngleichen => "Placer l’autre volet de fichiers sur ce dossier",
         Kommando::Pfadeingabe => "Saisir un chemin et y aller",
